@@ -36,8 +36,14 @@ const REASON: Record<ReasonCode, Both> = {
   confirmed: ['Confirmed. The command-line tool is starting.', '已確認，正在啟動命令列工具。'],
   slot_free: ['A slot is free. The command-line tool is starting.', '已有空位，正在啟動命令列工具。'],
   follow_up: ['The follow-up is being sent.', '正在送出續問。'],
-  node_missing: ['Node.js was not found on PATH. Nothing was sent.', 'PATH 上找不到 Node.js，沒有送出任何內容。'],
-  cli_missing: ['The command-line tool of this service was not found on PATH. Nothing was sent.', 'PATH 上找不到這個服務的命令列工具，沒有送出任何內容。'],
+  node_missing: [
+    'Node.js was not found on PATH. Nothing was sent. After you have installed it, start Orca again.',
+    'PATH 上找不到 Node.js，沒有送出任何內容。安裝後請重新啟動 Orca。'
+  ],
+  cli_missing: [
+    'The command-line tool of this service was not found on PATH. Nothing was sent. After you have installed it, start Orca again.',
+    'PATH 上找不到這個服務的命令列工具，沒有送出任何內容。安裝後請重新啟動 Orca。'
+  ],
   cli_shim: [
     'The command on PATH hands its arguments to a command shell, which is not safe for task text. Install the tool with its own installer. Nothing was sent.',
     'PATH 上的指令會把參數交給命令殼層處理，傳送任務內容不安全。請改用該工具的官方安裝程式安裝。沒有送出任何內容。'
@@ -49,7 +55,10 @@ const REASON: Record<ReasonCode, Both> = {
     '家目錄的路徑含有無法安全傳給終端機的字元，沒有送出任何內容。'
   ],
   launch_failed: ['The task could not be started. Nothing was sent.', '無法啟動任務，沒有送出任何內容。'],
-  launcher_silent: ['The task did not start in time, so it was withdrawn. Nothing was sent.', '任務沒有及時啟動，已收回，沒有送出任何內容。'],
+  launcher_silent: [
+    'The task did not start in time, so it was withdrawn. Nothing was sent. If it has a terminal, that may show why.',
+    '任務沒有及時啟動，已收回，沒有送出任何內容。若有終端機，原因可能顯示在那裡。'
+  ],
   follow_up_not_sent: ['The follow-up could not be sent. The turn before it is unchanged.', '續問無法送出，前一輪的結果不受影響。'],
   launch_unclear: [
     'It is not known whether this was sent. It was not sent again. Look at the service before you send it again.',
@@ -308,11 +317,15 @@ export const counted = {
 /** Status bar item, command answer and notifications: drawn by the worker. */
 export const worker = {
   bar: (lang: Lang, live: number, waiting: number): string =>
-    waiting > 0 ? pick(lang, [`Cloud ${live} · ${waiting} needs you`, `雲端 ${live} · ${waiting} 個需要你`]) : pick(lang, [`Cloud ${live}`, `雲端 ${live}`]),
+    waiting > 0
+      ? pick(lang, [`Cloud ${live} · ${waiting} need${waiting === 1 ? 's' : ''} you`, `雲端 ${live} · ${waiting} 個需要你`])
+      : pick(lang, [`Cloud ${live}`, `雲端 ${live}`]),
+  /** For a place that does not name the plugin. */
+  named: (lang: Lang, text: string): string => pick(lang, [`Cloud Tasks: ${text}`, `Cloud Tasks：${text}`]),
   summary: (lang: Lang, live: number, waiting: number, queued: number): string =>
     pick(lang, [
-      `Cloud Tasks: ${live} running, ${waiting} of them need you, ${queued} queued. The list is in the Cloud Tasks panel.`,
-      `雲端任務：執行中 ${live} 個，其中 ${waiting} 個需要你處理，排隊 ${queued} 個。清單在「Cloud Tasks」面板。`
+      `${live} running (${waiting} waiting for you), ${queued} queued. The list is in the Cloud Tasks panel.`,
+      `執行中 ${live} 個（其中 ${waiting} 個需要你處理），排隊 ${queued} 個。清單在「Cloud Tasks」面板。`
     ]),
   notice: (lang: Lang, { provider, prompt, status, evidence }: TaskRecord): { title: string; body: string } => {
     const name = `Cloud Tasks · ${SERVICE_NAMES[provider]}`

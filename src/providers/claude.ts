@@ -9,18 +9,16 @@ import { asksPerson, claudeCodeNote, claudeSession, lastWords } from '../core/sc
 import type { ClaudeChecksMade, TaskRecord } from '../core/types'
 import type { ClaudeCheck } from './claude-check'
 import { isFolder, readRun, type RunFolders } from './runs'
-import { openTerminal, screenOf, type TerminalPort } from './terminal'
+import { openTerminal, screenOf, type TerminalOptions } from './terminal'
 import { isLate, neverPickedUp } from './waiting'
 
-export interface ClaudeOptions {
+export interface ClaudeOptions extends TerminalOptions {
   runs: RunFolders
-  port: TerminalPort
   /** The person's settings allow checks without being asked. Each one uses some quota. */
   autoCheck: () => boolean | Promise<boolean>
   check: ClaudeCheck
   /** Gets the reason, in our words, when a session could not be read. */
   log?: (text: string) => void
-  platform?: NodeJS.Platform
   now?: () => number
 }
 
@@ -45,14 +43,13 @@ export class ClaudeProvider implements Provider {
   }
 
   async launch(task: TaskRecord, prompt: string): Promise<Partial<TaskRecord>> {
-    const { runs, port, platform } = this.options
     if (!isFolder(task.workspace.path)) throw new LaunchError({ code: 'folder_missing', detail: task.workspace.path })
-    const script = runs.create(
+    const script = this.options.runs.create(
       task.runDir!,
       { cli: 'claude', args: [], prompt: 'argument', prefix: '--cloud=', cwd: task.workspace.path },
       prompt
     )
-    return { terminalId: await openTerminal(port, task, 'Cloud Tasks: Claude', script, platform) }
+    return { terminalId: await openTerminal(this.options, task, 'Cloud Tasks: Claude', script) }
   }
 
   withdraw(task: TaskRecord): boolean {

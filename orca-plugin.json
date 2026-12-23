@@ -15,7 +15,7 @@
     "alt": "Illustration: three task cards for Codex, Claude and Antigravity, marked Turn finished, Running and Needs you."
   },
   "engines": {
-    "orca": ">=1.4.259"
+    "orca": ">=1.4.320"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -100,7 +100,8 @@
       },
       {
         "key": "notifications",
-        "title": "Notify when a turn finishes, fails or needs you",
+        "title": "Notify when a turn ends or needs you",
+        "description": "Also when the plugin cannot follow a task any more and somebody has to look.",
         "type": "boolean",
         "default": true
       },

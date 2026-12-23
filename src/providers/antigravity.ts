@@ -12,7 +12,7 @@ import { since } from '../core/schedule'
 import type { TaskRecord } from '../core/types'
 import { quotePath, readRun, type RunFolders, type RunSpec } from './runs'
 import { STATUSLINE_SCRIPT } from './scripts'
-import { openTerminal, screenOf, type TerminalPort } from './terminal'
+import { openTerminal, screenOf, type TerminalOptions } from './terminal'
 import { isLate, neverPickedUp } from './waiting'
 
 /**
@@ -23,10 +23,8 @@ const QUIET_START = { AGY_CLI_OSC7501: 'off' }
 /** How long after its exit the terminal is still read for the id. */
 const EXIT_WATCH_MS = 120_000
 
-export interface AntigravityOptions {
+export interface AntigravityOptions extends TerminalOptions {
   runs: RunFolders
-  port: TerminalPort
-  platform?: NodeJS.Platform
   now?: () => number
 }
 
@@ -51,11 +49,11 @@ export class AntigravityProvider implements Provider {
   }
 
   private async start(task: TaskRecord, dir: string, how: Pick<RunSpec, 'prompt' | 'prefix'>, prompt?: string): Promise<Partial<TaskRecord>> {
-    const { runs, port, platform } = this.options
+    const { runs } = this.options
     const neutral = runs.ensureNeutral()
     const recorder = join(dir, 'statusline.cjs')
     const settings = {
-      statusLine: { type: 'command', command: `node ${quotePath(recorder, platform)}`, stack_with_default: true },
+      statusLine: { type: 'command', command: `node ${quotePath(recorder)}`, stack_with_default: true },
       trustedWorkspaces: [neutral]
     }
     const resume = how.prompt === 'none' && task.cloudId ? [`--conversation=${task.cloudId}`] : []
@@ -65,7 +63,7 @@ export class AntigravityProvider implements Provider {
       prompt,
       { 'statusline.cjs': STATUSLINE_SCRIPT, 'settings.json': JSON.stringify(settings) }
     )
-    return { terminalId: await openTerminal(port, task, 'Cloud Tasks: Antigravity', script, platform) }
+    return { terminalId: await openTerminal(this.options, task, 'Cloud Tasks: Antigravity', script) }
   }
 
   withdraw(task: TaskRecord): boolean {

@@ -9,7 +9,7 @@ import { INVALID_ENVIRONMENT, ServiceError, TaskService, type ErrorCode, type Op
 import { StorageError, TaskStore } from './core/store'
 import { plain, type ProviderId, type TaskWorkspace } from './core/types'
 import { detailOf, summaryOf } from './core/view'
-import { langOf, worker as text, type Lang } from './i18n'
+import { langOf, ui, worker as text, type Lang } from './i18n'
 import type { Answer, WorkspaceRow } from './protocol'
 import { AntigravityProvider } from './providers/antigravity'
 import { ClaudeProvider } from './providers/claude'
@@ -109,31 +109,44 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  const counts = (): { live: number; waiting: number; queued: number } => {
+  const counts = () => {
     const tasks = service.list()
-    return {
-      live: liveCount(tasks),
-      waiting: tasks.filter((t) => t.status === 'needs_input').length,
-      queued: tasks.filter((t) => t.queued).length
-    }
+    const waiting = tasks.filter((t) => t.status === 'needs_input')
+    const live = liveCount(tasks)
+    return { live, waiting, summary: text.summary(lang, live, waiting.length, tasks.filter((t) => t.queued).length) }
   }
   let shown = ''
   /** The status bar item. Having one also makes Orca keep this worker running while it is enabled. */
   const showCount = (): void => {
-    const { live, waiting, queued } = counts()
+    const { live, waiting, summary } = counts()
     const update = {
       id: STATUS_ITEM,
-      text: text.bar(lang, live, waiting),
-      tone: waiting > 0 ? ('warning' as const) : live > 0 ? ('accent' as const) : ('neutral' as const),
-      tooltip: text.summary(lang, live, waiting, queued)
+      text: text.bar(lang, live, waiting.length),
+      tone: waiting.length > 0 ? ('warning' as const) : live > 0 ? ('accent' as const) : ('neutral' as const),
+      tooltip: text.named(lang, summary)
     }
     if (shown === JSON.stringify(update)) return
     shown = JSON.stringify(update)
     background('status bar', orca.host.call('statusBar.update', update))
   }
-  orca.commands.register('cloud-tasks.status', () => {
-    const { live, waiting, queued } = counts()
-    return text.summary(lang, live, waiting, queued)
+  /**
+   * A press on that item. Orca shows the returned text in its settings only. So this shows the terminal of
+   * the one task that waits for an answer there, or tells in a notice how things are.
+   */
+  orca.commands.register('cloud-tasks.status', async () => {
+    let body: string
+    try {
+      await listed()
+      const { waiting, summary } = counts()
+      body = summary
+      const [task, ...more] = waiting
+      const inTerminal = task !== undefined && more.length === 0 && task.link === undefined
+      if (inTerminal && (await service.open(task.id)) === 'focused') return text.named(lang, body)
+    } catch {
+      body = ui(lang, 'loadFailed')
+    }
+    await orca.host.call('notifications.show', { title: 'Cloud Tasks', body })
+    return text.named(lang, body)
   })
 
   const cleanUp = async (): Promise<void> => {

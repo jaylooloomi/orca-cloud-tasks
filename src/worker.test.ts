@@ -168,10 +168,62 @@ describe('the worker', () => {
     await worker.request('tasks.list', { locale: 'zh-TW' })
     assert.equal(bar(host).text, '雲端 0')
     await until(() => host.data().storage.locale === 'zh-TW', 'the saved language')
-    assert.match(String(await worker.command('cloud-tasks.status')), /^雲端任務：執行中 0 個/)
+    assert.match(String(await worker.command('cloud-tasks.status')), /^Cloud Tasks：執行中 0 個/)
     await worker.deactivate()
     const next = await start({ storage: { locale: 'zh-TW' } })
     await until(() => bar(next.host)?.text === '雲端 0', 'the status bar')
+  })
+
+  describe('a press on its item in the status bar', () => {
+    const press = (on: TestWorker) => on.command('cloud-tasks.status')
+    const notices = (host: MockHost) => host.callsOf('notifications.show') as Array<{ title: string; body: string }>
+
+    test('says how things are, also when notices about tasks are turned off', async () => {
+      const { worker, host } = await start({ settings: { notifications: false } })
+      assert.equal(await press(worker), 'Cloud Tasks: 0 running (0 waiting for you), 0 queued. The list is in the Cloud Tasks panel.')
+      assert.deepEqual(notices(host), [{ title: 'Cloud Tasks', body: '0 running (0 waiting for you), 0 queued. The list is in the Cloud Tasks panel.' }])
+    })
+
+    test('shows the terminal of the one task that waits for an answer there', async () => {
+      w.set('claude', { mode: 'trust' })
+      try {
+        const { worker, host } = await start()
+        const id = await send(worker, 'claude', 'asks')
+        await reach(worker, id, 'needs_input')
+        assert.equal(bar(host).text, 'Cloud 1 · 1 needs you')
+        const before = notices(host).length
+        await press(worker)
+        assert.deepEqual([host.callsOf('terminal.focus').length, notices(host).length], [1, before])
+
+        host.respond('terminal.focus', () => ({ focused: false }))
+        await press(worker)
+        assert.match(notices(host).at(-1)!.body, /^1 running \(1 waiting for you\)/, 'its terminal cannot be shown')
+
+        await reach(worker, await send(worker, 'claude', 'asks as well'), 'needs_input')
+        await press(worker)
+        assert.deepEqual([host.callsOf('terminal.focus').length, bar(host).text], [2, 'Cloud 2 · 2 need you'], 'which of the two?')
+      } finally {
+        w.set('claude', {})
+      }
+    })
+
+    test('does not show a terminal for a question that is answered in the browser', async () => {
+      const asks = record({
+        id: 'asks', provider: 'claude', status: 'needs_input', turns: 1, runDir: `${home}/none`, cloudId: 'session_A1', link: 'https://claude.ai/code/session_A1', terminalId: 'term-0',
+        updatedAt: Date.now(), checks: { count: 1, failures: 0, nextAt: Date.now() + 60_000 }, evidence: [{ at: 1, status: 'needs_input', code: 'claude_question' }]
+      })
+      const { worker, host } = await start({ storage: { 'task.asks': plain(asks) as never } })
+      await press(worker)
+      assert.deepEqual([host.callsOf('terminal.focus').length, notices(host).length], [0, 1])
+    })
+
+    test('does not claim that nothing runs when the tasks cannot be loaded', async () => {
+      const kept = storage({ format: 1, 'task.kept': plain(record({ id: 'kept', status: 'running' })) })
+      kept.unreadable = true
+      const { worker, host } = await start({ results: kept.results })
+      await press(worker)
+      assert.deepEqual(notices(host), [{ title: 'Cloud Tasks', body: 'The tasks could not be loaded.' }])
+    })
   })
 
   test('answers problems with a code instead of an error', async () => {

@@ -1,8 +1,8 @@
 // The three providers through the real TaskService and the generated launcher, with fake CLIs.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { delimiter, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { asAtStart, memoryKv, type MemoryKv } from '../core/fakes'
@@ -50,8 +50,8 @@ async function setup(over: Setup = {}) {
   const runs = new RunFolders(base, over.clis ?? TEST_CLIS)
   const providers: Record<ProviderId, Provider> = {
     codex: new CodexProvider({ runs, env: w.env, now }),
-    claude: new ClaudeProvider({ runs, port: terminals, autoCheck: () => auto.on, now, check: over.check ?? new ClaudeChecks(TEST_CLIS).run }),
-    antigravity: new AntigravityProvider({ runs, port: terminals, now })
+    claude: new ClaudeProvider({ runs, port: terminals, env: w.env, autoCheck: () => auto.on, now, check: over.check ?? new ClaudeChecks(TEST_CLIS).run }),
+    antigravity: new AntigravityProvider({ runs, port: terminals, env: w.env, now })
   }
   const store = new TaskStore(kv)
   await store.load()
@@ -931,6 +931,16 @@ describe('a terminal that does not do its part', () => {
       const s = await setup({ base: tempDir('a\u201d b-') })
       const id = await s.send(provider, 'x')
       assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['failed', 'unsafe_path', '\u201d (U+201D)'])
+      assert.deepEqual([s.terminals.opened, s.w.calls()], [[], []])
+    })
+
+    it(`${provider}: no terminal opens when Node.js is missing, which would only be seen there`, async () => {
+      const s = await setup()
+      // A folder of that name is no program, and a relative path would mean the project.
+      s.w.env.PATH = [s.w.bin, 'relative', tempDir()].join(delimiter)
+      mkdirSync(join(s.w.bin, WINDOWS ? 'node.exe' : 'node'))
+      const id = await s.send(provider, 'x')
+      assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['failed', 'node_missing'])
       assert.deepEqual([s.terminals.opened, s.w.calls()], [[], []])
     })
 
