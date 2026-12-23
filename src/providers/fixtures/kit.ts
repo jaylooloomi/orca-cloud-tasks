@@ -148,7 +148,7 @@ export class FakeTerminals implements TerminalPort {
   silent = false
 
   constructor(private readonly env: NodeJS.ProcessEnv) {
-    cleanups.push(() => this.opened.forEach((_, i) => this.close(`term-${i}`)))
+    cleanups.push(() => this.opened.forEach((_, i) => this.end(i, 'SIGKILL')))
   }
 
   async create(input: { workspaceId: string; title: string; command: string }): Promise<string> {
@@ -165,7 +165,8 @@ export class FakeTerminals implements TerminalPort {
     const terminal = this.opened[index]!
     const script = /^node (?:"([^"]+)"|'([^']+)')$/.exec(terminal.command)
     if (!script) throw new Error(`unexpected command: ${terminal.command}`)
-    const child = spawn(process.execPath, [(script[1] ?? script[2])!], { env: this.env, stdio: ['ignore', 'pipe', 'pipe'] })
+    // Outside Windows a terminal is a process group of its own, which is hung up as a whole.
+    const child = spawn(process.execPath, [(script[1] ?? script[2])!], { env: this.env, stdio: ['ignore', 'pipe', 'pipe'], detached: !WINDOWS })
     terminal.child = child
     let text = ''
     const add = (d: string): void => {
@@ -187,7 +188,19 @@ export class FakeTerminals implements TerminalPort {
   }
 
   close(terminalId: string): void {
-    this.opened[Number(terminalId.slice(5))]?.child?.kill('SIGKILL')
+    this.end(Number(terminalId.slice(5)), 'SIGHUP')
+  }
+
+  private end(index: number, signal: 'SIGHUP' | 'SIGKILL'): void {
+    const child = this.opened[index]?.child
+    if (child?.pid === undefined) return
+    // Windows ends the children of a process together with it.
+    if (WINDOWS) return void child.kill('SIGKILL')
+    try {
+      process.kill(-child.pid, signal)
+    } catch {
+      // Nothing runs in it any more.
+    }
   }
 }
 
