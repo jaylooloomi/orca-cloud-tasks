@@ -17,12 +17,18 @@ async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv()) {
   const providers = { codex: new FakeProvider('codex'), claude: new FakeProvider('claude'), antigravity: new FakeProvider('antigravity') }
   providers.codex.supportsFollowUp = true
   const notified: string[] = []
+  /** Whether the settings had to be sure, each time. Set `fail` to let them say that they are not. */
+  const asked: boolean[] & { fail?: boolean } = []
   const store = new TaskStore(kv)
   await store.load()
   const service = new TaskService({
     store,
     providers,
-    options: () => options,
+    options: (sure = false) => {
+      asked.push(sure)
+      if (sure && asked.fail) throw new Error('not sure')
+      return options
+    },
     now: () => (clock.now += 1),
     newId: () => `id-${++seq}`,
     notify: (t) => notified.push(`${t.id} ${t.status}`),
@@ -30,7 +36,7 @@ async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv()) {
   })
   const add = (key: string, provider: ProviderId = 'claude', prompt = 'do it') =>
     service.create({ provider, prompt, idempotencyKey: key, workspace: WORKSPACE })
-  return { service, store, options, clock, files, notified, add, ...providers }
+  return { service, store, options, asked, clock, files, notified, add, ...providers }
 }
 
 const refusedWith = (code: ServiceErrorCode) => (err: unknown) => err instanceof ServiceError && err.code === code
@@ -49,6 +55,14 @@ describe('creating a task', () => {
     const [a, b] = await Promise.all([add('same'), add('same')])
     assert.equal(a.id, b.id)
     assert.equal(service.list().length, 1)
+  })
+
+  it('but not when the text, the service or the workspace is another one by now', async () => {
+    const { service, add } = await build()
+    const elsewhere = { provider: 'claude', prompt: 'do it', idempotencyKey: 'same', workspace: { ...WORKSPACE, id: 'ws-2' } } as const
+    const made = [await add('same'), await add('same', 'claude', 'do that'), await add('same', 'codex'), await service.create(elsewhere)]
+    assert.equal(new Set(made.map((t) => t.id)).size, 4)
+    assert.deepEqual([(await add('same', 'claude', ' do it ')).id, (await service.create(elsewhere)).id], [made[0]!.id, made[3]!.id])
   })
 
   it('refuses what cannot be sent before storing anything', async () => {
@@ -174,6 +188,22 @@ describe('confirming', () => {
     assert.deepEqual(codex.launched, [t.id])
   })
 
+  it('starts a waiting one only when the settings say the same twice', async () => {
+    const { service, add, claude, options, asked } = await build({ maxLive: 1 })
+    const [a, b] = [await add('a'), await add('b')]
+    for (const t of [a, b]) await service.confirm(t.id)
+    asked.length = 0
+    await service.tick()
+    assert.deepEqual([...asked], [false], 'no slot, so there is nothing to make sure of')
+    options.maxLive = 2
+    asked.fail = true
+    await assert.rejects(service.tick(), /not sure/)
+    assert.deepEqual(claude.launched, [a.id])
+    asked.fail = false
+    await service.tick()
+    assert.deepEqual([claude.launched, [...asked]], [[a.id, b.id], [false, false, true, false, true]])
+  })
+
   it('puts a queued task back to a draft when its service was turned off', async () => {
     const { service, add, options, claude } = await build({ maxLive: 1 })
     const [a, b] = [await add('a'), await add('b')]
@@ -234,6 +264,41 @@ describe('a start that fails', () => {
       assert.deepEqual([now.terminalId, launched, notified.length], [problem ? undefined : 'late', 1, problem ? 1 : 0], later)
     }
   })
+})
+
+it('the late result of a start is not written over a newer turn, a newer status or a removal', async () => {
+  for (const [what, expected] of [['a newer turn', 'starting/follow_up/2'], ['a newer status', 'done/codex_done/1'], ['a removal', undefined]] as const) {
+    const kv = memoryKv()
+    const { service, store, add, codex, notified } = await build({}, kv)
+    const t = await add('a', 'codex')
+    codex.unsent = false
+    codex.launch = async () => {
+      kv.broken = true
+      throw new Error('timed out')
+    }
+    await assert.rejects(service.confirm(t.id), refusedWith('launch_unsaved'))
+    kv.broken = false
+    let go = (): void => undefined
+    let later: Promise<unknown> | undefined
+    if (what === 'a removal') await service.forget(t.id, true)
+    else {
+      codex.seen = { status: 'done', code: 'codex_done', patch: { cloudId: 'abc' } }
+      await service.observe(t.id)
+      codex.seen = undefined
+      codex.launch = () => new Promise((r) => (go = () => r({})))
+      if (what === 'a newer turn') {
+        later = service.followUp(t.id, 'second', 1)
+        while (store.get(t.id)!.turns < 2) await new Promise((r) => setTimeout(r, 1))
+      }
+    }
+    notified.length = 0
+    await service.tick()
+    go()
+    await later
+    const now = store.get(t.id)
+    assert.equal(now && `${now.status}/${now.evidence.at(-1)!.code}/${now.turns}`, expected, what)
+    assert.deepEqual(notified, [], what)
+  }
 })
 
 it('opens a conversation once when two windows ask for it at the same time', async () => {
@@ -341,6 +406,21 @@ describe('observing', () => {
     assert.equal(notified.length, 1)
   })
 
+  it('takes back that a turn has ended when a check sees that its session went on, also when no other check comes', async () => {
+    const { service, add, claude, notified } = await build()
+    const t = await add('a')
+    await service.confirm(t.id)
+    for (const code of ['claude_question', 'claude_working', 'claude_turn_error', 'claude_unclear_end'] as const) {
+      claude.seen = { status: 'done', code: 'claude_turn_ended', patch: { lastReply: 'one' } }
+      await service.check(t.id)
+      claude.seen = { status: 'unknown', code, detail: 'red or blue?' }
+      await service.check(t.id)
+      const { status, evidence } = service.get(t.id)!
+      assert.deepEqual([status, evidence.at(-1)!.code, evidence.at(-1)!.detail], ['unknown', code, 'red or blue?'])
+    }
+    assert.equal(notified.filter((n) => n.endsWith('unknown')).length, 1, 'only an error is news: the others were asked for')
+  })
+
   it('saves what a look must not lose before the look goes on, and only for the turn it belongs to', async () => {
     const kv = memoryKv()
     const { service, add, claude } = await build({}, kv)
@@ -351,7 +431,7 @@ describe('observing', () => {
     claude.observe = async (_, { save }) => {
       await save({ checks })
       saved.push((kv.data.get(`task.${t.id}`) as TaskRecord).checks)
-      await service.forget(t.id)
+      await service.forget(t.id, true)
       await assert.rejects(save({ checks: { count: 2, failures: 0 } }))
       return undefined
     }
@@ -383,6 +463,28 @@ describe('observing', () => {
     assert.equal(await looks(), 0)
     claude.watch = true
     assert.equal(await looks(), 1)
+  })
+
+  it('says since when the computer has been awake: a gap between two looks was a sleep, or the clock was set', async () => {
+    const { service, add, claude, clock } = await build()
+    const t = await add('a')
+    const awake: number[] = []
+    claude.observe = async (_, { awakeSince }) => void awake.push(awakeSince)
+    const [start, hour] = [clock.now, 60 * 60_000]
+    // Awake all the time, with nothing to look at.
+    for (let i = 0; i < 10; i++) {
+      clock.now += 30_000
+      await service.tick()
+    }
+    await service.confirm(t.id)
+    for (const [step, look] of [[0, 'tick'], [30_000, 'tick'], [30_000, 'check'], [2 * hour, 'check'], [5000, 'tick'], [-8 * hour, 'tick'], [5000, 'tick']] as const) {
+      clock.now += step
+      await (look === 'tick' ? service.tick() : service.check(t.id))
+    }
+    const [first, , , woke, , set] = awake
+    assert.ok(Math.abs(first! - start) < 100)
+    assert.deepEqual(awake, [first, first, first, woke, woke, set, set])
+    assert.ok(woke! - first! > 2 * hour && set! < first!)
   })
 
   it('goes on looking at unknown ones after the clock was set back', async () => {
@@ -585,12 +687,30 @@ describe('removing', () => {
     const [a, b] = [await add('a'), await add('b')]
     await service.confirm(a.id)
     await service.confirm(b.id)
-    await service.forget(a.id)
-    await service.forget(a.id)
+    await service.forget(a.id, true)
+    await service.forget(a.id, true)
     assert.equal(service.get(a.id), undefined)
     assert.deepEqual(files.deleted, [a.id])
     await service.tick()
     assert.deepEqual(claude.launched, [a.id, b.id])
+  })
+
+  it('needs the warning for every task that may still run, also when the panel did not know that yet', async () => {
+    const { service, add, claude } = await build()
+    const t = await add('a')
+    await service.confirm(t.id)
+    for (const [status, code, allowed] of [
+      [undefined, undefined, false], ['running', 'claude_working', false], ['needs_input', 'claude_question', false], ['unknown', 'claude_checks_over', false],
+      ['done', 'claude_turn_ended', true]
+    ] as const) {
+      if (status) claude.seen = { status, code }
+      await service.observe(t.id)
+      if (allowed) await service.forget(t.id)
+      else await assert.rejects(service.forget(t.id), refusedWith('task_changed'), status)
+      assert.equal(service.get(t.id) === undefined, allowed, status)
+    }
+    await service.forget((await add('a draft')).id)
+    assert.deepEqual(service.list(), [])
   })
 
   it('gives up a start that may still send something, but not one whose text was taken back', async () => {
@@ -599,7 +719,7 @@ describe('removing', () => {
       const t = await add('a', 'codex')
       codex.unsent = unsent
       await service.confirm(t.id)
-      await service.forget(t.id)
+      await service.forget(t.id, true)
       assert.deepEqual(codex.abandoned, unsent ? [] : [t.id])
     }
   })

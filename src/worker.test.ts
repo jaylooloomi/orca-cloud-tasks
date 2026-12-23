@@ -66,9 +66,17 @@ function storage(data: Record<string, unknown> = {}) {
     'storage.keys': () => ({ keys: kept.unreadable ? [] : Object.keys(data) }),
     'storage.get': (p: { key: string }) => ({ value: kept.unreadable ? null : (data[p.key] ?? null) }),
     'storage.set': (p: { key: string; value: unknown }) => write(() => (data[p.key] = p.value)),
-    'storage.delete': (p: { key: string }) => write(() => delete data[p.key])
+    // While Orca cannot read its file, it deletes nothing and answers as if it had.
+    'storage.delete': (p: { key: string }) => (kept.unreadable ? { ok: true } : write(() => delete data[p.key]))
   }
   return kept
+}
+/** The person's settings, and Orca's answer while it cannot read its file: the defaults, without an error. */
+function answers(own: Record<string, unknown>) {
+  const file = { lockedUntil: 0, results: {} as Record<string, unknown> }
+  const defaults = { maxLive: 2, retentionDays: 7, claudeAutoCheck: true, claudeEnabled: true }
+  file.results = { 'settings.get': () => ({ settings: Date.now() < file.lockedUntil ? defaults : { ...defaults, ...own } }) }
+  return file
 }
 const list = (on: TestWorker) => on.request('tasks.list', { locale: 'en' })
 const bar = (host: MockHost) => host.callsOf('statusBar.update').at(-1) as { text: string; tone: string; tooltip: string }
@@ -162,6 +170,32 @@ describe('the worker', () => {
     const shown = (await worker.request('tasks.list', { locale: 'en' })).tasks[0]!
     assert.deepEqual([shown.reason?.code, shown.nextCheckAt], ['claude_checks_off', undefined])
     assert.equal(w.calls().length, before)
+  })
+
+  test('uses no quota and deletes nothing because of wrong answers about the settings, as while their file is locked', async () => {
+    const { existsSync } = await import('node:fs')
+    const first = await start()
+    const [due, old] = [await send(first.worker, 'claude', 'a check is due'), await send(first.worker, 'codex', 'ended long ago')]
+    await reach(first.worker, due, 'running')
+    await reach(first.worker, old, 'done')
+    await first.worker.deactivate()
+    const { [`task.${due}`]: one, [`task.${old}`]: two } = first.host.data().storage as unknown as Record<string, TaskRecord>
+    const tasks = [
+      { ...one!, checks: { count: 1, failures: 0, nextAt: Date.now() - 1000 } },
+      { ...two!, updatedAt: Date.now() - 10 * 24 * 60 * 60_000 },
+      record({ id: 'waits', provider: 'claude', queued: true, workspace: { id: 'here', name: 'here', path: project } })
+    ]
+    const checks = () => w.calls('claude').filter((c) => c.check).length
+    const before = checks()
+    const own = answers({ claudeAutoCheck: false, retentionDays: 90, maxLive: 1 })
+    const kept = storage({ format: 1, ...Object.fromEntries(tasks.map((t) => [`task.${t.id}`, plain(t)])) })
+    // The look and the clean-up both ask as soon as the worker starts.
+    own.lockedUntil = Date.now() + 1000
+    const { worker, host } = await start({ results: { ...kept.results, ...own.results } })
+    const reason = async () => (await list(worker)).tasks.find((t) => t.id === due)?.reason?.code
+    await until(async () => (await reason()) === 'claude_checks_off', 'the look after the wrong answers', 20_000)
+    await until(() => host.callsOf('terminal.create').length === 1, 'the task that waits: its slot is free now', 20_000)
+    assert.deepEqual([checks() - before, existsSync(two!.runDir!)], [0, true])
   })
 
   test('uses the language of the panel for its own texts, also after a restart', async () => {
@@ -320,6 +354,15 @@ describe('the worker', () => {
     assert.equal(w.calls().length, before)
   })
 
+  test('removes a task that may still run only when the person was warned', async () => {
+    const { worker } = await start({ storage: { 'task.runs': plain(record({ id: 'runs', status: 'running', turns: 1, updatedAt: Date.now() })) as never } })
+    for (const input of [{ id: 'runs', warned: false }, { id: 'runs' }, { id: 'runs', warned: 'yes' }]) {
+      assert.deepEqual(await worker.request('tasks.forget', input as never), { ok: false, code: 'task_changed' })
+    }
+    assert.deepEqual(await worker.request('tasks.forget', { id: 'runs', warned: true }), { ok: true })
+    assert.deepEqual((await list(worker)).tasks, [])
+  })
+
   test('removes a task with its files, and keeps its hands off everything else', async () => {
     const { worker, host } = await start()
     const id = await send(worker, 'codex', 'to be removed')
@@ -328,7 +371,7 @@ describe('the worker', () => {
     const runs = `${home}/.orca-cloud-tasks/runs`
     mkdirSync(`${runs}/of-another-copy-1`, { recursive: true })
     assert.ok(readdirSync(runs).includes(`${id}-1`))
-    await until(async () => (await worker.request('tasks.forget', { id }), !readdirSync(runs).includes(`${id}-1`)), 'the files to be deleted')
+    await until(async () => (await worker.request('tasks.forget', { id, warned: false }), !readdirSync(runs).includes(`${id}-1`)), 'the files to be deleted')
     assert.ok(readdirSync(runs).includes('of-another-copy-1'))
     await until(() => Object.keys(host.data().storage).every((k) => !k.includes(id)), 'an empty storage')
   })

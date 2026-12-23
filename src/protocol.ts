@@ -38,7 +38,8 @@ declare module 'orca' {
     /** `after`: the number of turns that the person saw. A repeated request starts no second one. */
     'tasks.followUp': { input: { id: string; text: string; after: number }; output: Answer }
     'tasks.open': { input: { id: string }; output: Answer<{ result: OpenResult }> }
-    'tasks.forget': { input: { id: string }; output: Answer }
+    /** `warned`: the person has read that the task may keep running. */
+    'tasks.forget': { input: { id: string; warned: boolean }; output: Answer }
     /** Workspaces on this computer. `hidden` counts the ones on SSH hosts or in WSL. */
     'workspaces.list': { output: { workspaces: WorkspaceRow[]; focusedId: string | null; hidden: number } }
   }

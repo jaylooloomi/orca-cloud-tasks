@@ -107,6 +107,10 @@ const REASON: Record<ReasonCode, Both> = {
     'A turn of Claude has ended without an answer to the newest message. Open the session in the browser.',
     'Claude 有一輪已結束，但最新的訊息還沒有回答，請在瀏覽器開啟工作階段。'
   ],
+  claude_no_answer: [
+    'The last turn of Claude ended without an answer, also at the second look. Automatic checks stop here. Open the session in the browser.',
+    'Claude 最後一輪結束時沒有回答，再次檢查仍相同，已停止自動檢查。請在瀏覽器開啟工作階段。'
+  ],
   claude_unreadable: ['The session could not be read.', '無法讀取這個工作階段。'],
   claude_no_reader: [
     'The Claude command-line tool did not offer to read its sessions: it is signed out, or this plugin does not know its version. To sign in, use the account that started this task (claude auth login).',
@@ -167,6 +171,7 @@ const ERROR: Record<ErrorCode, Both> = {
   not_supported: ['This service has no follow-up here. Go on in the browser or the terminal.', '這個服務無法在此續問，請在瀏覽器或終端機繼續。'],
   not_done: ['A follow-up is possible once the turn has finished.', '本輪結束後才能續問。'],
   turn_changed: ['This task has had another follow-up since you saw it. Look at it before you send yours.', '這個任務在顯示之後已有另一則續問，請先查看再送出。'],
+  task_changed: ['This task has changed since you saw it. Look at it again, then remove it.', '這個任務在顯示之後已有變化，請先查看再移除。'],
   busy: ['All slots are in use. Wait for a task to finish.', '執行名額已滿，請等其他任務結束。'],
   too_many: [
     'The list is full of tasks that are open or unknown. Remove some of them first.',

@@ -21,8 +21,17 @@ export function isLive(status: TaskStatus): boolean {
   return status === 'starting' || status === 'running' || status === 'needs_input'
 }
 
-export function canTransition(from: TaskStatus, to: TaskStatus): boolean {
-  return NEXT[from].includes(to)
+/** It was sent, or may have been, and nothing says that it has ended. */
+export function mayRun(status: TaskStatus): boolean {
+  return isLive(status) || status === 'unknown'
+}
+
+/** What a session says that has gone on after the end of a turn. Not that it could not be read. */
+const WENT_ON: ReadonlySet<ReasonCode> = new Set<ReasonCode>(['claude_working', 'claude_question', 'claude_turn_error', 'claude_unclear_end', 'claude_no_answer'])
+
+export function canTransition(from: TaskStatus, to: TaskStatus, code?: ReasonCode): boolean {
+  const ended = from === 'done' || from === 'failed'
+  return NEXT[from].includes(to) || (ended && to === 'unknown' && code !== undefined && WENT_ON.has(code))
 }
 
 export class IllegalTransition extends Error {
@@ -56,6 +65,6 @@ export function transition(
   now: number,
   patch: Partial<TaskRecord> = {}
 ): TaskRecord {
-  if (!canTransition(task.status, to)) throw new IllegalTransition(task.status, to)
+  if (!canTransition(task.status, to, reason.code)) throw new IllegalTransition(task.status, to)
   return { ...withReason(task, to, reason, now), ...patch, status: to, queued: false, updatedAt: now }
 }

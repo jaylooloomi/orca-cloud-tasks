@@ -4,7 +4,7 @@ import { promptProblem, type PromptProblem } from './prompt'
 import { LaunchError, type Observation, type OpenResult, type Provider } from './provider'
 import { since } from './schedule'
 import { liveCount, nextQueued } from './scheduler'
-import { canTransition, isLive, presentable, transition, withReason, type Reason } from './state'
+import { canTransition, isLive, mayRun, presentable, transition, withReason, type Reason } from './state'
 import { StorageError, type TaskStore } from './store'
 import { PROVIDERS, type ProviderId, type ReasonCode, type TaskRecord, type TaskStatus, type TaskWorkspace } from './types'
 
@@ -19,6 +19,7 @@ export type ServiceErrorCode =
   | 'not_supported'
   | 'not_done'
   | 'turn_changed'
+  | 'task_changed'
   | 'busy'
   | 'too_many'
   | 'launch_unsaved'
@@ -51,7 +52,8 @@ export const INVALID_ENVIRONMENT = 'invalid'
 export interface ServiceDeps {
   store: TaskStore
   providers: Record<ProviderId, Provider>
-  options: () => Options | Promise<Options>
+  /** `sure`: rejects when one answer may be wrong for a moment, which is no reason to start something. */
+  options: (sure?: boolean) => Options | Promise<Options>
   now?: () => number
   newId?: () => string
   /** Tells the person about a task that ended or that nobody but them can go on with. */
@@ -62,6 +64,8 @@ export interface ServiceDeps {
   changed?: () => void
 }
 
+/** Looks come every few seconds. After a longer pause the computer has slept, or its clock was set. */
+const PAUSE_MS = 60_000
 /** Unknown tasks are looked at again at this pace, for a day. */
 const UNKNOWN_EVERY_MS = 60_000
 const UNKNOWN_FOR_MS = 24 * 60 * 60_000
@@ -104,10 +108,13 @@ export class TaskService {
   private readonly opening = new Map<string, Promise<OpenResult>>()
   /** What became of a start, when Orca could not save it. The next look tries again. */
   private readonly unsaved = new Map<string, () => Promise<void>>()
+  private lastLook: number
+  private awakeSince: number
 
   constructor(private readonly deps: ServiceDeps) {
     this.now = deps.now ?? Date.now
     this.newId = deps.newId ?? (() => globalThis.crypto.randomUUID())
+    this.awakeSince = this.lastLook = this.now()
   }
 
   get(id: string): TaskRecord | undefined {
@@ -118,7 +125,10 @@ export class TaskService {
     return this.deps.store.list()
   }
 
-  /** Stores a draft. The same idempotency key returns the existing task. */
+  /**
+   * Stores a draft. The same key for the same task returns the one that exists: the answer to the first
+   * request was lost. The person can have changed the text before they pressed again, and then it is another.
+   */
   async create(input: CreateInput): Promise<TaskRecord> {
     if (!(PROVIDERS as readonly string[]).includes(input.provider)) throw new ServiceError('unknown_service')
     const prompt = input.prompt.trim()
@@ -130,7 +140,9 @@ export class TaskService {
     if (!options.enabled[input.provider]) throw new ServiceError('service_disabled')
     const idempotencyKey = input.idempotencyKey.slice(0, 80)
     const task = await this.deps.store.mutate(() => {
-      const existing = this.list().find((t) => t.idempotencyKey === idempotencyKey)
+      const existing = this.list().find(
+        (t) => t.idempotencyKey === idempotencyKey && t.provider === input.provider && t.prompt === prompt && t.workspace.id === workspace.id
+      )
       if (existing) return existing
       const at = this.now()
       const draft: TaskRecord = {
@@ -229,6 +241,7 @@ export class TaskService {
   private async look(id: string, manual: boolean): Promise<Observation | undefined> {
     const before = this.get(id)
     if (!before || before.status === 'pending') return undefined
+    this.noticePause()
     this.lookedAt.set(id, this.now())
     /** The record as it is now, unless a follow-up has started: what is seen belongs to an older turn then. */
     const current = (): TaskRecord | undefined => {
@@ -243,7 +256,7 @@ export class TaskService {
       })
       this.changed()
     }
-    const found = await this.deps.providers[before.provider].observe(before, { manual, save }).catch((err: unknown) => {
+    const found = await this.deps.providers[before.provider].observe(before, { manual, awakeSince: this.awakeSince, save }).catch((err: unknown) => {
       if (err instanceof StorageError) throw err
       // A provider that cannot read its state leaves the task as it is; it never guesses.
       return undefined
@@ -256,7 +269,7 @@ export class TaskService {
       const patch = { ...seen.patch, ...(seen.patch?.lastReply !== undefined ? { replyTurn: cur.turns } : {}) }
       const last = cur.evidence.at(-1)?.code
       if (seen.status !== cur.status) {
-        if (!canTransition(cur.status, seen.status)) {
+        if (!canTransition(cur.status, seen.status, seen.code)) {
           const facts = whateverTheStatus(patch)
           if (!differs(cur, facts)) return undefined
           const next = { ...cur, ...facts }
@@ -282,6 +295,7 @@ export class TaskService {
 
   /** Looks at every task whose state can still change by itself. Then waiting ones start in free slots. */
   async tick(): Promise<void> {
+    this.noticePause()
     for (const [id, save] of [...this.unsaved]) await this.settle(id, save)
     const now = this.now()
     const due = this.list().filter((t) => {
@@ -292,6 +306,12 @@ export class TaskService {
     })
     await Promise.all(due.map((t) => this.observe(t.id)))
     await this.pump()
+  }
+
+  private noticePause(): void {
+    const now = this.now()
+    if (since(this.lastLook, now) > PAUSE_MS) this.awakeSince = now
+    this.lastLook = now
   }
 
   /** Shows the task's terminal, or resumes its conversation in a new one. Two windows that ask at once get the same. */
@@ -316,10 +336,14 @@ export class TaskService {
     return result
   }
 
-  /** Removes the local record and files only. The cloud task may keep running; the panel says so. */
-  async forget(id: string, _warned = false): Promise<void> {
+  /**
+   * Removes the local record and files only. The cloud task may keep running, and `warned` means that the
+   * person has read so. What the panel shows can be older than the task: a draft that has been sent since.
+   */
+  async forget(id: string, warned = false): Promise<void> {
     const gone = await this.deps.store.mutate(() => {
       const t = this.get(id)
+      if (t && !warned && mayRun(t.status)) throw new ServiceError('task_changed')
       if (t) this.deps.store.remove(id)
       return t
     })
@@ -377,7 +401,8 @@ export class TaskService {
   private async pump(): Promise<void> {
     for (let guard = 0; guard < 50; guard++) {
       if (!this.list().some((t) => t.queued)) return
-      const options = await this.deps.options()
+      if (!nextQueued(this.list(), (await this.deps.options()).maxLive)) return
+      const options = await this.deps.options(true)
       const next = await this.deps.store.mutate(() => {
         const q = nextQueued(this.list(), options.maxLive)
         if (!q) return undefined

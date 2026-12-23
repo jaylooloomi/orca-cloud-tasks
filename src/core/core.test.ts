@@ -3,9 +3,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { memoryKv, record } from './fakes'
 import { clampMaxLive, liveCount, nextQueued } from './scheduler'
+import { twice } from './settings'
+import { isDue } from './schedule'
 import { canTransition, IllegalTransition, transition } from './state'
 import { MAX_STORED_TASKS, StorageError, TaskStore } from './store'
-import { clip, MAX_PROMPT_CHARS, MAX_REPLY_CHARS, STATUSES } from './types'
+import { clip, MAX_PROMPT_CHARS, MAX_REPLY_CHARS, REASONS, STATUSES } from './types'
 
 describe('state machine', () => {
   it('allows the documented path', () => {
@@ -32,6 +34,13 @@ describe('state machine', () => {
     assert.equal(next.updatedAt, 9)
     assert.deepEqual([next.evidence[0]!.at, next.evidence[0]!.code, next.evidence[0]!.status], [9, 'confirmed', 'starting'])
     assert.ok(next.evidence[0]!.detail!.length <= 501, 'vendor text is cut')
+  })
+
+  it('lets a finished turn become unknown only when its session was read and has gone on', () => {
+    for (const from of ['done', 'failed'] as const) {
+      assert.deepEqual(REASONS.filter((code) => canTransition(from, 'unknown', code)), ['claude_working', 'claude_question', 'claude_turn_error', 'claude_unclear_end', 'claude_no_answer'])
+      assert.equal(canTransition(from, 'unknown'), false)
+    }
   })
 
   it('caps the history', () => {
@@ -99,6 +108,44 @@ describe('TaskStore', () => {
     kv.get = get
     await store.load()
     assert.deepEqual([store.list().length, store.droppedOnLoad], [2, 0])
+  })
+
+  it('nor one that it could read for a moment only, when our own key was written', async () => {
+    const kv = memoryKv()
+    const first = new TaskStore(kv)
+    await first.mutate(() => first.put(record({ id: 'a' })))
+    const { keys } = kv
+    // Another program reads the file, and reads it again as soon as it has been written.
+    kv.keys = async () => []
+    const store = new TaskStore(kv)
+    await assert.rejects(store.load(), StorageError)
+    kv.keys = keys
+    await store.load()
+    assert.deepEqual(store.list().map((t) => t.id), ['a'])
+  })
+
+  it('keeps the mark of a removed task until its record is really gone, whatever Orca answers', async () => {
+    const kv = memoryKv()
+    const store = new TaskStore(kv)
+    await store.load()
+    await store.mutate(() => store.put(record({ id: 'a' })))
+    const { delete: works } = kv
+    kv.delete = async () => undefined
+    await store.mutate(() => store.remove('a'))
+    // It works again from the second one on.
+    let calls = 0
+    kv.delete = async (key) => { if (++calls > 1) await works(key) }
+    await assert.rejects(store.filesDeleted('a'), StorageError)
+    const again = new TaskStore(memoryKv(kv.data))
+    await again.load()
+    assert.deepEqual([again.list(), again.removed(), store.removed()], [[], ['a'], ['a']])
+    await store.filesDeleted('a')
+    assert.deepEqual([[...kv.data.keys()], store.removed()], [['format'], []])
+    // An empty answer proves nothing: it is the one for a file that cannot be read.
+    await store.mutate(() => store.put(record({ id: 'b' })))
+    await store.mutate(() => store.remove('b'))
+    kv.unreadable = true
+    await assert.rejects(store.filesDeleted('b'), StorageError)
   })
 
   it('does not bring back a removed task when the last write is missing', async () => {
@@ -194,6 +241,24 @@ describe('scheduler', () => {
   it('clamps the configured limit', () => {
     assert.deepEqual([undefined, 0, 99, 2.5, 3].map(clampMaxLive), [2, 1, 4, 2, 3])
   })
+})
+
+it('an answer about the settings counts only when it is given twice, whichever of the two is the wrong one', async () => {
+  const [own, defaults] = [{ maxLive: 1 }, { maxLive: 2 }]
+  const order: unknown[] = []
+  const ask = (...answers: object[]) => {
+    order.length = 0
+    return twice(async () => (order.push(answers[0]), answers.shift()), async () => order.push('pause'))
+  }
+  assert.deepEqual(await ask(own, { ...own }), own)
+  assert.deepEqual(order, [own, 'pause', own])
+  await assert.rejects(ask(own, defaults), /not the same/)
+  await assert.rejects(ask(defaults, own), /not the same/)
+})
+
+it('a check is due at its time, and also when it is planned further ahead than any: the clock was set back', () => {
+  const [now, hour] = [1_000_000_000, 60 * 60_000]
+  assert.deepEqual([now - 1, now, now + 1, now + hour, now + hour + 1].map((at) => isDue(at, now)), [true, true, false, false, true])
 })
 
 it('text is cut without splitting a character', () => {

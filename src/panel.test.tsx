@@ -265,11 +265,13 @@ describe('a task in the list', () => {
       assert.ok(!asks.includes(not), `${JSON.stringify(over)}, not: ${not}`)
       assert.deepEqual(asked(host, 'tasks.forget'), [])
       await panel.press(button('Remove from the list'))
-      assert.deepEqual(asked(host, 'tasks.forget'), [{ id: 't1' }])
+      assert.deepEqual(asked(host, 'tasks.forget'), [{ id: 't1', warned: over.status !== 'done' }], 'the worker is told what the person has read')
     }
-    const { panel, host } = await show(state([draft()]), { 'tasks.forget': { ok: true } })
+    // A draft goes at once. When it is one no longer, because another window has sent it, the worker refuses.
+    const { panel, host } = await show(state([draft()]), { 'tasks.forget': { ok: false, code: 'task_changed' } })
     await panel.press(button('Discard'))
-    assert.equal(asked(host, 'tasks.forget').length, 1, 'a draft goes at once')
+    assert.deepEqual(asked(host, 'tasks.forget'), [{ id: 't1', warned: false }])
+    assert.ok(says(panel, 'This task has changed since you saw it.'))
   })
 
   test('shows the reply, the full text and the history, also when they are long', async () => {

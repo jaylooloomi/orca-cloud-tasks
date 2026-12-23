@@ -94,7 +94,9 @@ export class TaskStore {
     await this.kv.set(FORMAT, 1).catch((err: unknown) => {
       throw storageError(err)
     })
-    return this.kv.keys()
+    const again = await this.kv.keys()
+    if (!again.includes(FORMAT)) throw new StorageError('the stored tasks could not be read')
+    return again
   }
 
   /** Newest first. */
@@ -156,6 +158,9 @@ export class TaskStore {
   filesDeleted(id: string): Promise<void> {
     return this.mutate(async () => {
       await this.kv.delete(PREFIX + id)
+      // While Orca cannot read its file, it deletes nothing and answers as if it had.
+      const keys = await this.kv.keys()
+      if (!keys.includes(FORMAT) || keys.includes(PREFIX + id)) throw new StorageError('a removed task is still stored')
       await this.kv.delete(REMOVED + id)
       this.gone.delete(id)
     })

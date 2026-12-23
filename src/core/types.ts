@@ -55,6 +55,7 @@ export const REASONS = [
   'claude_stopped',
   'claude_turn_error',
   'claude_unclear_end',
+  'claude_no_answer',
   'claude_unreadable',
   'claude_no_reader',
   'claude_check_slow',

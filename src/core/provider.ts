@@ -21,6 +21,8 @@ export type OpenResult = 'focused' | 'resumed' | 'nothing'
 export interface LookOptions {
   /** The person asked. */
   manual: boolean
+  /** Nothing could be reported before this: the computer slept until then, or its clock was set. */
+  awakeSince: number
   /**
    * Saves fields of this turn before the look goes on, for what must not be lost whatever comes next.
    * Rejects when they could not be saved.

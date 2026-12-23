@@ -43,7 +43,9 @@ export function memoryKv(initial: Iterable<[string, unknown]> = []): MemoryKv {
       kv.copies.push(new Map(data))
     },
     delete: async (key) => {
-      if (kv.broken || kv.unreadable) throw new Error('disk full')
+      if (kv.broken) throw new Error('disk full')
+      // Orca deletes nothing then, and answers as if it had.
+      if (kv.unreadable) return
       data.delete(key)
       sizes.delete(key)
       kv.copies.push(new Map(data))

@@ -27,7 +27,7 @@ import {
   type PanelContext
 } from 'orca'
 import type { ErrorCode } from './core/service'
-import type { Reason } from './core/state'
+import { mayRun, type Reason } from './core/state'
 import { MAX_PROMPT_CHARS, PROVIDERS, type Evidence, type ProviderId, type TaskStatus } from './core/types'
 import type { TaskDetail, TaskSummary } from './core/view'
 import { adviceText, counted, errorText, langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang, type UiKey } from './i18n'
@@ -155,8 +155,9 @@ async function sendFollowUp({ id, turns }: TaskSummary): Promise<void> {
   await act(`follow:${id}`, () => plugin.request('tasks.followUp', { id, text: read(followUp), after: turns }))
 }
 
-async function remove(id: string): Promise<void> {
-  await act(`remove:${id}`, () => plugin.request('tasks.forget', { id }))
+/** `warned`: the person has read that the task may keep running. */
+async function remove(id: string, warned: boolean): Promise<void> {
+  await act(`remove:${id}`, () => plugin.request('tasks.forget', { id, warned }))
   set(removing, null)
 }
 
@@ -316,7 +317,7 @@ function TaskCard({ task, state }: { task: TaskSummary; state: PanelState }) {
           ) : null}
           <Button size="sm" variant="ghost" onPress={() => toggleDetails(task.id)}>{open ? t('hide') : t('details')}</Button>
           {read(removing) !== task.id ? (
-            <Button size="sm" variant="ghost" tone="danger" disabled={isBusy} onPress={() => (draft ? remove(task.id) : set(removing, task.id))}>
+            <Button size="sm" variant="ghost" tone="danger" disabled={isBusy} onPress={() => (draft ? remove(task.id, false) : set(removing, task.id))}>
               {draft ? t('discard') : t('remove')}
             </Button>
           ) : null}
@@ -391,16 +392,16 @@ function FollowUp({ task }: { task: TaskSummary }) {
 }
 
 function Removing({ task }: { task: TaskSummary }) {
-  const mayRun = task.status !== 'done' && task.status !== 'failed' && !task.queued
+  const warns = mayRun(task.status)
   const codex = task.provider === 'codex'
   const warning = codex && task.status === 'starting' ? 'removeStarting' : codex ? 'removeCodex' : 'removeLive'
   return (
-    <Callout tone={mayRun ? 'warning' : 'neutral'} title={t('removeTitle')}>
+    <Callout tone={warns ? 'warning' : 'neutral'} title={t('removeTitle')}>
       <Stack gap="xs">
-        <Text size="sm">{t(mayRun ? warning : 'removeBody')}</Text>
-        {mayRun && codex && task.cloudId ? <Text size="xs" muted>{`${t('cloudId')}: ${task.cloudId}`}</Text> : null}
+        <Text size="sm">{t(warns ? warning : 'removeBody')}</Text>
+        {warns && codex && task.cloudId ? <Text size="xs" muted>{`${t('cloudId')}: ${task.cloudId}`}</Text> : null}
         <Row gap="xs" wrap>
-          <Button size="sm" variant="solid" tone="danger" disabled={read(busy) !== null} onPress={() => remove(task.id)}>{t('removeConfirm')}</Button>
+          <Button size="sm" variant="solid" tone="danger" disabled={read(busy) !== null} onPress={() => remove(task.id, warns)}>{t('removeConfirm')}</Button>
           <Button size="sm" variant="ghost" onPress={() => set(removing, null)}>{t('cancel')}</Button>
         </Row>
       </Stack>

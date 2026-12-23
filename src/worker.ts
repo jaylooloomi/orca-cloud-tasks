@@ -6,6 +6,7 @@ import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { isSafeCloudId } from './core/codex-jsonl'
 import { clampMaxLive, liveCount } from './core/scheduler'
 import { INVALID_ENVIRONMENT, ServiceError, TaskService, type ErrorCode, type Options } from './core/service'
+import { twice } from './core/settings'
 import { StorageError, TaskStore } from './core/store'
 import { plain, type ProviderId, type TaskWorkspace } from './core/types'
 import { detailOf, summaryOf } from './core/view'
@@ -20,6 +21,7 @@ import { RunFolders } from './providers/runs'
 import type { TerminalPort } from './providers/terminal'
 
 const TICK_MS = 5_000
+const SURE_AFTER_MS = 2_000
 const CLEAN_UP_MS = 60 * 60_000
 const DAY_MS = 24 * 60 * 60_000
 const STATUS_ITEM = 'tasks'
@@ -67,8 +69,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       orca.host.call('terminal.read', { terminalId, maxLines }).then((r) => r.lines, () => undefined),
     focus: (terminalId) => orca.host.call('terminal.focus', { terminalId }).then((r) => r.focused, () => false)
   }
-  const options = async (): Promise<Options> => {
-    const s = await orca.settings.get()
+  const personal = (sure = false) =>
+    sure ? twice(() => orca.settings.get(), () => new Promise((r) => setTimeout(r, SURE_AFTER_MS))) : orca.settings.get()
+  const options = async (sure?: boolean): Promise<Options> => {
+    const s = await personal(sure)
     const environment = typeof s.codexEnvironment === 'string' ? s.codexEnvironment.trim() : ''
     return {
       maxLive: clampMaxLive(s.maxLive),
@@ -77,8 +81,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
   /** A service that is turned off uses no quota either. */
-  const autoCheck = async (): Promise<boolean> => {
-    const s = await orca.settings.get()
+  const autoCheck = async (sure?: boolean): Promise<boolean> => {
+    const s = await personal(sure)
     return s.claudeAutoCheck !== false && s.claudeEnabled !== false
   }
   let lang: Lang = 'en'
@@ -150,7 +154,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   const cleanUp = async (): Promise<void> => {
-    const days = await orca.settings.get('retentionDays')
+    const { retentionDays: days } = await personal(true)
     await service.cleanUp(Date.now() - (typeof days === 'number' && days >= 1 ? days : 7) * DAY_MS)
   }
 
@@ -249,7 +253,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     answer('follow-up', async () => (await service.followUp(idOf(input), typeof input?.text === 'string' ? input.text : '', Number(input?.after)), {}))
   )
   orca.panels.handle('tasks.open', (input) => answer('open', async () => ({ result: await service.open(idOf(input)) })))
-  orca.panels.handle('tasks.forget', (input) => answer('remove', async () => (await service.forget(idOf(input)), {})))
+  orca.panels.handle('tasks.forget', (input) => answer('remove', async () => (await service.forget(idOf(input), input?.warned === true), {})))
 }
 
 function idOf(input: { id?: unknown } | undefined): string {

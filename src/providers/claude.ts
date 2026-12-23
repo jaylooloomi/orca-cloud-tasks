@@ -14,8 +14,8 @@ import { isLate, neverPickedUp } from './waiting'
 
 export interface ClaudeOptions extends TerminalOptions {
   runs: RunFolders
-  /** The person's settings allow checks without being asked. Each one uses some quota. */
-  autoCheck: () => boolean | Promise<boolean>
+  /** The person's settings allow checks without being asked. Each one uses some quota. `sure` as in ServiceDeps.options. */
+  autoCheck: (sure?: boolean) => boolean | Promise<boolean>
   check: ClaudeCheck
   /** Gets the reason, in our words, when a session could not be read. */
   log?: (text: string) => void
@@ -112,6 +112,7 @@ export class ClaudeProvider implements Provider {
       if (!isDue(checks.nextAt ?? now, now) || !isDue(spent?.nextAt ?? now, now)) return undefined
     }
     return this.oneAtATime(async () => {
+      if (!manual && !(await this.options.autoCheck(true))) return undefined
       const count = made + (manual ? 0 : 1)
       const next = (failures: number): number | undefined =>
         auto && count < MAX_CHECKS ? this.now() + delayAfter(count, failures) : undefined
