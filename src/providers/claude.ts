@@ -6,7 +6,7 @@ import { LaunchError, type LookOptions, type Observation, type OpenResult, type 
 import { delayAfter, isDue, MAX_CHECKS, since } from '../core/schedule'
 import { holdsSlot } from '../core/scheduler'
 import { asksPerson, atEnd, claudeCodeNote, claudeSession, lastWords } from '../core/screen'
-import type { ClaudeChecksMade, TaskRecord } from '../core/types'
+import type { ClaudeChecksMade, ReasonCode, TaskRecord } from '../core/types'
 import type { ClaudeCheck } from './claude-check'
 import { isFolder, readRun, type RunFolders } from './runs'
 import { hasNode, openTerminal, screenOf, type TerminalOptions } from './terminal'
@@ -24,6 +24,10 @@ export interface ClaudeOptions extends TerminalOptions {
 
 /** The last rows can arrive a moment after the exit was recorded. */
 const SCREEN_LAG_MS = 5000
+/** A turn without an answer has ended when it still looks like that after this time. Another one may be beginning. */
+const SECOND_LOOK_MS = 60_000
+/** The turn has ended although it is not finished. */
+const TURN_OVER: ReadonlySet<ReasonCode> = new Set<ReasonCode>(['claude_turn_error', 'claude_no_answer'])
 
 export class ClaudeProvider implements Provider {
   readonly id = 'claude' as const
@@ -130,10 +134,12 @@ export class ClaudeProvider implements Provider {
       if (!reading) return undefined
       const unread = reading.state === 'unreadable'
       if (unread) this.options.log?.(`a Claude session could not be read: ${reading.why}`)
-      const seen = decideClaude(reading)
       const failures = unread && auto ? checks.failures + 1 : 0
-      const over = unread ? turnEnded(task) : seen.status === 'done' || seen.status === 'failed' || seen.code === 'claude_turn_error'
-      const nextAt = over ? undefined : next(failures)
+      const planned = next(failures)
+      const seen = decideClaude(reading)
+      if (reading.state === 'unanswered' && (wasUnanswered(task, this.now()) || (!manual && planned === undefined))) seen.code = 'claude_no_answer'
+      const over = unread ? turnEnded(task) : seen.status === 'done' || seen.status === 'failed' || TURN_OVER.has(seen.code)
+      const nextAt = over ? undefined : planned
       const patch = { ...seen.patch, checks: { ...reserved, failures, nextAt } }
       this.spent.set(task.id, patch.checks)
       if (over || nextAt !== undefined) return { ...seen, patch }
@@ -176,7 +182,14 @@ export class ClaudeProvider implements Provider {
 
 /** Nothing to look for any more, unless the person goes on in the browser: then they can ask for a check. */
 function turnEnded(task: TaskRecord): boolean {
-  return task.status === 'done' || task.status === 'failed' || task.evidence.at(-1)?.code === 'claude_turn_error'
+  const last = task.evidence.at(-1)
+  return task.status === 'done' || task.status === 'failed' || (last !== undefined && TURN_OVER.has(last.code))
+}
+
+/** It looked like this before, long enough ago for a second look. */
+function wasUnanswered(task: TaskRecord, now: number): boolean {
+  const last = task.evidence.at(-1)
+  return last?.code === 'claude_no_answer' || (last?.code === 'claude_unclear_end' && since(last.at, now) >= SECOND_LOOK_MS)
 }
 
 /** No automatic check comes any more, so a status that takes a slot must not stay. An open question is kept. */

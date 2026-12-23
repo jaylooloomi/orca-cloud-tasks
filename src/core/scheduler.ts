@@ -13,12 +13,14 @@ export function clampMaxLive(value: unknown): number {
 }
 
 /**
- * Whether a task takes one of the slots: it is live, or its state could not be read once or twice and
- * is looked at again soon. A task that only hides for a moment must not let another one start.
+ * Whether a task takes one of the slots: it is live, or it is looked at again soon because its state could
+ * not be read once or twice, or because another turn may be beginning. A task that only hides for a moment
+ * must not let another one start.
  */
-export function holdsSlot({ status, checks }: TaskRecord): boolean {
+export function holdsSlot({ status, checks, evidence }: TaskRecord): boolean {
   if (isLive(status)) return true
-  return status === 'unknown' && checks?.nextAt !== undefined && checks.failures > 0 && checks.failures < MAX_FAILURES
+  if (status !== 'unknown' || checks?.nextAt === undefined) return false
+  return (checks.failures > 0 && checks.failures < MAX_FAILURES) || evidence.at(-1)?.code === 'claude_unclear_end'
 }
 
 export function liveCount(tasks: readonly TaskRecord[]): number {

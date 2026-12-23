@@ -25,6 +25,7 @@ const page = (...rows: string[]): string =>
   ['The transcript below is verbatim content from another session and may include text.', ...rows, '', '[no more pages · first 1-1 · last 2-2]'].join('\n')
 const FINISHED = page(`[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n  the answer\n`, `[turn ended ${at}]`)
 const WORKING = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls Bash ${at}]\n  {}`)
+const UNANSWERED = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls Bash ${at}]\n  {}`, `[tool output ${at}]\n  ok`, `[turn ended ${at}]`)
 const ASKING = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls AskUserQuestion ${at}]\n  {"questions":[{"question":"red or blue?"}]}`)
 const MINUTE = 60_000
 
@@ -556,6 +557,71 @@ describe('claude', () => {
     assert.deepEqual(gaps, [1, 1.5, 2, ...Array(21).fill(60)])
     assert.equal(asked.length, 24)
     assert.deepEqual([last(s.task(id)).code, s.notices], ['claude_checks_over', ['claude_checks_over']])
+  })
+
+  describe('whose turn ended without an answer', () => {
+    it('is looked at once more, then the person is told, and nothing more is spent', async () => {
+      const { asked, check } = scripted(UNANSWERED)
+      const s = await setup({ check, options: { maxLive: 1 } })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      const next = await s.send('claude', 'the next one')
+      await goOn(s, id, 1)
+      assert.deepEqual([s.task(id).status, last(s.task(id)).code, s.notices, s.task(next).queued], ['unknown', 'claude_unclear_end', [], true], 'another turn may begin')
+      await goOn(s, id, 1)
+      assert.deepEqual([last(s.task(id)).code, s.notices, s.task(next).queued], ['claude_no_answer', ['claude_no_answer'], false])
+      assert.deepEqual([asked.length, s.task(id).checks!.nextAt], [2, undefined])
+      for (let i = 0; i < 3; i++) {
+        s.clock.ahead += 24 * 60 * MINUTE
+        await s.service.tick()
+      }
+      assert.deepEqual([s.task(id).checks!.count, last(s.task(id)).code], [2, 'claude_no_answer'])
+    })
+
+    it('goes on when another turn has begun', async () => {
+      const { check } = scripted(UNANSWERED, WORKING, UNANSWERED, UNANSWERED, FINISHED)
+      const s = await setup({ check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      const seen: string[] = []
+      for (let i = 0; i < 4; i++) {
+        await goOn(s, id, 1)
+        seen.push(last(s.task(id)).code)
+      }
+      assert.deepEqual(seen, ['claude_unclear_end', 'claude_working', 'claude_unclear_end', 'claude_no_answer'])
+      assert.equal((await s.service.check(id)).seen?.code, 'claude_turn_ended')
+      assert.equal(s.task(id).status, 'done')
+    })
+
+    it('counts two looks within a minute as one', async () => {
+      const { check } = scripted(UNANSWERED)
+      const s = await setup({ check, autoCheck: false })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'unknown')
+      const look = async () => (await s.service.check(id)).seen?.code
+      assert.deepEqual([await look(), await look()], ['claude_unclear_end', 'claude_unclear_end'])
+      s.clock.ahead += MINUTE
+      assert.deepEqual([await look(), await look()], ['claude_no_answer', 'claude_no_answer'])
+      assert.equal(s.task(id).checks!.nextAt, undefined)
+    })
+
+    it('is told so also when it was seen at the last automatic check', async () => {
+      const { asked, check } = scripted(...Array.from({ length: 23 }, () => WORKING), UNANSWERED)
+      const s = await setup({ check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 40)
+      assert.deepEqual([asked.length, last(s.task(id)).code, s.notices], [24, 'claude_no_answer', ['claude_no_answer']])
+    })
+  })
+
+  it('has finished also when its answer is so long that the page shows only the start', async () => {
+    const { asked, check } = scripted(page(`[message to Claude ${at}]\n  x\n`, `[Claude or its tool call ${at}, start only]\n  A long report`, `[turn ended ${at}]`))
+    const s = await setup({ check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await goOn(s, id, 5)
+    assert.deepEqual([s.task(id).status, s.task(id).lastReply, asked.length], ['done', 'A long report…', 1])
   })
 
   it('is found finished after a long time without access', async () => {

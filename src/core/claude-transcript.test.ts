@@ -83,45 +83,107 @@ describe('a turn that was stopped or failed', () => {
 describe('a turn that ended without having done its work', () => {
   const ending = (said: string) => decideClaude(readTranscript(page([ASKED, CALL, OUTPUT, `[Claude ${at}]\n  ${said}`, ENDED])))
 
-  // How the CLI writes its own errors into the session (texts of 2.1.357).
+  // How the CLI writes its own errors into the session (texts of 2.1.357, and of older ones).
   for (const said of [
     "You've hit your session limit · resets 3pm",
     "You've hit your limit",
     'You’ve hit your monthly spend limit',
+    "You've hit your channel's monthly spend limit.",
     "You're out of extra usage",
+    "You're out of usage credits",
+    'Usage limit reached · set to continue at 3pm',
     'Claude usage limit reached. Your limit will reset at 3pm',
+    'Claude AI usage limit reached|1766500000',
     '5-hour limit reached ∙ resets 3pm',
     'API Error: 500 {"type":"error"}',
+    'Overloaded · API Error',
     'Failed to authenticate. API Error: 401 {"type":"error"}',
     'Failed to authenticate: OAuth token revoked. Log in again.',
+    'Failed to authenticate through the broker: no answer',
+    'OAuth token has been revoked',
+    'OAuth token revoked · Please run /login',
+    'OAuth token has expired. Get a new one.',
+    'Invalid API key · Fix external API key',
     'Not logged in · Please run /login',
+    'Not logged in · Run /status for details',
     'Login expired · Please run /login',
     'Credit balance is too low',
+    'Credit balance too low · Add funds: https://example.com',
     'Prompt is too long',
+    'Prompt is too long · automatic compaction failed: x',
+    'Request timed out',
     'Request timed out. Check your internet connection and proxy settings',
-    'Connection error.'
+    'Connection error.',
+    'AWS credentials expired or invalid',
+    'Microsoft Foundry authentication failed',
+    'Gateway refused the request',
+    "Your account is on hold and can't use Claude Code."
   ]) {
-    it(`is unknown, with the text: ${said.slice(0, 40)}`, () => {
+    it(`is unknown, and keeps the text: ${said.slice(0, 44)}`, () => {
       const seen = ending(said)
-      assert.deepEqual([seen.status, seen.code, seen.detail], ['unknown', 'claude_turn_error', said])
+      assert.deepEqual([seen.status, seen.code, seen.detail, seen.patch], ['unknown', 'claude_turn_error', said, { lastReply: said }])
     })
   }
 
   it('is not what an answer about such errors means', () => {
-    for (const said of ['Done. The page now shows "API Error: 500" in red.', 'I raised the limit. Before, the usage limit reached 5.', 'The connection error is fixed.']) {
+    for (const said of [
+      'Done. The page now shows "API Error: 500" in red.',
+      'I raised the limit. Before, the usage limit reached 5.',
+      'The connection error is fixed.',
+      'API Error handling now lives in src/errors.ts and all 12 tests pass.',
+      'OAuth token refresh works again. I opened PR 12.',
+      'OAuth token expired tokens are replaced now.',
+      'Not logged in users now see the sign-in page.',
+      'Rate limit reached responses are tried again after a pause.',
+      'Failed to authenticate was caused by a wrong audience. It is fixed.',
+      'Invalid API key errors are now shown in the form.',
+      'Credit balance is too low for the example, so I raised it.',
+      'Prompt is too long now gives a clear message.',
+      'Request timed out errors are tried again.',
+      'Connection error. That was the message; the cause was a wrong port.',
+      "You're out of date dependencies are up to date now.",
+      "You've hit your target of 90 % coverage."
+    ]) {
       assert.equal(ending(said).status, 'done', said)
     }
   })
 
-  it('is unknown when nothing lies between the newest message and the end, which may be an earlier turn\'s', () => {
-    for (const rows of [[ASKED, CALL, ASKED, ENDED], [ASKED, ENDED]]) {
-      const seen = decideClaude(readTranscript(page(rows)))
-      assert.deepEqual([seen.status, seen.code], ['unknown', 'claude_unclear_end'])
-    }
+  it('is not what a long text means that begins with an error', () => {
+    assert.equal(ending(`API Error: 500 was the start of the log. ${'It is explained here. '.repeat(50)}`).status, 'done')
   })
 
-  it('is unknown when Claude said nothing in it', () => {
-    assert.equal(status(page([ASKED, CALL, OUTPUT, ENDED])), 'unknown')
+  it('is unknown when Claude said nothing between the newest message and the end, which may be an earlier turn\'s', () => {
+    for (const rows of [[ASKED, CALL, ASKED, ENDED], [ASKED, ENDED], [ASKED, CALL, OUTPUT, ENDED]]) {
+      const reading = readTranscript(page(rows))
+      assert.equal(reading.state, 'unanswered', 'the page can be read')
+      assert.deepEqual(decideClaude(reading), { status: 'unknown', code: 'claude_unclear_end', patch: {} })
+    }
+  })
+})
+
+// The label is in the program (2.1.357); such a row was not seen live.
+describe('a row of which the page shows only the start', () => {
+  const CUT = `[Claude or its tool call ${at}, start only]\n  A long report about`
+  const CUT_OUTPUT = `[tool output or message to Claude ${at}, start only]\n  a long log`
+
+  it('is the answer when the end of the turn follows it, because a tool call would have its output there', () => {
+    const answer = { status: 'done', code: 'claude_turn_ended', patch: { lastReply: 'A long report about…' } }
+    for (const rows of [[ASKED, CUT, ENDED], [ASKED, CALL, OUTPUT, CUT, ENDED], [ASKED, CALL, CUT_OUTPUT, CUT, ENDED], [ASKED, SAID, CALL, OUTPUT, CUT, ENDED]]) {
+      assert.deepEqual(decideClaude(readTranscript(page(rows))), answer)
+    }
+    assert.deepEqual(decideClaude(readTranscript(page([ASKED, `[Claude ${at}, start only]\n  A long report about`, ENDED]))), answer)
+  })
+
+  it('is work anywhere else', () => {
+    const working = { status: 'running', code: 'claude_working', patch: { lastReply: 'Linux\n3955b83a911d' } }
+    assert.deepEqual(decideClaude(readTranscript(page([ASKED, SAID, CUT]))), working, 'it can be a tool call, so its text is no reply')
+    assert.equal(readTranscript(page([ASKED, CUT, OUTPUT, ENDED])).state, 'unanswered')
+    assert.equal(readTranscript(page([ASKED, CUT, CUT_OUTPUT, ENDED])).state, 'unanswered')
+    assert.equal(status(page([ASKED, CUT, '[the turn was stopped or failed]', ENDED])), 'failed')
+  })
+
+  it('is an error when it begins like one', () => {
+    assert.equal(decideClaude(readTranscript(page([ASKED, CUT.replace('A long report', 'API Error: 529 {"type"'), ENDED]))).code, 'claude_turn_error')
   })
 })
 

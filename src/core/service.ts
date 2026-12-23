@@ -78,6 +78,7 @@ const LOOK_YOURSELF: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'codex_ended_early',
   'codex_outcome_unknown',
   'claude_turn_error',
+  'claude_no_answer',
   'claude_checks_over',
   'agy_stopped',
   'agy_silent',

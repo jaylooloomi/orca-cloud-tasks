@@ -238,6 +238,13 @@ describe('scheduler', () => {
     assert.equal(nextQueued(tasks, 1), undefined, 'at the limit, nothing starts')
   })
 
+  it('a turn that seems to have ended without an answer keeps its slot until the second look', () => {
+    const ended = record({ status: 'unknown', checks: { count: 1, failures: 0, nextAt: 5 }, evidence: [{ at: 1, status: 'unknown', code: 'claude_unclear_end' }] })
+    assert.equal(liveCount([ended]), 1)
+    assert.equal(liveCount([{ ...ended, checks: { count: 1, failures: 0 } }]), 0, 'when there is one')
+    assert.equal(liveCount([{ ...ended, evidence: [{ at: 1, status: 'unknown', code: 'claude_checks_off' }] }]), 0)
+  })
+
   it('clamps the configured limit', () => {
     assert.deepEqual([undefined, 0, 99, 2.5, 3].map(clampMaxLive), [2, 1, 4, 2, 3])
   })

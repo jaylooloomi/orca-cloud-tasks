@@ -100,16 +100,16 @@ const REASON: Record<ReasonCode, Both> = {
   claude_turn_ended: ['Claude finished this turn.', 'Claude 已完成這一輪。'],
   claude_stopped: ['This turn was stopped or failed.', '這一輪已被停止或失敗。'],
   claude_turn_error: [
-    'This turn of Claude ended with an error or at a limit. Open the session in the browser.',
-    'Claude 這一輪因錯誤或用量上限而結束，請在瀏覽器開啟工作階段。'
+    'This turn of Claude has ended, and its last message looks like an error or a limit. Open the session in the browser.',
+    'Claude 這一輪已結束，最後的訊息看起來像是錯誤或用量上限，請在瀏覽器開啟工作階段。'
   ],
   claude_unclear_end: [
     'A turn of Claude has ended without an answer to the newest message. Open the session in the browser.',
     'Claude 有一輪已結束，但最新的訊息還沒有回答，請在瀏覽器開啟工作階段。'
   ],
   claude_no_answer: [
-    'The last turn of Claude ended without an answer, also at the second look. Automatic checks stop here. Open the session in the browser.',
-    'Claude 最後一輪結束時沒有回答，再次檢查仍相同，已停止自動檢查。請在瀏覽器開啟工作階段。'
+    'The last turn of Claude ended without an answer. There are no more automatic checks. Open the session in the browser.',
+    'Claude 最後一輪結束時沒有回答，不再自動檢查，請在瀏覽器開啟工作階段。'
   ],
   claude_unreadable: ['The session could not be read.', '無法讀取這個工作階段。'],
   claude_no_reader: [
