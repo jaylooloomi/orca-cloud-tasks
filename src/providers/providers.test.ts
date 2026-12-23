@@ -333,20 +333,27 @@ describe('claude', () => {
     return { asked, check }
   }
 
+  /** Ticks at the time of each planned check, at most `times` times. Returns the gaps before them, in minutes. */
+  const goOn = async (s: Awaited<ReturnType<typeof setup>>, id: string, times: number): Promise<number[]> => {
+    const gaps: number[] = []
+    for (let i = 0; i < times; i++) {
+      const next = s.task(id).checks?.nextAt
+      if (next === undefined) break
+      // To the nearest half minute: the clock of this test runs on.
+      gaps.push(Math.round((next - (Date.now() + s.clock.ahead)) / (MINUTE / 2)) / 2)
+      s.clock.ahead = next - Date.now() + 50
+      await s.service.tick()
+    }
+    return gaps
+  }
+
   it('is checked with growing gaps and a last time, then left to the person', async () => {
     const { asked, check } = scripted(WORKING)
     const s = await setup({ check })
     const id = await s.send('claude', 'x')
     await s.reach(id, 'running')
-    const gaps: number[] = []
-    for (let i = 0; i < 40; i++) {
-      const next = s.task(id).checks?.nextAt
-      if (next === undefined) break
-      gaps.push(Math.round((next - (Date.now() + s.clock.ahead)) / 1000))
-      s.clock.ahead = next - Date.now() + 50
-      await s.service.tick()
-    }
-    assert.deepEqual(gaps.slice(0, 9), [60, 90, 120, 180, 240, 360, 480, 600, 600])
+    const gaps = await goOn(s, id, 40)
+    assert.deepEqual(gaps.slice(0, 9), [1, 1.5, 2, 3, 4, 6, 8, 10, 10])
     assert.equal(asked.length, 24)
     assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'claude_checks_over'])
     assert.deepEqual(s.notices, ['claude_checks_over'], 'the person is told')
@@ -354,19 +361,6 @@ describe('claude', () => {
     await s.service.tick()
     assert.equal(asked.length, 24, 'no more checks')
   })
-
-  /** Ticks at the time of each planned check, at most `times` times. */
-  const goOn = async (s: Awaited<ReturnType<typeof setup>>, id: string, times: number): Promise<number[]> => {
-    const gaps: number[] = []
-    for (let i = 0; i < times; i++) {
-      const next = s.task(id).checks?.nextAt
-      if (next === undefined) break
-      gaps.push(Math.round((next - (Date.now() + s.clock.ahead)) / MINUTE))
-      s.clock.ahead = next - Date.now() + 50
-      await s.service.tick()
-    }
-    return gaps
-  }
 
   it('gets no more than 24 automatic checks, however often the person looks', async () => {
     const { asked, check } = scripted(WORKING)
@@ -470,7 +464,7 @@ describe('claude', () => {
     assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_unreadable', 'no access'])
     assert.ok(s.task(id).link, 'the link stays')
     gaps.push(...(await goOn(s, id, 40)))
-    assert.deepEqual(gaps, [1, 2, 2, ...Array(21).fill(60)])
+    assert.deepEqual(gaps, [1, 1.5, 2, ...Array(21).fill(60)])
     assert.equal(asked.length, 24)
     assert.deepEqual([last(s.task(id)).code, s.notices], ['claude_checks_over', ['claude_checks_over']])
   })
@@ -652,7 +646,10 @@ describe('antigravity', () => {
     const s = await setup()
     const id = await s.send('antigravity', 'do it')
     await s.reach(id, 'unknown')
-    assert.deepEqual([last(s.task(id)).code, s.task(id).lastReply], ['agy_stopped', 'the answer'])
+    assert.equal(last(s.task(id)).code, 'agy_stopped')
+    // The CLI can report that it is idle a moment before its screen shows it.
+    await until(async () => (await s.service.tick(), s.task(id).lastReply !== undefined), 'the answer')
+    assert.equal(s.task(id).lastReply, 'the answer')
     assert.equal(s.task(id).cloudId, undefined, 'the id in the status data cannot be resumed')
     assert.equal(readFileSync(join(s.task(id).runDir!, 'events.jsonl'), 'utf8').includes('person@'), false)
 
