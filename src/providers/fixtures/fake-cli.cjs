@@ -110,9 +110,14 @@ const roles = {
         print('? Red or blue?', 'Question', rule, 'Question 1/1: Red or blue?', '> 1. Red', '  2. Blue', '  ↑/↓ Navigate · enter Select · esc Skip')
         report('tool_use', id)
       } else if (mode !== 'work') {
-        print('● Ran (uname -s) (ctrl+o to expand)', mode === 'solve' ? solve(task).replace(/^/gm, '  ') : '  the answer')
-        report('idle', id)
-        box()
+        const finish = () => {
+          print('● Ran (uname -s) (ctrl+o to expand)', mode === 'solve' ? solve(task).replace(/^/gm, '  ') : '  the answer')
+          report('idle', id)
+          box()
+        }
+        // Its work is shorter than the time between two looks, unless it waits for a file.
+        if (setting.until) when(setting.until, finish)
+        else finish()
       }
     }
     when('quit', () => { print('Resume with --remote-agent -c (or command below):', 'agy --remote-agent --conversation=01234567-89ab-4cde-8f01-23456789abcd'); process.exit(0) })

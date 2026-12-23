@@ -13,6 +13,13 @@ class Terminals extends FakeTerminals {
     this.w = w
   }
 
+  /** With `shows` set it answers only when that is on the screen. */
+  async create(input) {
+    const id = await super.create(input)
+    if (this.shows) await until(() => this.opened.at(-1).rows.some((row) => row.startsWith(this.shows)), this.shows)
+    return id
+  }
+
   async exit(id) {
     const { child } = this.opened[Number(id.slice(5))]
     this.w.signal('quit')
@@ -30,8 +37,10 @@ async function send(provider, setting, more = {}) {
     lines.push(text)
     // The first automatic check comes after a minute.
     if (text.includes('claude_created')) clock.ahead = 61_000
+    if (text.includes('agy_working')) w.signal('seen')
   }
-  const task = { provider, clis: TEST_CLIS, base: tempDir('home-'), project: tempDir('project-'), port: new Terminals(w), say, env: w.env }
+  const port = Object.assign(new Terminals(w), { shows: more.shows })
+  const task = { provider, clis: TEST_CLIS, base: tempDir('home-'), project: tempDir('project-'), port, say, env: w.env }
   const result = liveTask({ ...task, now: () => Date.now() + clock.ahead, every: 50, limit: 15_000, ...more })
   const [{ proved, task: end } = {}, error] = await result.then((r) => [r], (err) => [undefined, err.message])
   return { w, lines, proved, end, error, output: lines.join('\n') }
@@ -51,11 +60,16 @@ describe('the live task', { concurrency: true }, () => {
   })
 
   it('passes for Antigravity when it ran, stopped and answered, although it is never called done', async () => {
-    const { w, proved, end, error, output } = await send('antigravity', { mode: 'solve' })
+    const { w, proved, end, error, output } = await send('antigravity', { mode: 'solve', until: 'seen' })
     assert.deepEqual([error, proved], [undefined, ['new task: running, stopped, answered', 'reopened', 'never "done"']], output)
     assert.deepEqual([end.status, end.evidence.at(-1).code], ['unknown', 'agy_stopped'])
     assert.match(output, /every status it had: .*running.*unknown/)
     assert.deepEqual(w.calls('agy').map((c) => c.args.at(-1).slice(0, 14)), ['-i=--version i', '--conversation'])
+  })
+
+  it('fails for Antigravity when nobody saw it running', async () => {
+    const { error } = await send('antigravity', { mode: 'solve' }, { shows: '? for shortcuts' })
+    assert.equal(error, 'the task was never seen running')
   })
 
   it('fails when the reply lacks the answer, whatever the service says about the end', async () => {
