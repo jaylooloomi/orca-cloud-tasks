@@ -2,7 +2,7 @@
 // and folders were replaced and long rules shortened (docs/verification-log.md).
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { AGY_ENDED, agyAsks, agyAtEnd, agyQuestion, agyReply, agyResumeId, asksPerson, claudeSession, lastWords } from './screen'
+import { AGY_ENDED, agyAsks, agyAtEnd, agyQuestion, agyReply, agyResumeId, asksPerson, claudeCodeNote, claudeSession, lastWords } from './screen'
 
 const SHELL = 'PS C:\\work> node "C:/Users/<user>/.orca-cloud-tasks/runs/t-1/run.cjs"'
 const RULE = '─'.repeat(60)
@@ -41,6 +41,16 @@ describe('the session that Claude prints', () => {
     assert.equal(claudeSession(['Created cloud session: View: https://claude.ai/code/session_FAKE?from=cli']), undefined)
     assert.equal(claudeSession(['View: https://claude.ai.example/code/session_FAKE?from=cli']), undefined)
     assert.equal(claudeSession([]), undefined)
+  })
+
+  it('comes with what the CLI says about the code, when that is not the current state of the folder', () => {
+    assert.equal(claudeCodeNote(CREATED), CREATED[4])
+    assert.equal(claudeCodeNote(CREATED.slice(0, 4)), undefined)
+    // Put together from the texts in the program and the vendor's documentation; not seen live.
+    const branch = 'Branch fix/login is not on GitHub as of the last fetch, so the cloud session starts from the default branch, main.'
+    assert.equal(claudeCodeNote([...CREATED.slice(0, 4), branch, 'PS C:\\work>']), branch)
+    assert.equal(claudeCodeNote([...CREATED.slice(0, 4), branch.slice(0, 60), branch.slice(60), 'PS C:\\work>']), branch, 'cut into rows')
+    assert.equal(claudeCodeNote(['Created cloud session: Branch x is not on GitHub']), undefined, 'a title')
   })
 })
 

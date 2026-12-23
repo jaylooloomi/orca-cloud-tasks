@@ -5,7 +5,7 @@ import { decideClaude, readTranscript, type ClaudeReading } from '../core/claude
 import { LaunchError, type LookOptions, type Observation, type OpenResult, type Provider } from '../core/provider'
 import { delayAfter, isDue, MAX_CHECKS } from '../core/schedule'
 import { holdsSlot } from '../core/scheduler'
-import { asksPerson, claudeSession, lastWords } from '../core/screen'
+import { asksPerson, claudeCodeNote, claudeSession, lastWords } from '../core/screen'
 import type { ClaudeChecksMade, TaskRecord } from '../core/types'
 import type { ClaudeCheck } from './claude-check'
 import { isFolder, readRun, type RunFolders } from './runs'
@@ -83,6 +83,7 @@ export class ClaudeProvider implements Provider {
         // Without automatic checks nobody would look again, so `running` would stay forever.
         status: auto ? 'running' : 'unknown',
         code: auto ? 'claude_created' : 'claude_checks_off',
+        detail: claudeCodeNote(rows),
         patch: {
           cloudId: session.id,
           link: session.link,

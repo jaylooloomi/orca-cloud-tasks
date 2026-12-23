@@ -18,7 +18,7 @@ export interface TaskSummary {
   turns: number
   link?: string
   reason?: Evidence
-  /** Codex drafts: what the task would start with. Codex tasks: what it was started with. */
+  /** Codex drafts: what the task would start with. Confirmed ones: what was confirmed. */
   environment?: string
   checkedAt?: number
   nextCheckAt?: number
@@ -36,7 +36,7 @@ export interface TaskDetail extends TaskSummary {
 }
 
 export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): TaskSummary {
-  const environment = t.turns === 0 ? draftEnvironment : t.environment
+  const environment = t.status === 'pending' && !t.queued ? draftEnvironment : t.environment
   const last = t.evidence.at(-1)
   return {
     id: t.id,

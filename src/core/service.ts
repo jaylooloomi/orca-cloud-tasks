@@ -14,6 +14,7 @@ export type ServiceErrorCode =
   | 'service_disabled'
   | 'no_workspace'
   | 'bad_environment'
+  | 'settings_changed'
   | 'not_supported'
   | 'not_done'
   | 'busy'
@@ -133,19 +134,24 @@ export class TaskService {
 
   /**
    * The person pressed Confirm. Pressing it twice starts the task once. A task over the limit waits
-   * in the queue and starts when a slot is free.
+   * in the queue and starts when a slot is free, with what was confirmed: `shown` is what the person saw.
    */
-  async confirm(id: string): Promise<TaskRecord> {
+  async confirm(id: string, shown: { environment?: string } = {}): Promise<TaskRecord> {
     const options = await this.deps.options()
     const started = await this.deps.store.mutate(() => {
-      const t = this.require(id)
+      let t = this.require(id)
       if (t.status !== 'pending' || t.queued) return undefined
-      this.mayStart(t, options)
+      if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
+      if (t.provider === 'codex') {
+        if (options.environment === INVALID_ENVIRONMENT) throw new ServiceError('bad_environment')
+        if (options.environment !== shown.environment) throw new ServiceError('settings_changed')
+        t = { ...t, environment: options.environment }
+      }
       if (liveCount(this.list()) >= options.maxLive) {
         this.deps.store.put({ ...t, queued: true, updatedAt: this.now() })
         return undefined
       }
-      return this.beginTurn(t, { code: 'confirmed' }, options)
+      return this.beginTurn(t, { code: 'confirmed' })
     })
     this.changed()
     if (started) await this.launch(started, started.prompt)
@@ -163,9 +169,9 @@ export class TaskService {
       if (problem) throw new ServiceError(problem)
       if (!this.deps.providers[t.provider].supportsFollowUp) throw new ServiceError('not_supported')
       if (t.status !== 'done' || !t.cloudId) throw new ServiceError('not_done')
-      this.mayStart(t, options)
+      if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
       if (liveCount(this.list()) >= options.maxLive) throw new ServiceError('busy')
-      return this.beginTurn(t, { code: 'follow_up' }, options)
+      return this.beginTurn(t, { code: 'follow_up' })
     })
     this.changed()
     await this.launch(started, prompt)
@@ -335,14 +341,10 @@ export class TaskService {
       const next = await this.deps.store.mutate(() => {
         const q = nextQueued(this.list(), options.maxLive)
         if (!q) return undefined
-        try {
-          this.mayStart(q, options)
-        } catch {
-          // The service was turned off or its setting broke while the task waited: back to a draft.
-          this.deps.store.put({ ...q, queued: false, updatedAt: this.now() })
-          return 'skipped' as const
-        }
-        return this.beginTurn(q, { code: 'slot_free' }, options)
+        if (options.enabled[q.provider]) return this.beginTurn(q, { code: 'slot_free' })
+        // The service was turned off while the task waited: back to a draft.
+        this.deps.store.put({ ...q, queued: false, updatedAt: this.now() })
+        return 'skipped' as const
       })
       if (!next) return
       this.changed()
@@ -355,20 +357,14 @@ export class TaskService {
     return isLive(t.status) || this.deps.providers[t.provider].watches?.(t) === true
   }
 
-  private mayStart(t: TaskRecord, options: Options): void {
-    if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
-    if (t.provider === 'codex' && options.environment === INVALID_ENVIRONMENT) throw new ServiceError('bad_environment')
-  }
-
   /**
    * Marks the next turn as starting, together with everything a restart needs to recognise it. One
    * write: a crash can never leave the new turn pointing at the files of the previous one.
    */
-  private beginTurn(t: TaskRecord, reason: Reason, options: Options): TaskRecord {
+  private beginTurn(t: TaskRecord, reason: Reason): TaskRecord {
     const turn = t.turns + 1
     const next = transition(t, 'starting', reason, this.now(), {
       ...this.deps.providers[t.provider].prepare(t, turn),
-      ...(t.provider === 'codex' && turn === 1 ? { environment: options.environment } : {}),
       turns: turn,
       startedAt: this.now(),
       terminalId: undefined,

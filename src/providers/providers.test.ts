@@ -66,7 +66,7 @@ async function setup(over: Setup = {}) {
   const workspace = { id: 'ws-1', name: 'demo', path: tempDir('project-') }
   const send = async (provider: ProviderId, prompt: string): Promise<string> => {
     const t = await service.create({ provider, prompt, idempotencyKey: `${provider}-${prompt}`, workspace })
-    await service.confirm(t.id)
+    await service.confirm(t.id, { environment: over.options?.environment })
     return t.id
   }
   const task = (id: string): TaskRecord => service.get(id)!
@@ -247,6 +247,14 @@ describe('claude', () => {
     assert.equal(s.w.calls('claude')[0]!.cwd, s.workspace.path)
     assert.equal(s.terminals.opened[0]!.workspaceId, 'ws-1')
     assert.equal(s.terminals.opened[0]!.command.includes('dangerously'), false)
+  })
+
+  it('shows what the CLI says about the code that it uses', async () => {
+    const s = await setup()
+    s.w.set('claude', { note: 'Branch demo is not on GitHub as of the last fetch, so the cloud session starts from main.' })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    assert.match(last(s.task(id)).detail!, /^Branch demo is not on GitHub/)
   })
 
   it('is checked after a minute, with the profile of the terminal and nothing else from its environment', async () => {

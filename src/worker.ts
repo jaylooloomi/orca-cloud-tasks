@@ -194,7 +194,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { id: task.id }
     })
   )
-  orca.panels.handle('tasks.confirm', (input) => answer('confirm', async () => (await service.confirm(idOf(input)), {})))
+  orca.panels.handle('tasks.confirm', (input) =>
+    answer('confirm', async () => (await service.confirm(idOf(input), typeof input?.environment === 'string' ? { environment: input.environment } : {}), {}))
+  )
   orca.panels.handle('tasks.check', (input) => answer('check', async () => ({ seen: (await service.check(idOf(input))).seen ?? null })))
   orca.panels.handle('tasks.followUp', (input) =>
     answer('follow-up', async () => (await service.followUp(idOf(input), typeof input?.text === 'string' ? input.text : ''), {}))

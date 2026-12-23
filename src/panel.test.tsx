@@ -81,22 +81,38 @@ describe('a new task', () => {
 
 describe('before a task is sent', () => {
   const readOnly = 'None: the task is read-only'
+  const noFiles = 'None. Codex does not get the files of this workspace.'
+  const codexLogin = 'the Codex login of this computer (~/.codex), not of the Codex account that is selected in Orca'
+  const claudeAccount = 'the Claude account that is selected in Orca when the task starts'
   for (const [name, shown, over, texts, not] of [
-    ['Codex without an environment', { provider: 'codex' }, {}, [readOnly, 'it cannot change files'], ['env_1']],
-    ['Codex with one', { provider: 'codex' }, { environment: { state: 'set', id: 'env_1' } }, ['env_1'], [readOnly]],
+    ['Codex without an environment', { provider: 'codex' }, {}, [readOnly, 'it cannot change files', noFiles, codexLogin], ['env_1']],
+    ['Codex with one', { provider: 'codex' }, { environment: { state: 'set', id: 'env_1' } }, ['env_1', 'The repositories of this environment, not the workspace above.', codexLogin], [readOnly, noFiles]],
     ['Codex with a wrong one', { provider: 'codex' }, { environment: { state: 'invalid' } }, ['The id in the settings is not valid'], [readOnly]],
-    ['Claude', { provider: 'claude' }, {}, ['the session works on a copy of it', 'each check uses a little more quota'], [readOnly]],
+    ['Claude', { provider: 'claude' }, {}, ['all branches', 'uncommitted changes to tracked files', 'not pushed', 'each check uses a little more quota', claudeAccount, 'under another account'], [readOnly]],
     ['Claude without checks', { provider: 'claude' }, { autoCheck: false }, ['Only when you press "Check now"'], []],
-    ['Antigravity', { provider: 'antigravity' }, {}, ['does not get the files of this workspace', 'run commands without asking'], [readOnly]]
+    ['Antigravity', { provider: 'antigravity' }, {}, ['does not get the files of this workspace', 'run commands without asking', 'the account that agy is signed in to'], [readOnly]]
   ] as const) {
-    test(`${name}: the panel says what it gets and what it may do`, async () => {
+    test(`${name}: the panel says what it gets, what it may do and who pays`, async () => {
       const { panel, host } = await show(state([draft(shown)], over as Partial<PanelState>), { 'tasks.confirm': { ok: true } })
-      for (const text of [...texts, 'demo / here', 'Uses the quota of your own account.']) assert.ok(says(panel, text), text)
+      for (const text of [...texts, 'demo / here']) assert.ok(says(panel, text), text)
       for (const text of not) assert.ok(!says(panel, text), `not: ${text}`)
       await panel.press(button('Confirm and send'))
-      assert.deepEqual(asked(host, 'tasks.confirm'), [{ id: 't1' }])
+      assert.deepEqual(asked(host, 'tasks.confirm'), [{ id: 't1', ...(texts[0] === 'env_1' ? { environment: 'env_1' } : {}) }], 'with what was shown')
     })
   }
+
+  test('a changed setting is shown before the task can be confirmed again', async () => {
+    let id = 'env_A'
+    const { panel, host } = await show(state(), {
+      'tasks.list': () => state([draft()], { environment: { state: 'set', id } }),
+      'tasks.confirm': (input: { environment?: string }) => (input.environment === id ? { ok: true } : { ok: false, code: 'settings_changed' })
+    })
+    id = 'env_B'
+    await panel.press(button('Confirm and send'))
+    assert.ok(says(panel, 'The settings have changed') && says(panel, 'env_B') && !says(panel, 'env_A'))
+    await panel.press(button('Confirm and send'))
+    assert.deepEqual(asked(host, 'tasks.confirm').map((i) => (i as { environment: string }).environment), ['env_A', 'env_B'])
+  })
 
   test('one press is one request, and other buttons wait for it', async () => {
     let answer: ((v: { ok: true }) => void) | undefined

@@ -114,6 +114,12 @@ async function create(): Promise<void> {
   set(draftKey, newKey())
 }
 
+/** Sends what the person saw along, so nothing else can be started. */
+function confirm(id: string, { environment }: PanelState, provider: ProviderId): Promise<unknown> {
+  const shown = provider === 'codex' && environment.id !== undefined ? { environment: environment.id } : {}
+  return act(`confirm:${id}`, () => plugin.request('tasks.confirm', { id, ...shown }))
+}
+
 async function check(id: string): Promise<void> {
   const done = await act(`check:${id}`, () => plugin.request('tasks.check', { id }))
   if (!done) return
@@ -275,7 +281,7 @@ function TaskCard({ task, state }: { task: TaskSummary; state: PanelState }) {
         {draft ? <Review task={task} state={state} /> : <Why task={task} />}
         <Row gap="xs" wrap>
           {draft ? (
-            <Button variant="solid" size="sm" disabled={isBusy} onPress={() => act(`confirm:${task.id}`, () => plugin.request('tasks.confirm', { id: task.id }))}>
+            <Button variant="solid" size="sm" disabled={isBusy} onPress={() => confirm(task.id, state, task.provider)}>
               {t('confirm')}
             </Button>
           ) : null}
@@ -308,7 +314,10 @@ function TaskCard({ task, state }: { task: TaskSummary; state: PanelState }) {
   )
 }
 
-/** What the person confirms: which cloud, what it gets, and what it costs. */
+/** Whose quota a task uses: each service finds its account in another place. */
+const ACCOUNT = { codex: 'codexAccount', claude: 'claudeAccount', antigravity: 'agyAccount' } as const satisfies Record<ProviderId, UiKey>
+
+/** What the person confirms: which cloud, what it gets, and who pays. */
 function Review({ task, state }: { task: TaskSummary; state: PanelState }) {
   const { environment } = state
   const items = [
@@ -317,12 +326,12 @@ function Review({ task, state }: { task: TaskSummary; state: PanelState }) {
   ]
   if (task.provider === 'codex') {
     const value = environment.state === 'set' ? environment.id! : environment.state === 'invalid' ? t('codexInvalid') : t('codexReadOnly')
-    items.push({ label: t('codexEnvironment'), value })
+    items.push({ label: t('codexEnvironment'), value }, { label: t('codeAccess'), value: t(environment.state === 'set' ? 'codexCode' : 'codexNoCode') })
   } else {
     items.push({ label: t('codeAccess'), value: task.provider === 'claude' ? t('claudeCode') : t('agyCode') })
   }
   if (task.provider === 'claude') items.push({ label: t('checks'), value: state.autoCheck ? t('checksOn') : t('checksOff') })
-  items.push({ label: t('quota'), value: t('quotaText') })
+  items.push({ label: t('account'), value: t(ACCOUNT[task.provider]) })
   return (
     <Stack gap="xs">
       <Text size="sm" weight="semibold">{t('beforeSending')}</Text>

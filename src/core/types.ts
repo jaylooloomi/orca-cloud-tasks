@@ -115,7 +115,7 @@ export interface TaskRecord {
   startedAt?: number
   /** Folder of the latest turn: its launcher, what the launcher recorded, and the output. */
   runDir?: string
-  /** Codex: cloud environment the task was started with. Without one the cloud workspace is read-only. */
+  /** Codex: the cloud environment that the person confirmed. Without one the cloud workspace is read-only. */
   environment?: string
   /** Vendor id: Codex thread, Claude session, or the Antigravity conversation that can be resumed. */
   cloudId?: string

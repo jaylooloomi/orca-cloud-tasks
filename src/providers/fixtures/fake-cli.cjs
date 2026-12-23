@@ -101,7 +101,7 @@ const roles = {
 }
 
 function session() {
-  print('Created cloud session: a title', 'View: https://claude.ai/code/session_EXAMPLE1?from=cli&m=0', 'Resume with: claude --teleport session_EXAMPLE1')
+  print('Created cloud session: a title', 'View: https://claude.ai/code/session_EXAMPLE1?from=cli&m=0', 'Resume with: claude --teleport session_EXAMPLE1', ...(setting.note ? [setting.note] : []))
 }
 
 roles[name]()

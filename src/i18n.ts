@@ -146,6 +146,10 @@ const ERROR: Record<ErrorCode, Both> = {
   service_disabled: ['This service is turned off in the plugin settings.', '這個服務已在外掛設定中關閉。'],
   no_workspace: ['Choose a workspace on this computer.', '請選擇這台電腦上的工作區。'],
   bad_environment: ['The Codex environment id in the plugin settings is not valid. Correct or clear it.', '外掛設定中的 Codex 環境 ID 格式不正確，請修正或清空。'],
+  settings_changed: [
+    'The settings have changed since you saw this. Look at it again, then confirm.',
+    '設定在顯示之後已變更，請重新確認內容後再送出。'
+  ],
   not_supported: ['This service has no follow-up here. Go on in the browser or the terminal.', '這個服務無法在此續問，請在瀏覽器或終端機繼續。'],
   not_done: ['A follow-up is possible once the turn has finished.', '本輪結束後才能續問。'],
   busy: ['All slots are in use. Wait for a task to finish.', '執行名額已滿，請等其他任務結束。'],
@@ -175,19 +179,29 @@ const UI = {
   review: ['Review', '下一步：確認'],
   beforeSending: ['Before it is sent', '送出前請確認'],
   goesTo: ['Goes to', '送往'],
-  quota: ['Cost', '費用'],
-  quotaText: ['Uses the quota of your own account.', '使用你自己帳號的額度。'],
+  account: ['Account', '帳號'],
+  codexAccount: [
+    'Uses the quota of the Codex login of this computer (~/.codex), not of the Codex account that is selected in Orca.',
+    '使用這台電腦預設的 Codex 登入（~/.codex）的額度，不是 Orca 裡選用的 Codex 帳號。'
+  ],
+  claudeAccount: [
+    'Uses the quota of the Claude account that is selected in Orca when the task starts. A task that waits in the queue can start under another account than now.',
+    '使用任務啟動當下 Orca 選用的 Claude 帳號的額度。排隊中的任務啟動時，帳號可能與現在不同。'
+  ],
+  agyAccount: ['Uses the quota of the account that agy is signed in to.', '使用 agy 所登入帳號的額度。'],
   codeAccess: ['Code', '程式碼'],
   codexEnvironment: ['Codex environment', 'Codex 環境'],
   codexReadOnly: ['None: the task is read-only', '未設定：任務為唯讀'],
   codexReadOnlyHelp: [
-    'Codex can read and answer, but it cannot change files. To let it, create an environment at Codex and put its id into the settings of this plugin.',
-    'Codex 可以閱讀和回答，但不能修改檔案。若要允許修改，請先在 Codex 建立雲端環境，再把環境 ID 填入本外掛的設定。'
+    'Codex can only answer; it cannot change files. To let it work on a project, create an environment at Codex and put its id into the settings of this plugin.',
+    'Codex 只能回答，不能修改檔案。若要讓它處理專案，請先在 Codex 建立雲端環境，再把環境 ID 填入本外掛的設定。'
   ],
+  codexNoCode: ['None. Codex does not get the files of this workspace.', '無。Codex 不會取得這個工作區的檔案。'],
+  codexCode: ['The repositories of this environment, not the workspace above.', '使用這個環境設定的儲存庫，不是上方的工作區。'],
   codexInvalid: ['The id in the settings is not valid', '設定中的 ID 格式不正確'],
   claudeCode: [
-    'With a Git repository, the session works on a copy of it. Otherwise it starts empty.',
-    '若為 Git 儲存庫，會使用其副本；否則從空的環境開始。'
+    'Claude Code clones this repository from GitHub, without what you have not pushed. Or it uploads the repository from this computer: the history of all branches, and uncommitted changes to tracked files. Without a Git repository the session starts empty.',
+    'Claude Code 會從 GitHub 複製這個儲存庫，不含尚未推送的內容；或從這台電腦上傳整個儲存庫，包含所有分支的歷史，以及已追蹤檔案的未提交變更。若不是 Git 儲存庫，則從空的環境開始。'
   ],
   agyCode: [
     'None. The remote agent does not get the files of this workspace; its terminal opens there.',

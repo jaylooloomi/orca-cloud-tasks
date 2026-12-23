@@ -1,7 +1,7 @@
 // Reads the text of a vendor CLI's terminal. Pure; screen.test.ts holds the recorded screens.
-// A screen is never evidence that a task is done. It is used for four things: the session address
-// Claude prints, prompts that wait for the person, the id Antigravity prints when it exits, and the
-// reply text to show.
+// A screen is never evidence that a task is done. It is used for the session address that Claude prints
+// and what it says about the code, for prompts that wait for the person, for the id that Antigravity
+// prints when it exits, and for the reply text to show.
 import { scrub } from './private'
 import { clip, lastIndex, MAX_REPLY_CHARS } from './types'
 
@@ -28,6 +28,17 @@ export function claudeSession(rows: readonly string[]): { id: string; link: stri
   if (id === undefined || ids.size > 1) return undefined
   if (resumable.length > 0 && !resumable.some((r) => r.startsWith(id))) return undefined
   return { id, link: `https://claude.ai/code/${id}` }
+}
+
+/**
+ * What Claude's CLI says about the code of the new session when that is not the current state of the
+ * folder: "... so the cloud session starts empty", or from another branch.
+ */
+export function claudeCodeNote(rows: readonly string[]): string | undefined {
+  const from = rows.findIndex((r) => /^(?:This folder is not a git repository|Branch \S+ is not on GitHub)/.test(r))
+  if (from < 0) return undefined
+  const end = rows.slice(from, from + 6).findIndex((r) => r.trimEnd().endsWith('.'))
+  return joinFrom(rows, from, Math.max(0, end) + 1)
 }
 
 const ASKS = [

@@ -6,6 +6,7 @@ import { LaunchError, type Observation } from './provider'
 import { INVALID_ENVIRONMENT, ServiceError, TaskService, type Options, type ServiceErrorCode } from './service'
 import { MAX_STORED_TASKS, TaskStore, type KeyValue } from './store'
 import type { ProviderId, TaskRecord } from './types'
+import { summaryOf } from './view'
 
 async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv()) {
   const clock = { now: 1_000_000 }
@@ -115,7 +116,33 @@ describe('confirming', () => {
     await assert.rejects(service.confirm(t.id), refusedWith('bad_environment'))
     assert.deepEqual(codex.launched, [])
     options.environment = 'env_1'
-    assert.equal((await service.confirm(t.id)).environment, 'env_1')
+    assert.equal((await service.confirm(t.id, { environment: 'env_1' })).environment, 'env_1')
+  })
+
+  it('starts a queued Codex task with the environment that was confirmed, whatever the settings say later', async () => {
+    for (const [confirmed, later] of [['env_A', 'env_B'], ['env_A', undefined], [undefined, 'env_B'], ['env_A', INVALID_ENVIRONMENT]] as const) {
+      const { service, add, claude, codex, options } = await build({ maxLive: 1, environment: confirmed })
+      const [first, second] = [await add('a'), await add('b', 'codex')]
+      await service.confirm(first.id)
+      await service.confirm(second.id, { environment: confirmed })
+      assert.deepEqual([service.get(second.id)!.queued, summaryOf(service.get(second.id)!, later).environment], [true, confirmed])
+      options.environment = later
+      claude.seen = { status: 'done', code: 'claude_turn_ended' }
+      await service.observe(first.id)
+      assert.deepEqual([codex.launched, service.get(second.id)!.environment], [[second.id], confirmed])
+    }
+  })
+
+  it('asks again when the environment is not the one that the person saw', async () => {
+    const { service, add, codex, options } = await build({ environment: 'env_B' })
+    const t = await add('a', 'codex')
+    await assert.rejects(service.confirm(t.id, { environment: 'env_A' }), refusedWith('settings_changed'))
+    await assert.rejects(service.confirm(t.id), refusedWith('settings_changed'))
+    options.environment = undefined
+    await assert.rejects(service.confirm(t.id, { environment: 'env_B' }), refusedWith('settings_changed'))
+    assert.deepEqual([codex.launched, service.get(t.id)!.queued], [[], false])
+    await service.confirm(t.id)
+    assert.deepEqual(codex.launched, [t.id])
   })
 
   it('puts a queued task back to a draft when its service was turned off', async () => {

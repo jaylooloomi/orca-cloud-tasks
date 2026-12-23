@@ -30,7 +30,8 @@ declare module 'orca' {
     'tasks.list': { input: { locale: string }; output: PanelState }
     'tasks.get': { input: { id: string }; output: { task: TaskDetail | null } }
     'tasks.create': { input: { provider: string; prompt: string; workspaceId: string; key: string }; output: Answer<{ id: string }> }
-    'tasks.confirm': { input: { id: string }; output: Answer }
+    /** `environment` is the Codex environment that the person saw. */
+    'tasks.confirm': { input: { id: string; environment?: string }; output: Answer }
     'tasks.check': { input: { id: string }; output: Answer<{ seen: Reason | null }> }
     'tasks.followUp': { input: { id: string; text: string }; output: Answer }
     'tasks.open': { input: { id: string }; output: Answer<{ result: OpenResult }> }
