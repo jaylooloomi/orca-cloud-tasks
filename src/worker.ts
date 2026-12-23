@@ -32,10 +32,28 @@ export function deactivate(): void {
   stop = undefined
 }
 
+/** Does the work for the first caller only. When it fails, the next caller tries again. */
+function once(work: () => Promise<void>): () => Promise<void> {
+  let done: Promise<void> | undefined
+  return () =>
+    (done ??= work().catch((err: unknown) => {
+      done = undefined
+      throw err
+    }))
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
-  /** For work nobody waits for. An unhandled rejection would end the worker. */
+  const problems = new Map<string, string>()
+  /** For work nobody waits for. An unhandled rejection would end the worker. A lasting problem is logged once. */
   const background = (what: string, work: Promise<unknown>): void => {
-    work.catch((err: unknown) => orca.log(`${what} failed: ${String((err as Error)?.message ?? err)}`))
+    work.then(
+      () => problems.delete(what),
+      (err: unknown) => {
+        const line = `${what} failed: ${String((err as Error)?.message ?? err)}`
+        if (problems.get(what) !== line) orca.log(line)
+        problems.set(what, line)
+      }
+    )
   }
   const store = new TaskStore({
     get: (key) => orca.storage.get(key),
@@ -68,6 +86,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   const runs = new RunFolders(join(homedir(), '.orca-cloud-tasks'), clis)
   const claudeChecks = new ClaudeChecks(clis)
 
+  /** The panel reads again, and the status bar follows. */
+  const changed = (): void => {
+    orca.panels.post('tasks.changed', { live: liveCount(service.list()) })
+    showCount()
+  }
   const service = new TaskService({
     store,
     providers: {
@@ -77,10 +100,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     },
     options,
     removeFiles: (id) => runs.removeTask(id),
-    changed: () => {
-      orca.panels.post('tasks.changed', { live: liveCount(service.list()) })
-      showCount()
-    },
+    changed,
     notify: (task) => {
       background(
         'notification',
@@ -121,15 +141,28 @@ export default function activate(orca: OrcaWorkerApi): void {
     await service.cleanUp(Date.now() - (typeof days === 'number' && days >= 1 ? days : 7) * DAY_MS)
   }
 
-  const ready = store.load().then(async () => {
+  const loaded = once(async () => {
+    await store.load()
     lang = langOf(await orca.storage.get(LOCALE_KEY))
     if (store.droppedOnLoad > 0) orca.log(`${store.droppedOnLoad} stored records were not readable and were left alone`)
+    changed()
+  })
+  /** Needed before anything is changed or started: it settles what the worker before this one was starting. */
+  const ready = once(async () => {
+    await loaded()
     await service.reconcile()
   })
-  background('start', ready)
-  background('clean-up', ready.then(cleanUp))
-  const ticker = setInterval(() => background('look', ready.then(() => service.tick())), TICK_MS)
-  const cleaner = setInterval(() => background('clean-up', ready.then(cleanUp)), CLEAN_UP_MS)
+  /** The list can be shown also while Orca cannot save. */
+  const listed = (): Promise<void> => ready().catch(loaded)
+
+  // Not awaited by the panel: a look can take minutes, when several Claude checks are due.
+  const look = (): void => background('look', ready().then(() => service.tick()))
+  const clean = (): void => background('clean-up', ready().then(cleanUp))
+  look()
+  clean()
+  orca.settings.onDidChange(() => background('settings', loaded().then(changed)))
+  const ticker = setInterval(look, TICK_MS)
+  const cleaner = setInterval(clean, CLEAN_UP_MS)
   stop = () => {
     clearInterval(ticker)
     clearInterval(cleaner)
@@ -139,7 +172,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** Orca passes only its own error codes to a panel, so failures are part of the answer. */
   const answer = async <T extends object>(what: string, work: () => Promise<T>): Promise<Answer<T>> => {
     try {
-      await ready
+      await ready()
       return { ok: true, ...(await work()) }
     } catch (err) {
       const code: ErrorCode = err instanceof ServiceError ? err.code : err instanceof StorageError ? 'storage_failed' : 'internal'
@@ -149,7 +182,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.panels.handle('tasks.list', async (input) => {
-    await ready
+    await listed()
     const wanted = langOf(input?.locale)
     if (wanted !== lang) {
       lang = wanted
@@ -161,6 +194,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const tasks = service.list()
     return {
       tasks: plain(tasks.map((t) => summaryOf(t, environment))),
+      unreadable: store.droppedOnLoad,
       live: liveCount(tasks),
       maxLive: o.maxLive,
       enabled: o.enabled,
@@ -169,7 +203,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
   orca.panels.handle('tasks.get', async (input) => {
-    await ready
+    await listed()
     const task = service.get(idOf(input))
     const { environment } = await options()
     return { task: task ? plain(detailOf(task, environment === INVALID_ENVIRONMENT ? undefined : environment)) : null }

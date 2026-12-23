@@ -15,7 +15,7 @@ const task = (over: Partial<TaskSummary> = {}): TaskSummary => ({
 })
 const draft = (over: Partial<TaskSummary> = {}): TaskSummary => task({ turns: 0, ...over })
 const state = (tasks: TaskSummary[] = [], over: Partial<PanelState> = {}): PanelState => ({
-  tasks, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, ...over
+  tasks, unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, ...over
 })
 const PLACES = { workspaces: [{ id: 'here', name: 'demo / here', detail: '/work/demo' }], focusedId: 'here', hidden: 0 }
 
@@ -144,6 +144,27 @@ describe('a task in the list', () => {
     }
   })
 
+  test('is drawn when a later version wrote it, with a status and a reason that this one does not know', async () => {
+    const later = { at: 1, status: 'done_v2', code: 'codex_done_v2' } as never
+    const one = task({ status: 'done', turns: 1, reason: later })
+    const { panel } = await show(state([one], { unreadable: 2 }), { 'tasks.get': { task: { ...one, prompt: 'x', workspacePath: '/work', history: [later] } } })
+    assert.ok(says(panel, 'Fix the login test') && says(panel, 'codex_done_v2'))
+    assert.ok(says(panel, '2 stored tasks'), 'and those that cannot be shown are counted')
+    await panel.press(button('Details'))
+    assert.ok(says(panel, 'History'))
+  })
+
+  test('is told to be checked only while that is possible here', async () => {
+    for (const code of ['claude_checks_off', 'claude_checks_over', 'claude_unreadable', 'claude_no_reader', 'claude_check_slow'] as const) {
+      for (const check of [true, false]) {
+        const { panel } = await show(state([task({ provider: 'claude', status: 'unknown', reason: { at: 1, status: 'unknown', code }, can: { check, followUp: false, open: false } })]))
+        assert.deepEqual([says(panel, 'Press "Check now"'), panel.find(button('Check now')) !== null], [check, check], code)
+        assert.ok(says(panel, 'in the browser'), code)
+        assert.equal(says(panel, 'files on this computer were deleted'), !check, code)
+      }
+    }
+  })
+
   test('opens its page in the browser, and never another kind of address', async () => {
     const good = await show(state([task({ status: 'running', link: 'https://claude.ai/code/session_EXAMPLE1' })]))
     await good.panel.press(button('Open in browser'))
@@ -241,10 +262,13 @@ describe('the panel', () => {
   test('says when it could not load, and tries again', async () => {
     let broken = true
     const { panel } = await show(state(), { 'tasks.list': () => { if (broken) throw hostError('unavailable'); return state([task({ status: 'done' })]) } })
-    assert.ok(says(panel, 'The tasks could not be loaded.'))
+    assert.ok(says(panel, 'The tasks could not be loaded.') && !says(panel, 'No tasks yet'))
     broken = false
     await panel.press(button('Try again'))
-    assert.ok(says(panel, 'Fix the login test'))
+    assert.ok(says(panel, 'Fix the login test') && !says(panel, 'could not be loaded'))
+    broken = true
+    await panel.post('tasks.changed', { live: 1 })
+    assert.ok(says(panel, 'Fix the login test') && says(panel, 'The tasks could not be loaded.'), 'also when it did load before')
   })
 
   test('follows the worker, and tells it the language', async () => {

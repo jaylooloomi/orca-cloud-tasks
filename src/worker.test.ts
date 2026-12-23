@@ -1,10 +1,11 @@
 // The worker as Orca runs it (`orca plugin test`): Orca's mock host, the real providers, fake CLIs.
 // The home folder is replaced first, and CLIs may come from the test folder only, so no test can reach
 // your own files or a real CLI.
-import { afterEach, assert, describe, hostError, mockHost, mountWorker, test, type MockHost, type MockHostOptions, type TestWorker } from 'orca/testing'
+import { settings } from 'orca'
+import { afterEach, assert, describe, hostError, mockHost, mount, mountWorker, test, type MockHost, type MockHostOptions, type TestWorker } from 'orca/testing'
 import type { TaskDetail } from './core/view'
 import { record } from './core/fakes'
-import type { ProviderId, TaskRecord } from './core/types'
+import { plain, type ProviderId, type TaskRecord } from './core/types'
 import { FakeTerminals, tempDir, TEST_CLIS, until, world } from './providers/fixtures/kit'
 import * as main from './worker'
 
@@ -52,13 +53,30 @@ async function reach(on: TestWorker, id: string, status: string): Promise<TaskDe
   }, status)
   return task!
 }
+/** Orca's storage, with the two ways in which it can fail. */
+function storage(data: Record<string, unknown> = {}) {
+  const kept = { data, broken: false, unreadable: false, results: {} as Record<string, unknown> }
+  const write = (change: () => void) => {
+    if (kept.broken || kept.unreadable) throw hostError('quota_exceeded')
+    change()
+    return { ok: true }
+  }
+  kept.results = {
+    'storage.keys': () => ({ keys: kept.unreadable ? [] : Object.keys(data) }),
+    'storage.get': (p: { key: string }) => ({ value: kept.unreadable ? null : (data[p.key] ?? null) }),
+    'storage.set': (p: { key: string; value: unknown }) => write(() => (data[p.key] = p.value)),
+    'storage.delete': (p: { key: string }) => write(() => delete data[p.key])
+  }
+  return kept
+}
+const list = (on: TestWorker) => on.request('tasks.list', { locale: 'en' })
 const bar = (host: MockHost) => host.callsOf('statusBar.update').at(-1) as { text: string; tone: string; tooltip: string }
 
 describe('the worker', () => {
   test('starts empty, with the settings of the manifest and its item in the status bar', async () => {
     const { worker, host } = await start()
     assert.deepEqual(await worker.request('tasks.list', { locale: 'en' }), {
-      tasks: [], live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true
+      tasks: [], unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true
     })
     assert.equal(bar(host).text, 'Cloud 0')
     assert.deepEqual(worker.logs, [])
@@ -154,24 +172,71 @@ describe('the worker', () => {
 
   test('starts nothing that Orca could not save', async () => {
     const before = w.calls().length
-    const storage: Record<string, unknown> = {}
-    let full = false
-    const { worker } = await start({
-      results: {
-        'storage.keys': () => ({ keys: Object.keys(storage) }),
-        'storage.get': (p: { key: string }) => ({ value: storage[p.key] ?? null }),
-        'storage.set': (p: { key: string; value: unknown }) => {
-          if (full) throw hostError('quota_exceeded')
-          storage[p.key] = p.value
-          return { ok: true }
-        }
-      }
-    })
+    const kept = storage()
+    const { worker } = await start({ results: kept.results })
     const made = await worker.request('tasks.create', { provider: 'codex', prompt: 'x', workspaceId: 'here', key: 'full' })
     assert.ok(made.ok)
-    full = true
+    kept.broken = true
     assert.deepEqual(await worker.request('tasks.confirm', { id: made.id }), { ok: false, code: 'storage_failed' })
     assert.equal(w.calls().length, before)
+  })
+
+  test('never takes tasks that Orca cannot read for no tasks, and shows them as soon as it can', async () => {
+    const kept = storage({ format: 1, 'task.kept': plain(record({ id: 'kept', status: 'done', updatedAt: Date.now() })), 'task.v9': { id: 'v9' } })
+    kept.unreadable = true
+    const { worker, host } = await start({ results: kept.results })
+    // An error, not an empty list, and no number of tasks either.
+    for (let i = 0; i < 2; i++) await assert.rejects(list(worker))
+    assert.deepEqual([worker.posts, bar(host)], [[], undefined])
+    kept.unreadable = false
+    const { tasks, unreadable } = await list(worker)
+    assert.deepEqual([tasks.map((t) => t.id), unreadable], [['kept'], 1])
+    assert.equal(worker.posts[0]!.event, 'tasks.changed', 'an open panel reads again')
+    assert.equal(bar(host).text, 'Cloud 0')
+  })
+
+  test('goes on by itself after Orca could not save at the start', async () => {
+    const half = record({ id: 'half', provider: 'claude', status: 'starting', turns: 1, startedAt: Date.now(), runDir: 'C:/nowhere/half-1' })
+    const kept = storage({ format: 1, 'task.half': plain(half) })
+    kept.broken = true
+    const { worker } = await start({ results: kept.results })
+    const make = () => worker.request('tasks.create', { provider: 'codex', prompt: 'x', workspaceId: 'here', key: 'later' })
+    assert.deepEqual(await make(), { ok: false, code: 'storage_failed' })
+    assert.deepEqual((await list(worker)).tasks.map((t) => [t.id, t.status]), [['half', 'starting']], 'the list is there')
+    kept.broken = false
+    assert.ok((await make()).ok)
+    assert.equal((await list(worker)).tasks.find((t) => t.id === 'half')!.status, 'unknown')
+  })
+
+  test('answers the panel at once after a restart, also when a Claude check takes long', async () => {
+    const first = await start()
+    const id = await send(first.worker, 'claude', 'takes long')
+    await reach(first.worker, id, 'running')
+    await first.worker.deactivate()
+    const saved = first.host.data().storage as unknown as Record<string, TaskRecord>
+    const due = { ...saved[`task.${id}`]!, checks: { count: 1, failures: 0, nextAt: Date.now() - 1000 } }
+    const checks = () => w.calls('claude').filter((c) => c.check).length
+    const before = checks()
+    w.set('claude', { mode: 'hang' })
+    try {
+      const { worker } = await start({ storage: { ...saved, [`task.${id}`]: plain(due) } as never })
+      const late = new Promise<never>((_, no) => setTimeout(no, 5000, new Error('no answer within 5 s')))
+      assert.equal((await Promise.race([list(worker), late])).tasks[0]!.status, 'running')
+      await until(() => checks() > before, 'the check')
+      assert.deepEqual(await Promise.race([send(worker, 'codex', 'meanwhile').then(() => 'sent'), late]), 'sent')
+    } finally {
+      w.set('claude', {})
+    }
+  })
+
+  test('tells an open panel when the person changes a setting', async () => {
+    const { worker, host } = await start()
+    assert.deepEqual((await list(worker)).environment, { state: 'none' })
+    const before = worker.posts.length
+    const person = await mount({ default: () => null, setup: () => void settings.set('codexEnvironment', 'env_2') }, { host })
+    await until(() => worker.posts.length > before, 'the news')
+    assert.deepEqual((await list(worker)).environment, { state: 'set', id: 'env_2' })
+    await person.unmount()
   })
 
   test('does not send a turn again that was being started when it stopped', async () => {

@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } 
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { memoryKv, type MemoryKv } from '../core/fakes'
+import { asAtStart, memoryKv, type MemoryKv } from '../core/fakes'
 import { scrub } from '../core/private'
 import { AGY_ENDED } from '../core/screen'
 import type { Provider } from '../core/provider'
@@ -228,7 +228,7 @@ describe('codex', () => {
     const id = await first.send('codex', 'x')
     await first.reach(id, 'running')
     const second = await setup({ w: first.w, base: first.base, kv: memoryKv(first.kv.data) })
-    await second.service.reconcile()
+    await asAtStart(second.service)
     assert.equal(second.task(id).status, 'running')
     first.w.signal('go')
     await second.reach(id, 'done')
@@ -944,11 +944,12 @@ describe('a crash at any moment', () => {
       const id = await s.send(provider, 'once')
       await until(() => s.w.calls().length === 1, 'the start')
       for (const copy of s.kv.copies) {
-        const saved = copy.get(`task.${id}`) as TaskRecord
+        const saved = copy.get(`task.${id}`) as TaskRecord | undefined
+        if (!saved) continue
         // As if the crash had come before the launcher took the text: same record, new folder.
         const base = tempDir('home-')
         const again = await setup({ w: s.w, base, kv: memoryKv([[`task.${id}`, { ...saved, ...(saved.runDir ? { runDir: join(base, 'runs', `${id}-1`) } : {}) }]]) })
-        await again.service.reconcile()
+        await asAtStart(again.service)
         assert.equal(again.terminals.opened.length, 0)
         assert.equal(again.task(id).status, saved.status === 'pending' ? 'pending' : 'unknown', `saved as ${saved.status}`)
       }

@@ -11,8 +11,10 @@ export interface KeyValue {
 }
 
 const PREFIX = 'task.'
-/** Marks a removed task whose files on this computer may still be there. */
+/** Marks a removed task whose record or files on this computer may still be there. */
 const REMOVED = 'removed.'
+/** Holds the version of the stored form. That it is there also proves that Orca could read its file. */
+const FORMAT = 'format'
 /** More than this in one panel is over what Orca draws (measured: 100 long ones fit, 150 do not). */
 export const MAX_STORED_TASKS = 100
 /** Orca keeps all values of a plugin in one file and saves nothing more once it would exceed 5 MiB. */
@@ -37,12 +39,24 @@ export function isTaskRecord(value: unknown): value is TaskRecord {
     typeof w.id === 'string' &&
     typeof w.name === 'string' &&
     typeof w.path === 'string' &&
-    Array.isArray(t.evidence)
+    Array.isArray(t.evidence) &&
+    t.evidence.every(isEvidence)
   )
 }
 
-/** Orca could not save. What the mutation changed was undone. */
+/** Its code can be one that only another version of this plugin knows. */
+function isEvidence(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false
+  const e = value as Record<string, unknown>
+  return typeof e.at === 'number' && typeof e.status === 'string' && typeof e.code === 'string' && (e.detail === undefined || typeof e.detail === 'string')
+}
+
+/** Orca could not save, or could not read what is stored. What a mutation changed was undone. */
 export class StorageError extends Error {}
+
+function storageError(err: unknown): StorageError {
+  return new StorageError(String((err as Error)?.message ?? err))
+}
 
 export class TaskStore {
   private tasks = new Map<string, TaskRecord>()
@@ -54,17 +68,33 @@ export class TaskStore {
 
   constructor(private readonly kv: KeyValue) {}
 
+  /** Loads everything, or rejects and changes nothing. */
   async load(): Promise<void> {
-    const all = await this.kv.keys()
-    this.gone = new Set(all.filter((k) => k.startsWith(REMOVED)).map((k) => k.slice(REMOVED.length)))
-    const keys = all.filter((k) => k.startsWith(PREFIX))
-    const values = await Promise.all(keys.map((k) => this.kv.get(k)))
+    const keys = await this.readKeys()
+    const gone = new Set(keys.filter((k) => k.startsWith(REMOVED)).map((k) => k.slice(REMOVED.length)))
+    const ids = keys.filter((k) => k.startsWith(PREFIX)).map((k) => k.slice(PREFIX.length)).filter((id) => !gone.has(id))
+    const values = await Promise.all(ids.map((id) => this.kv.get(PREFIX + id)))
+    if (values.includes(null)) throw new StorageError('a stored task could not be read')
+    this.gone = gone
     this.tasks.clear()
     this.droppedOnLoad = 0
     values.forEach((value, i) => {
-      if (isTaskRecord(value) && keys[i] === PREFIX + value.id) this.tasks.set(value.id, value)
+      if (isTaskRecord(value) && value.id === ids[i]) this.tasks.set(value.id, value)
       else this.droppedOnLoad += 1
     })
+  }
+
+  /**
+   * While Orca cannot read its file, it answers that nothing is stored, and refuses only to write. So an
+   * answer without our own key in it is believed only after that key could be written.
+   */
+  private async readKeys(): Promise<string[]> {
+    const keys = await this.kv.keys()
+    if (keys.includes(FORMAT)) return keys
+    await this.kv.set(FORMAT, 1).catch((err: unknown) => {
+      throw storageError(err)
+    })
+    return this.kv.keys()
   }
 
   /** Newest first. */
@@ -122,9 +152,10 @@ export class TaskStore {
     return [...this.gone]
   }
 
-  /** The files of a removed task are deleted, so nothing is left to remember. */
+  /** The files of a removed task are deleted. Its record can still be there after a crash, so the mark goes last. */
   filesDeleted(id: string): Promise<void> {
     return this.mutate(async () => {
+      await this.kv.delete(PREFIX + id)
       await this.kv.delete(REMOVED + id)
       this.gone.delete(id)
     })
@@ -142,15 +173,18 @@ export class TaskStore {
         }
       }
     } catch (err) {
-      throw new StorageError(String((err as Error)?.message ?? err))
+      throw storageError(err)
     }
   }
 
-  /** Drops the oldest finished records; never a live, queued or draft one, nor the one just saved. */
+  /**
+   * Makes room with the tasks that ended first, except the one just saved. An unknown one stays: it may
+   * still run, and this list is the only place that has its address.
+   */
   private prune(keep: string): void {
     if (!this.full()) return
-    const finished = this.list().filter((t) => t.id !== keep && (t.status === 'done' || t.status === 'failed' || t.status === 'unknown'))
-    while (finished.length > 0 && this.full()) this.remove(finished.pop()!.id)
+    const ended = this.list().filter((t) => t.id !== keep && (t.status === 'done' || t.status === 'failed')).sort((a, b) => b.updatedAt - a.updatedAt)
+    while (ended.length > 0 && this.full()) this.remove(ended.pop()!.id)
   }
 }
 

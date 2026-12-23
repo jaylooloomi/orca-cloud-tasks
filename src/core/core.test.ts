@@ -49,14 +49,14 @@ describe('TaskStore', () => {
     await store.load()
     await store.mutate(() => store.put(record({ id: 'a', createdAt: 2 })))
     await store.mutate(() => store.put(record({ id: 'b', createdAt: 3 })))
-    assert.deepEqual([...kv.data.keys()].sort(), ['task.a', 'task.b'])
+    assert.deepEqual([...kv.data.keys()].sort(), ['format', 'task.a', 'task.b'])
     const again = new TaskStore(kv)
     await again.load()
     assert.deepEqual(again.list().map((t) => t.id), ['b', 'a'])
     await again.mutate(() => again.remove('a'))
-    assert.deepEqual([...kv.data.keys()], ['task.b', 'removed.a'], 'marked until its files are deleted')
+    assert.deepEqual([...kv.data.keys()], ['format', 'task.b', 'removed.a'], 'marked until its files are deleted')
     await again.filesDeleted('a')
-    assert.deepEqual([...kv.data.keys()], ['task.b'])
+    assert.deepEqual([...kv.data.keys()], ['format', 'task.b'])
   })
 
   it('runs mutations one at a time even when they wait', async () => {
@@ -71,13 +71,49 @@ describe('TaskStore', () => {
     assert.deepEqual(order, ['first', 'second'])
   })
 
-  it('leaves records alone that it cannot read', async () => {
-    const kv = memoryKv([['task.ok', record({ id: 'ok' })], ['task.bad', { id: 'bad', status: 'done' }], ['task.x', record({ id: 'y' })], ['locale', 'en']])
+  it('leaves records alone that it cannot read, and keeps one that only has a reason it does not know', async () => {
+    const noted = (code: unknown) => record({ id: 'later', evidence: [{ at: 1, status: 'done', code } as never] })
+    const kv = memoryKv([
+      ['task.ok', record({ id: 'ok' })], ['task.bad', { id: 'bad', status: 'done' }], ['task.x', record({ id: 'y' })], ['locale', 'en'],
+      ['task.later', noted('codex_done_v2')], ['task.odd', { ...noted(7), id: 'odd' }], ['task.none', { ...record({ id: 'none' }), evidence: [null] }]
+    ])
     const store = new TaskStore(kv)
     await store.load()
-    assert.deepEqual(store.list().map((t) => t.id), ['ok'])
-    assert.equal(store.droppedOnLoad, 2)
+    assert.deepEqual(store.list().map((t) => t.id).sort(), ['later', 'ok'])
+    assert.equal(store.droppedOnLoad, 4)
     assert.ok(kv.data.has('task.bad'))
+  })
+
+  it('does not take a storage that cannot be read for an empty one, not even in part', async () => {
+    const kv = memoryKv()
+    const first = new TaskStore(kv)
+    await first.load()
+    await first.mutate(() => { for (const id of ['a', 'b']) first.put(record({ id })) })
+    const store = new TaskStore(kv)
+    kv.unreadable = true
+    await assert.rejects(store.load(), StorageError)
+    kv.unreadable = false
+    const { get } = kv
+    kv.get = async (key) => (key === 'task.b' ? null : get(key))
+    await assert.rejects(store.load(), StorageError, 'one record')
+    kv.get = get
+    await store.load()
+    assert.deepEqual([store.list().length, store.droppedOnLoad], [2, 0])
+  })
+
+  it('does not bring back a removed task when the last write is missing', async () => {
+    const kv = memoryKv()
+    const first = new TaskStore(kv)
+    await first.mutate(() => first.put(record({ id: 'a' })))
+    await first.mutate(() => first.remove('a'))
+    const between = kv.copies.at(-2)!
+    assert.ok(between.has('task.a') && between.has('removed.a'), 'a crash at this moment')
+    const after = memoryKv(between)
+    const store = new TaskStore(after)
+    await store.load()
+    assert.deepEqual([store.list(), store.removed()], [[], ['a']])
+    await store.filesDeleted('a')
+    assert.deepEqual([...after.data.keys()].filter((k) => k.endsWith('.a')), [])
   })
 
   it('undoes a change that could not be saved, and goes on', async () => {
@@ -97,28 +133,30 @@ describe('TaskStore', () => {
     assert.ok(store.get('after'))
   })
 
-  it('drops the oldest finished tasks over the limit, never a live or a draft one', async () => {
+  it('makes room with the tasks that ended first, never with a live, a draft or an unknown one', async () => {
     const store = new TaskStore(memoryKv())
     await store.mutate(() => {
-      store.put(record({ id: 'live', createdAt: 0, status: 'running' }))
-      store.put(record({ id: 'draft', createdAt: 1 }))
-      for (let i = 0; i < MAX_STORED_TASKS; i++) store.put(record({ id: `d${i}`, createdAt: 10 + i, status: 'done' }))
+      store.put(record({ id: 'live', status: 'running' }))
+      store.put(record({ id: 'draft' }))
+      store.put(record({ id: 'unknown', status: 'unknown' }))
+      // The oldest one has had a follow-up since.
+      for (let i = 0; i < MAX_STORED_TASKS; i++) store.put(record({ id: `d${i}`, createdAt: 10 + i, updatedAt: i === 0 ? 5000 : 10 + i, status: i % 2 ? 'done' : 'failed' }))
     })
     assert.equal(store.list().length, MAX_STORED_TASKS)
-    assert.deepEqual([store.get('live')?.id, store.get('draft')?.id, store.get('d0'), store.get('d1')], ['live', 'draft', undefined, undefined])
-    assert.deepEqual(store.removed(), ['d0', 'd1'], 'their files are still to be deleted')
+    assert.deepEqual(['live', 'draft', 'unknown', 'd0', 'd1', 'd2', 'd3', 'd4'].filter((id) => !store.get(id)), ['d1', 'd2', 'd3'])
+    assert.deepEqual(store.removed(), ['d1', 'd2', 'd3'], 'their files are still to be deleted')
   })
 
   it('keeps room for the newest results, however long they are', async () => {
     const store = new TaskStore(memoryKv())
     const long = { prompt: '字'.repeat(MAX_PROMPT_CHARS), lastReply: '字'.repeat(MAX_REPLY_CHARS), status: 'done' } as const
     await store.mutate(() => store.put(record({ id: 'oldest', createdAt: 0, status: 'unknown' })))
-    for (let i = 1; i <= MAX_STORED_TASKS; i++) await store.mutate(() => store.put(record({ id: `d${i}`, createdAt: i, ...long })))
+    for (let i = 1; i <= MAX_STORED_TASKS; i++) await store.mutate(() => store.put(record({ id: `d${i}`, createdAt: i, updatedAt: i, ...long })))
     assert.ok(store.list().length >= 40, String(store.list().length))
     assert.equal(store.list()[0]!.id, `d${MAX_STORED_TASKS}`)
-    assert.equal(store.get('oldest'), undefined)
+    assert.deepEqual([store.get('oldest')?.status, store.get('d1')], ['unknown', undefined])
     // The result that has just come in stays, also when its task is the oldest one.
-    const [next, last] = store.list().slice(-2)
+    const [next, last] = store.list().filter((t) => t.status === 'done').slice(-2)
     await store.mutate(() => store.put({ ...last!, evidence: [{ at: 1, status: 'done', code: 'codex_done', detail: 'x'.repeat(100_000) }] }))
     assert.deepEqual([store.get(last!.id)?.id, store.get(next!.id)], [last!.id, undefined])
   })

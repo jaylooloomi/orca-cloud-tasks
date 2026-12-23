@@ -155,7 +155,6 @@ export class TaskService {
     })
     this.changed()
     if (started) await this.launch(started, started.prompt)
-    await this.pump()
     return this.require(id)
   }
 
@@ -248,19 +247,20 @@ export class TaskService {
     if (!stored) return seen
     if (stored.news) this.announce(stored.next)
     this.changed()
-    await this.pump()
     return seen
   }
 
-  /** Looks at every task whose state can still change by itself. */
+  /** Looks at every task whose state can still change by itself. Then waiting ones start in free slots. */
   async tick(): Promise<void> {
     const now = this.now()
     const due = this.list().filter((t) => {
-      if (t.status === 'pending') return false
+      // One that is being looked at can take minutes (a Claude check). Nobody waits for it.
+      if (t.status === 'pending' || this.looking.has(t.id)) return false
       if (this.isFollowed(t)) return true
       return t.status === 'unknown' && now - t.updatedAt < UNKNOWN_FOR_MS && now - (this.lookedAt.get(t.id) ?? 0) >= UNKNOWN_EVERY_MS
     })
     await Promise.all(due.map((t) => this.observe(t.id)))
+    await this.pump()
   }
 
   /** Shows the task's terminal, or resumes its conversation in a new one. */
@@ -288,7 +288,6 @@ export class TaskService {
     })
     if (gone) this.deps.providers[gone.provider].withdraw(gone)
     this.changed()
-    await this.pump()
     await this.cleanRemoved()
   }
 
@@ -317,8 +316,8 @@ export class TaskService {
   }
 
   /**
-   * After a restart. A turn that was being started is not started again: its text is taken back and
-   * it becomes unknown. If the launcher did take the text before, the next look finds its records.
+   * After a restart, before anything else. A turn that was being started is not started again: its text is
+   * taken back and it becomes unknown. If the launcher did take the text before, the next look finds its records.
    */
   async reconcile(): Promise<void> {
     await this.deps.store.mutate(() => {
@@ -328,13 +327,11 @@ export class TaskService {
         this.deps.store.put(transition(t, 'unknown', { code: unsent ? 'restart_unsent' : 'restart_unconfirmed' }, this.now()))
       }
     })
-    await this.tick()
-    await this.pump()
     this.changed()
   }
 
   /** Starts queued tasks while slots are free. */
-  async pump(): Promise<void> {
+  private async pump(): Promise<void> {
     for (let guard = 0; guard < 50; guard++) {
       if (!this.list().some((t) => t.queued)) return
       const options = await this.deps.options()

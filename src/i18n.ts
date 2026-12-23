@@ -28,7 +28,7 @@ const STATUS: Record<TaskStatus | 'queued', Both> = {
 }
 
 export function statusText(lang: Lang, status: TaskStatus, queued = false): string {
-  return pick(lang, STATUS[status === 'pending' && queued ? 'queued' : status])
+  return pick(lang, STATUS[status === 'pending' && queued ? 'queued' : status] ?? STATUS.unknown)
 }
 
 const REASON: Record<ReasonCode, Both> = {
@@ -98,22 +98,16 @@ const REASON: Record<ReasonCode, Both> = {
     'A turn of Claude has ended without an answer to the newest message. Open the session in the browser.',
     'Claude 有一輪已結束，但最新的訊息還沒有回答，請在瀏覽器開啟工作階段。'
   ],
-  claude_unreadable: ['The session could not be read. Open it in the browser.', '無法讀取這個工作階段，請在瀏覽器開啟。'],
+  claude_unreadable: ['The session could not be read.', '無法讀取這個工作階段。'],
   claude_no_reader: [
-    'The Claude command-line tool did not offer to read its sessions: it is signed out, or this plugin does not know its version. Sign in to the account that started this task (claude auth login), then press "Check now".',
-    'Claude 命令列工具無法讀取工作階段：可能已登出，或本外掛不支援這個版本。請用啟動此任務的帳號登入（claude auth login），再按「立即檢查」。'
+    'The Claude command-line tool did not offer to read its sessions: it is signed out, or this plugin does not know its version. To sign in, use the account that started this task (claude auth login).',
+    'Claude 命令列工具無法讀取工作階段：可能已登出，或本外掛不支援這個版本。若要登入，請使用啟動此任務的帳號（claude auth login）。'
   ],
-  claude_check_slow: [
-    'The check took longer than a minute and was ended. Press "Check now" later, or open the session in the browser.',
-    '檢查超過一分鐘沒有結果，已中止。請稍後按「立即檢查」，或在瀏覽器開啟工作階段。'
-  ],
-  claude_checks_off: [
-    'The session was started. Automatic checks are off: press "Check now", or open it in the browser.',
-    '工作階段已啟動。自動檢查已關閉，請按「立即檢查」或在瀏覽器開啟。'
-  ],
+  claude_check_slow: ['The check took longer than a minute and was ended.', '檢查超過一分鐘沒有結果，已中止。'],
+  claude_checks_off: ['The session was started. Automatic checks are off.', '工作階段已啟動。自動檢查已關閉。'],
   claude_checks_over: [
-    'All automatic checks were made, and none of them saw the end of this turn. Press "Check now", or open the session in the browser.',
-    '自動檢查次數已用完，仍未看到這一輪結束。請按「立即檢查」，或在瀏覽器開啟工作階段。'
+    'All automatic checks were made, and none of them saw the end of this turn.',
+    '自動檢查次數已用完，仍未看到這一輪結束。'
   ],
   agy_working: ['Antigravity is working.', 'Antigravity 正在執行。'],
   agy_question: ['Antigravity waits for your answer in the terminal.', 'Antigravity 正在終端機等你回答。'],
@@ -127,7 +121,16 @@ const REASON: Record<ReasonCode, Both> = {
 }
 
 export function reasonText(lang: Lang, code: ReasonCode): string {
-  return pick(lang, REASON[code])
+  return pick(lang, REASON[code] ?? [`Noted by another version of this plugin: ${code}`, `由本外掛的其他版本記錄：${code}`])
+}
+
+/** After these the person can look themselves. */
+const LOOK: ReadonlySet<ReasonCode> = new Set<ReasonCode>(['claude_unreadable', 'claude_no_reader', 'claude_check_slow', 'claude_checks_off', 'claude_checks_over'])
+
+/** What to do next after a Claude check, or undefined. A check needs the files that a clean-up deletes. */
+export function adviceText(lang: Lang, code: ReasonCode, canCheck: boolean): string | undefined {
+  if (!LOOK.has(code)) return undefined
+  return ui(lang, canCheck ? 'lookAgain' : 'filesGone')
 }
 
 const ERROR: Record<ErrorCode, Both> = {
@@ -153,7 +156,10 @@ const ERROR: Record<ErrorCode, Both> = {
   not_supported: ['This service has no follow-up here. Go on in the browser or the terminal.', '這個服務無法在此續問，請在瀏覽器或終端機繼續。'],
   not_done: ['A follow-up is possible once the turn has finished.', '本輪結束後才能續問。'],
   busy: ['All slots are in use. Wait for a task to finish.', '執行名額已滿，請等其他任務結束。'],
-  too_many: ['The list is full of open tasks. Remove some of them first.', '清單已滿，而且都是尚未結束的任務，請先移除一些。'],
+  too_many: [
+    'The list is full of tasks that are open or unknown. Remove some of them first.',
+    '清單已滿，而且都是尚未結束或狀態不明的任務，請先移除一些。'
+  ],
   storage_failed: ['Orca could not save this, so nothing was started.', 'Orca 無法儲存，因此沒有啟動任何任務。'],
   internal: ['Something went wrong in the plugin. Look at its log in Settings.', '外掛發生錯誤，請到設定查看記錄。']
 }
@@ -250,6 +256,11 @@ const UI = {
   terminalGone: ['The terminal is no longer there.', '終端機已不存在。'],
   resumed: ['The conversation is opening in a new terminal.', '正在新的終端機開啟這段對話。'],
   sawNothing: ['Nothing new.', '沒有新的變化。'],
+  lookAgain: ['Press "Check now", or open the session in the browser.', '請按「立即檢查」，或在瀏覽器開啟工作階段。'],
+  filesGone: [
+    'Its files on this computer were deleted, so it can no longer be checked here. Open the session in the browser.',
+    '這個任務在本機的檔案已刪除，無法再從這裡檢查。請在瀏覽器開啟工作階段。'
+  ],
   goesOn: ['This takes longer than usual and goes on. The list will show the result.', '需要的時間比平常久，仍在進行中，結果會顯示在清單。']
 } satisfies Record<string, Both>
 
@@ -269,6 +280,11 @@ export const counted = {
       `${n} on SSH hosts or in WSL ${n === 1 ? 'is' : 'are'} not listed: tasks start on this computer.`,
       `另有 ${n} 個位於 SSH 主機或 WSL，未列出：任務只能從這台電腦啟動。`
     ]),
+  unreadable: (lang: Lang, n: number): string =>
+    pick(lang, [
+      `${n} stored ${n === 1 ? 'task has' : 'tasks have'} a form that this version cannot read. Nothing was deleted, but they are not in this list.`,
+      `有 ${n} 個已儲存的任務無法由這個版本讀取，因此不在清單中，資料並未刪除。`
+    ]),
   characters: (lang: Lang, n: number): string => pick(lang, [`${n} of 8000 characters`, `${n} / 8000 字元`])
 }
 
@@ -285,7 +301,10 @@ export const worker = {
     const name = `Cloud Tasks · ${SERVICE_NAMES[provider]}`
     const task = clip(prompt.replace(/\s+/g, ' '), 120)
     // "Unknown" alone would not say what to do.
-    if (status === 'unknown') return { title: name, body: `${reasonText(lang, evidence.at(-1)!.code)}\n${task}` }
+    if (status === 'unknown') {
+      const { code } = evidence.at(-1)!
+      return { title: name, body: [reasonText(lang, code), adviceText(lang, code, true), task].filter(Boolean).join('\n') }
+    }
     return { title: `${name}: ${statusText(lang, status)}`, body: task }
   }
 }

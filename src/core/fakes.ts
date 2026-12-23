@@ -12,6 +12,8 @@ export interface MemoryKv extends KeyValue {
   copies: Array<Map<string, unknown>>
   /** Makes the next writes fail. */
   broken: boolean
+  /** Orca cannot read its file, because another program holds it: it answers as if nothing were there. */
+  unreadable: boolean
 }
 
 /** Orca keeps all values of a plugin in one file and refuses to save beyond these sizes (1.4.320). */
@@ -25,10 +27,12 @@ export function memoryKv(initial: Iterable<[string, unknown]> = []): MemoryKv {
     data,
     copies: [],
     broken: false,
-    get: async (key) => structuredClone(data.get(key) ?? null),
-    keys: async () => [...data.keys()],
+    unreadable: false,
+    get: async (key) => (kv.unreadable ? null : structuredClone(data.get(key) ?? null)),
+    keys: async () => (kv.unreadable ? [] : [...data.keys()]),
     set: async (key, value) => {
       if (kv.broken) throw new Error('disk full')
+      if (kv.unreadable) throw new Error('storage file exists but could not be read')
       // As strict as Orca, which refuses a value with an undefined field.
       assert.deepEqual(value, JSON.parse(JSON.stringify(value)), 'not plain JSON')
       const size = Buffer.byteLength(JSON.stringify({ [key]: value }, null, 2))
@@ -39,7 +43,7 @@ export function memoryKv(initial: Iterable<[string, unknown]> = []): MemoryKv {
       kv.copies.push(new Map(data))
     },
     delete: async (key) => {
-      if (kv.broken) throw new Error('disk full')
+      if (kv.broken || kv.unreadable) throw new Error('disk full')
       data.delete(key)
       sizes.delete(key)
       kv.copies.push(new Map(data))
@@ -63,6 +67,12 @@ export function record(partial: Partial<TaskRecord> = {}): TaskRecord {
     evidence: [],
     ...partial
   }
+}
+
+/** What the worker does with the stored tasks when it starts. */
+export async function asAtStart(service: { reconcile(): Promise<void>; tick(): Promise<void> }): Promise<void> {
+  await service.reconcile()
+  await service.tick()
 }
 
 export class FakeProvider implements Provider {

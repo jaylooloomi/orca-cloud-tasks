@@ -48,7 +48,7 @@
     "statusBarItems": [
       {
         "id": "tasks",
-        "text": "Cloud 0",
+        "text": "Cloud",
         "icon": "cloud",
         "tooltip": "Cloud Tasks",
         "command": "cloud-tasks.status"
@@ -107,7 +107,7 @@
       {
         "key": "retentionDays",
         "title": "Keep local task files for (days)",
-        "description": "Output and launch files in the .orca-cloud-tasks folder of your home folder are deleted this many days after a task ended. The list keeps its entry.",
+        "description": "Output and launch files in the .orca-cloud-tasks folder of your home folder are deleted this many days after a task ended. Its entry stays in the list. The list holds up to 100 tasks: then the ones that finished or failed first make room for new ones.",
         "type": "integer",
         "default": 7,
         "minimum": 1,

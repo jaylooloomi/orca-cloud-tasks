@@ -1,7 +1,7 @@
 // The rules of the TaskService, with a fake provider: queueing, double presses, restarts, settings.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { FakeProvider, memoryKv, WORKSPACE } from './fakes'
+import { asAtStart, FakeProvider, memoryKv, WORKSPACE } from './fakes'
 import { LaunchError, type Observation } from './provider'
 import { INVALID_ENVIRONMENT, ServiceError, TaskService, type Options, type ServiceErrorCode } from './service'
 import { MAX_STORED_TASKS, TaskStore, type KeyValue } from './store'
@@ -95,9 +95,26 @@ describe('confirming', () => {
     assert.deepEqual(claude.launched, [a.id])
     assert.deepEqual([b, c].map((t) => service.get(t.id)!.queued), [true, true])
     claude.seen = { status: 'done', code: 'claude_turn_ended' }
-    await service.observe(a.id)
+    await service.tick()
     assert.deepEqual(claude.launched, [a.id, b.id])
-    assert.equal(options.maxLive, 1)
+    claude.seen = undefined
+    options.maxLive = 2
+    await service.tick()
+    assert.deepEqual(claude.launched, [a.id, b.id, c.id], 'also when the limit was raised')
+  })
+
+  it('does not wait for a slow look to start the next one or to see the others', async () => {
+    const { service, add, claude, codex, options } = await build({ maxLive: 1 })
+    const [slow, next] = [await add('a'), await add('b', 'codex')]
+    let answer = (): void => undefined
+    claude.observe = () => (claude.manual.push(false), new Promise((r) => (answer = () => r(undefined))))
+    for (const t of [slow, next]) await service.confirm(t.id)
+    const first = service.tick()
+    options.maxLive = 2
+    await service.tick()
+    assert.deepEqual([claude.manual.length, codex.launched], [1, [next.id]])
+    answer()
+    await first
   })
 
   it('does not start anything that could not be saved', async () => {
@@ -128,7 +145,7 @@ describe('confirming', () => {
       assert.deepEqual([service.get(second.id)!.queued, summaryOf(service.get(second.id)!, later).environment], [true, confirmed])
       options.environment = later
       claude.seen = { status: 'done', code: 'claude_turn_ended' }
-      await service.observe(first.id)
+      await service.tick()
       assert.deepEqual([codex.launched, service.get(second.id)!.environment], [[second.id], confirmed])
     }
   })
@@ -152,7 +169,7 @@ describe('confirming', () => {
     await service.confirm(b.id)
     options.enabled.claude = false
     claude.seen = { status: 'done', code: 'claude_turn_ended' }
-    await service.observe(a.id)
+    await service.tick()
     assert.deepEqual([service.get(b.id)!.status, service.get(b.id)!.queued], ['pending', false])
     assert.deepEqual(claude.launched, [a.id])
   })
@@ -403,10 +420,10 @@ describe('after a restart', () => {
     await first.service.observe(t.id)
     await first.service.followUp(t.id, 'second')
     const seen: string[] = []
-    for (const copy of kv.copies) {
+    for (const copy of kv.copies.filter((c) => c.has(`task.${t.id}`))) {
       const again = await build({}, memoryKv(copy))
       const before = again.service.get(t.id)!
-      await again.service.reconcile()
+      await asAtStart(again.service)
       const after = again.service.get(t.id)!
       seen.push(`${before.status}/${before.turns} -> ${after.status}`)
       assert.deepEqual(again.codex.launched, [], `sent again from ${before.status}`)
@@ -423,7 +440,7 @@ describe('after a restart', () => {
       await first.service.confirm((await first.add('a')).id)
       const again = await build({}, memoryKv(kv.data))
       again.claude.unsent = unsent
-      await again.service.reconcile()
+      await asAtStart(again.service)
       assert.equal(again.service.list()[0]!.evidence.at(-1)!.code, code)
     }
   })
@@ -437,12 +454,15 @@ describe('after a restart', () => {
     const again = await build({ maxLive: 1 }, memoryKv(kv.data))
     again.claude.unsent = false
     again.claude.seen = { status: 'running', code: 'claude_created' }
-    await again.service.reconcile()
+    await asAtStart(again.service)
     assert.equal(again.service.get(a.id)!.status, 'running')
     assert.deepEqual(again.claude.launched, [], 'the slot is taken again')
     again.claude.seen = { status: 'done', code: 'claude_turn_ended' }
-    await again.service.observe(a.id)
+    await again.service.tick()
     assert.deepEqual(again.claude.launched, [b.id])
+    const alone = await build({}, memoryKv([...kv.data].filter(([key]) => key !== `task.${a.id}`)))
+    await asAtStart(alone.service)
+    assert.deepEqual(alone.claude.launched, [b.id], 'with nothing else to look at')
   })
 })
 
@@ -456,6 +476,7 @@ describe('removing', () => {
     await service.forget(a.id)
     assert.equal(service.get(a.id), undefined)
     assert.deepEqual(files.deleted, [a.id])
+    await service.tick()
     assert.deepEqual(claude.launched, [a.id, b.id])
   })
 

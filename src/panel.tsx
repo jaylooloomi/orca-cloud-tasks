@@ -29,14 +29,17 @@ import {
 import type { ErrorCode } from './core/service'
 import { MAX_PROMPT_CHARS, PROVIDERS, type Evidence, type ProviderId, type TaskStatus } from './core/types'
 import type { TaskDetail, TaskSummary } from './core/view'
-import { counted, errorText, langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang, type UiKey } from './i18n'
+import { adviceText, counted, errorText, langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang, type UiKey } from './i18n'
 import type { Answer, PanelState, WorkspaceRow } from './protocol'
 
 type Load<T> = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; value: T }
 type Notice = { tone: 'warning' | 'neutral'; text: string }
 type Tone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
 
-const panel = atom<Load<PanelState>>({ state: 'loading' })
+/** What the worker said last. */
+const panel = atom<PanelState | null>(null)
+/** It did not answer the last time. */
+const failed = atom(false)
 const places = atom<Load<{ workspaces: WorkspaceRow[]; hidden: number }>>({ state: 'loading' })
 // The draft survives closing the panel; its key changes only after it was sent, so a double press
 // or a repeated request finds the same task.
@@ -61,12 +64,12 @@ function newKey(): string {
 
 async function refresh(): Promise<void> {
   try {
-    const value = await plugin.request('tasks.list', { locale: env.locale })
-    set(panel, { state: 'ready', value })
+    set(panel, await plugin.request('tasks.list', { locale: env.locale }))
     const id = read(opened)
     if (id !== null) set(detail, (await plugin.request('tasks.get', { id })).task)
+    set(failed, false)
   } catch {
-    if (read(panel).state !== 'ready') set(panel, { state: 'failed' })
+    set(failed, true)
   }
 }
 
@@ -164,15 +167,13 @@ export function setup(ctx: PanelContext): void {
 
 export default function Panel() {
   const l = read(lang)
-  const loaded = read(panel)
+  const state = read(panel)
   const message = read(notice)
   return (
     <Stack gap="md">
       <Row justify="between" align="center" wrap>
         <Heading level={2}>{t('title')}</Heading>
-        {loaded.state === 'ready' ? (
-          <Badge tone={loaded.value.live > 0 ? 'accent' : 'neutral'}>{counted.live(l, loaded.value.live, loaded.value.maxLive)}</Badge>
-        ) : null}
+        {state ? <Badge tone={state.live > 0 ? 'accent' : 'neutral'}>{counted.live(l, state.live, state.maxLive)}</Badge> : null}
       </Row>
       <Text muted size="xs">{t('unofficial')}</Text>
       {message ? (
@@ -180,14 +181,15 @@ export default function Panel() {
           <Text size="sm">{message.text}</Text>
         </Callout>
       ) : null}
-      {loaded.state === 'loading' ? <Skeleton lines={4} label={t('loading')} /> : null}
-      {loaded.state === 'failed' ? (
+      {read(failed) ? (
         <Callout tone="danger" title={t('loadFailed')}>
           <Button size="sm" onPress={refresh}>{t('tryAgain')}</Button>
         </Callout>
       ) : null}
-      {loaded.state === 'ready' ? <NewTask state={loaded.value} /> : null}
-      {loaded.state === 'ready' ? <TaskList state={loaded.value} /> : null}
+      {!state && !read(failed) ? <Skeleton lines={4} label={t('loading')} /> : null}
+      {state && state.unreadable > 0 ? <Callout tone="warning">{counted.unreadable(l, state.unreadable)}</Callout> : null}
+      {state ? <NewTask state={state} /> : null}
+      {state ? <TaskList state={state} /> : null}
     </Stack>
   )
 }
@@ -344,10 +346,12 @@ function Review({ task, state }: { task: TaskSummary; state: PanelState }) {
 
 function Why({ task }: { task: TaskSummary }) {
   const l = read(lang)
+  const advice = task.reason && adviceText(l, task.reason.code, task.can.check)
   return (
     <Stack gap="xs">
       {task.reason ? <Text size="sm">{reasonText(l, task.reason.code)}</Text> : null}
       {task.reason?.detail ? <Text size="xs" muted>{task.reason.detail}</Text> : null}
+      {advice ? <Text size="sm">{advice}</Text> : null}
       {task.provider === 'codex' && !task.environment ? <Text size="xs" muted>{t('codexReadOnly')}</Text> : null}
       {task.checkedAt !== undefined ? (
         <Text size="xs" muted>{t('checked')}: <RelativeTime at={task.checkedAt} /></Text>

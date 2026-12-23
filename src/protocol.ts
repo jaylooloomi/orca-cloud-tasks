@@ -8,6 +8,8 @@ import type { TaskDetail, TaskSummary } from './core/view'
 
 export interface PanelState {
   tasks: TaskSummary[]
+  /** Stored tasks that this version cannot read. */
+  unreadable: number
   live: number
   maxLive: number
   enabled: Record<ProviderId, boolean>
