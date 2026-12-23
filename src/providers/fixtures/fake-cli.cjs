@@ -21,13 +21,15 @@ const roles = {
     let text = ''
     process.stdin.setEncoding('utf8').on('data', (d) => (text += d)).on('end', () => {
       log({ stdin: text })
-      const resumed = args[1] === 'resume' ? args[4] : undefined
+      const resumed = args[1] === 'resume' ? args.at(-2) : undefined
       const started = { type: 'thread.started', thread_id: resumed || setting.id || 'thread-1' }
       const finish = () => print(
         { type: 'item.completed', item: { type: 'agent_message', text: 'working', phase: 'commentary' } },
         { type: 'item.completed', item: { type: 'agent_message', text: `ECHO:${text}`, phase: 'final_answer' } },
         { type: 'turn.completed', usage: {} }
       )
+      // As the real one does in a folder that it does not trust, for a new task and for a follow-up.
+      if (!args.includes('--skip-git-repo-check')) return fail('Error: Not inside a trusted directory and --skip-git-repo-check was not specified.', 126)
       if (mode === 'no-thread') return fail('auth required: sign in to continue', 1)
       if (mode === 'outcome-unknown') return fail('mutation outcome unknown; do not automatically retry', 126)
       if (mode === 'noisy') print('this is not json', { type: 'unknown.event' })

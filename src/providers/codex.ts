@@ -9,18 +9,23 @@ import type { TaskRecord } from '../core/types'
 import { isFolder, readEnds, readRun, type RunFolders } from './runs'
 import { neverPickedUp } from './waiting'
 
+/**
+ * Without it Codex refuses folders that it does not trust, for a new task and for a follow-up (seen
+ * live). The folder does not matter here: a cloud task does not get it.
+ */
+const ANY_FOLDER = '--skip-git-repo-check'
 const HEAD_BYTES = 64 * 1024
 const TAIL_BYTES = 4 * 1024 * 1024
 
 export function startArgs(environment?: string): string[] {
   if (environment !== undefined && !isSafeCloudId(environment)) throw new Error('environment id has an unexpected shape')
-  return ['exec', '--cloud', '--json', '--skip-git-repo-check', ...(environment ? ['--env', environment] : []), '-']
+  return ['exec', '--cloud', '--json', ANY_FOLDER, ...(environment ? ['--env', environment] : []), '-']
 }
 
 /** A new turn on an existing task. The CLI takes `--env` only when it starts one. */
 export function resumeArgs(cloudId: string): string[] {
   if (!isSafeCloudId(cloudId)) throw new Error('cloud id has an unexpected shape')
-  return ['exec', 'resume', '--cloud', '--json', cloudId, '-']
+  return ['exec', 'resume', '--cloud', '--json', ANY_FOLDER, cloudId, '-']
 }
 
 export interface CodexOptions {

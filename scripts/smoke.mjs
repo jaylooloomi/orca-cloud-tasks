@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { TaskService } from '../src/core/service.ts'
 import { TaskStore } from '../src/core/store.ts'
@@ -143,10 +143,15 @@ async function main() {
     finish('FAIL', 1, String(err?.message ?? err))
   } finally {
     await port.closeAll()
-    try {
-      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
-    } catch (err) {
-      console.log(`note: could not remove ${base} (${err.code})`)
+    if (process.exitCode) {
+      // They hold the full cloud id and what the CLI printed.
+      console.log(`the files of this run stay in the temporary folder: ${basename(base)}`)
+    } else {
+      try {
+        rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+      } catch (err) {
+        console.log(`note: could not remove ${basename(base)} from the temporary folder (${err.code})`)
+      }
     }
   }
 }

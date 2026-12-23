@@ -73,7 +73,7 @@ describe('codex', () => {
   it('has constant arguments, and ids only in a safe shape', () => {
     assert.deepEqual(startArgs(), ['exec', '--cloud', '--json', '--skip-git-repo-check', '-'])
     assert.deepEqual(startArgs('env_123'), ['exec', '--cloud', '--json', '--skip-git-repo-check', '--env', 'env_123', '-'])
-    assert.deepEqual(resumeArgs('abc-123'), ['exec', 'resume', '--cloud', '--json', 'abc-123', '-'])
+    assert.deepEqual(resumeArgs('abc-123'), ['exec', 'resume', '--cloud', '--json', '--skip-git-repo-check', 'abc-123', '-'])
     for (const bad of ['', '-x', 'x; rm -rf /', 'a b', 'a&b']) {
       assert.throws(() => resumeArgs(bad))
       if (bad) assert.throws(() => startArgs(bad))
@@ -99,7 +99,7 @@ describe('codex', () => {
     assert.equal((await s.service.followUp(id, 'second')).lastReply, 'ECHO:first')
     await s.reach(id, 'done', 2)
     const [, call] = s.w.calls('codex')
-    assert.deepEqual([call!.stdin, call!.args], ['second', ['exec', 'resume', '--cloud', '--json', 'thread-1', '-']])
+    assert.deepEqual([call!.stdin, call!.args], ['second', ['exec', 'resume', '--cloud', '--json', '--skip-git-repo-check', 'thread-1', '-']])
     assert.deepEqual([s.task(id).lastReply, s.task(id).replyTurn], ['ECHO:second', 2])
   })
 

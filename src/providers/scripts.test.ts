@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { Worker } from 'node:worker_threads'
+import { startArgs } from './codex'
 import { FakeTerminals, npmShim, tempDir, until, WINDOWS, world, type World } from './fixtures/kit'
 import type { Racer } from './fixtures/race'
 import { quotePath, readRun, RunFolders, terminalCommand, type RunSpec } from './runs'
@@ -37,10 +38,10 @@ describe('the launcher', () => {
 
   it('hands the text over on stdin, so that it is on no command line', () => {
     const w = world()
-    const { script, dir } = prepare(TRICKY, { cli: 'codex', args: ['exec', '--cloud', '--json', '-'], prompt: 'stdin' })
+    const { script, dir } = prepare(TRICKY, { cli: 'codex', args: startArgs(), prompt: 'stdin' })
     assert.equal(start(script, w).status, 0)
     assert.equal(w.calls()[0]!.stdin, TRICKY)
-    assert.deepEqual(w.calls()[0]!.args, ['exec', '--cloud', '--json', '-'])
+    assert.deepEqual(w.calls()[0]!.args, startArgs())
     assert.match(readFileSync(join(dir, 'out.jsonl'), 'utf8'), /turn\.completed/)
   })
 
@@ -181,7 +182,7 @@ describe('finding the CLI on Windows', { skip: WINDOWS ? false : 'Windows only' 
     const claude = prepare('x & calc')
     assert.equal(start(claude.script, w).status, 4)
     assert.deepEqual(claude.view().notStarted, { code: 'cli_shim', detail: join(w.bin, 'claude.cmd') })
-    const codex = prepare(TRICKY, { cli: 'codex', args: ['exec', '--cloud', '--json', '-'], prompt: 'stdin' })
+    const codex = prepare(TRICKY, { cli: 'codex', args: startArgs(), prompt: 'stdin' })
     const r = start(codex.script, w)
     assert.equal(r.status, 0, r.stderr)
     assert.equal(w.calls('codex')[0]?.stdin, TRICKY)
