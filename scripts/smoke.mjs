@@ -12,6 +12,9 @@
 // characters of the SHA-256 of a random value from this run. The task text holds the value but not
 // the answer, so neither an old reply nor an echo of the text can pass.
 //
+// The plugin's code gets only the environment variables that Orca gives a plugin, so that nothing works
+// here just because of a variable of this terminal.
+//
 // Claude and Antigravity need a terminal: run it inside a workspace that is open in Orca. This is
 // not L3. It does not show that the panel works inside Orca.
 //
@@ -28,7 +31,7 @@ import { PROVIDERS } from '../src/core/types.ts'
 import { AntigravityProvider } from '../src/providers/antigravity.ts'
 import { ClaudeProvider } from '../src/providers/claude.ts'
 import { ClaudeChecks } from '../src/providers/claude-check.ts'
-import { cliSource } from '../src/providers/clis.ts'
+import { checkSource, cliSource } from '../src/providers/clis.ts'
 import { CodexProvider } from '../src/providers/codex.ts'
 import { readRun, RunFolders } from '../src/providers/runs.ts'
 import { orca, OrcaTerminals } from './orca-terminals.mjs'
@@ -44,14 +47,24 @@ const { values } = parseArgs({
   }
 })
 const provider = values.provider
-const clis = cliSource()
+const clis = checkSource(cliSource())
 const DEADLINE_MS = 15 * 60_000
 const started = Date.now()
 /** No full ids: this output gets copied into public files. */
 const masked = (text) => text.replace(/\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f-]{18,}/gi, '$1…')
 const say = (text) => console.log(`${String(Math.round((Date.now() - started) / 1000)).padStart(4)} s  ${masked(text)}`)
 const short = (id) => (id ? `${id.slice(0, id.startsWith('session_') ? 12 : 8)}…` : 'none')
-const git = (...args) => spawnSync('git', args, { encoding: 'utf8' }).stdout.trim()
+const git = (...args) => spawnSync('git', args, { encoding: 'utf8' }).stdout?.trim()
+
+/** What Orca 1.4.320 passes on to a plugin's worker, and what it adds. No proxy, no CODEX_HOME. */
+const PASSED_ON = `PATH HOME USERPROFILE USER LOGNAME USERNAME LANG LC_ALL LC_CTYPE TZ TMPDIR TEMP TMP XDG_RUNTIME_DIR
+  DBUS_SESSION_BUS_ADDRESS SSH_AUTH_SOCK SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC PATHEXT PROCESSOR_ARCHITECTURE
+  NUMBER_OF_PROCESSORS APPDATA LOCALAPPDATA PROGRAMDATA ORCA_USER_DATA_PATH NODE_EXTRA_CA_CERTS NODE_USE_SYSTEM_CA
+  SSL_CERT_FILE SSL_CERT_DIR GIT_SSL_CAINFO GIT_SSL_CAPATH CURL_CA_BUNDLE REQUESTS_CA_BUNDLE`.split(/\s+/)
+function likeAPlugin() {
+  for (const name of Object.keys(process.env)) if (!PASSED_ON.includes(name.toUpperCase())) delete process.env[name]
+  Object.assign(process.env, { GIT_TERMINAL_PROMPT: '0', ELECTRON_RUN_AS_NODE: '1' })
+}
 
 function finish(status, code, text) {
   console.log(`${clis === 'installed' ? 'L2' : 'DRY RUN'} ${provider ?? '-'}: ${status} (${masked(text)})`)
@@ -69,6 +82,7 @@ function question(more = '') {
 }
 
 async function main() {
+  likeAPlugin()
   if (!PROVIDERS.includes(provider)) return finish('SKIPPED', 2, `use --provider ${PROVIDERS.join('|')}`)
   if (clis === 'installed' && !values.live) return finish('SKIPPED', 2, 'this starts the real CLI and uses quota: add --live')
   if (values.task !== undefined && (provider !== 'codex' || !/^[0-9a-f]{12}$/.test(values.answer ?? ''))) {
@@ -77,7 +91,9 @@ async function main() {
   if (provider !== 'codex' && !(await orca('status').then(() => true, () => false))) {
     return finish('SKIPPED', 2, 'needs a running Orca for the terminal')
   }
-  console.log(`commit ${git('rev-parse', '--short=12', 'HEAD')}${git('status', '--porcelain') ? ' with local changes' : ', clean tree'}; ${new Date().toISOString().slice(0, 16)}Z; ${process.platform}, node ${process.version}`)
+  const commit = git('rev-parse', '--short=12', 'HEAD')
+  const changes = commit ? (git('status', '--porcelain') ? ' with local changes' : ', clean tree') : 'unknown'
+  console.log(`commit ${commit ?? ''}${changes}; ${new Date().toISOString().slice(0, 16)}Z; ${process.platform}, node ${process.version}, environment of a plugin`)
 
   // Always the same empty folder, so that Claude asks only once whether it is trusted. This script
   // does not answer that question.

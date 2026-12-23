@@ -2,10 +2,13 @@
 // makes the same runtime call as the plugin's terminal.read, so the providers get the same rows.
 import { spawn } from 'node:child_process'
 
+/** Orca's CLI finds its app and this workspace with these. smoke.mjs takes them away from the plugin's code. */
+const env = { ...process.env }
+
 /** Runs one `orca` command without a shell and returns its result. */
 export function orca(...args) {
   return new Promise((resolve, reject) => {
-    const child = spawn('orca', [...args, '--json'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const child = spawn('orca', [...args, '--json'], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     let out = ''
     child.stdout.setEncoding('utf8').on('data', (d) => (out += d))
     child.on('error', reject)

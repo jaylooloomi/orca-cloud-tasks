@@ -147,6 +147,16 @@ describe('a task in the list', () => {
     assert.ok(says(panel, 'The session could not be read.') && says(panel, 'signed out'))
   })
 
+  test('is not called a failure when its check takes longer than Orca waits', async () => {
+    const { panel } = await show(state([task({ provider: 'claude', status: 'running', can: { check: true, followUp: false, open: false } })]), {
+      'tasks.check': () => { throw hostError('timeout') }
+    })
+    await panel.press(button('Check now'))
+    assert.ok(says(panel, 'This takes longer than usual and goes on.'))
+    assert.ok(!says(panel, 'Something went wrong') && !says(panel, 'That did not work'))
+    assert.equal(panel.find(button('Check now'))!.disabled, false)
+  })
+
   test('shows its terminal, or says that it is gone', async () => {
     for (const [result, text] of [['nothing', 'The terminal is no longer there.'], ['resumed', 'opening in a new terminal']] as const) {
       const { panel } = await show(state([task({ provider: 'antigravity', status: 'done', can: { check: true, followUp: false, open: true } })]), { 'tasks.open': { ok: true, result } })

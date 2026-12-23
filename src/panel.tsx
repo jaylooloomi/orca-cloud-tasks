@@ -90,8 +90,10 @@ async function act<T extends object>(name: string, work: () => Promise<Answer<T>
     const answer = await work()
     if (answer.ok) return answer
     warn(answer.code)
-  } catch {
-    warn('internal')
+  } catch (err) {
+    // Orca waits 30 s. The worker goes on, a slow Claude check for example, and the panel hears of the result.
+    if ((err as { code?: unknown }).code === 'timeout') set(notice, { tone: 'neutral', text: t('goesOn') })
+    else warn('internal')
   } finally {
     set(busy, null)
     await refresh()

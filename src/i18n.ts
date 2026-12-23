@@ -49,7 +49,7 @@ const REASON: Record<ReasonCode, Both> = {
     '家目錄的路徑含有無法安全傳給終端機的字元，沒有送出任何內容。'
   ],
   launch_failed: ['The task could not be started. Nothing was sent.', '無法啟動任務，沒有送出任何內容。'],
-  launcher_silent: ['The terminal did not start the task in time, so it was withdrawn. Nothing was sent.', '終端機沒有及時啟動任務，任務已收回，沒有送出任何內容。'],
+  launcher_silent: ['The task did not start in time, so it was withdrawn. Nothing was sent.', '任務沒有及時啟動，已收回，沒有送出任何內容。'],
   follow_up_not_sent: ['The follow-up could not be sent. The turn before it is unchanged.', '續問無法送出，前一輪的結果不受影響。'],
   launch_unclear: [
     'It is not known whether this was sent. It was not sent again. Look at the service before you send it again.',
@@ -214,7 +214,8 @@ const UI = {
   removeConfirm: ['Remove from the list', '從清單移除'],
   terminalGone: ['The terminal is no longer there.', '終端機已不存在。'],
   resumed: ['The conversation is opening in a new terminal.', '正在新的終端機開啟這段對話。'],
-  sawNothing: ['Nothing new.', '沒有新的變化。']
+  sawNothing: ['Nothing new.', '沒有新的變化。'],
+  goesOn: ['This takes longer than usual and goes on. The list will show the result.', '需要的時間比平常久，仍在進行中，結果會顯示在清單。']
 } satisfies Record<string, Both>
 
 export type UiKey = keyof typeof UI

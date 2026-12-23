@@ -4,6 +4,7 @@ import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { ClaudeChecks } from './claude-check'
 import type { CliSource } from './clis'
@@ -296,6 +297,38 @@ describe('run folders', () => {
     w.signal('go')
     await until(() => runs.removeTask('task'), 'the end')
     assert.deepEqual(readdirSync(runs.runs), [])
+  })
+})
+
+describe('the smoke test', () => {
+  /** Its PATH holds stand-ins only, and everything it writes stays in `w`. */
+  const smoke = (w: World, args: string[], env: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string }> =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/smoke.mjs', '--provider', 'codex', ...args], {
+        cwd: fileURLToPath(new URL('../..', import.meta.url)),
+        env: { ...w.env, TEMP: w.dir, TMP: w.dir, TMPDIR: w.dir, ...env },
+        windowsHide: true
+      })
+      let out = ''
+      for (const s of [child.stdout, child.stderr]) s.setEncoding('utf8').on('data', (d: string) => (out += d))
+      child.on('close', (code) => resolve({ code, out }))
+    })
+
+  it('starts installed CLIs only when it is told to, and never in a test', async () => {
+    const w = world()
+    const [untold, inTest] = await Promise.all([smoke(w, [], { NODE_TEST_CONTEXT: undefined }), smoke(w, ['--live'], { NODE_TEST_CONTEXT: 'child' })])
+    assert.deepEqual([untold.code, inTest.code], [2, 1], untold.out + inTest.out)
+    assert.match(untold.out, /SKIPPED .*add --live/)
+    assert.match(inTest.out, /a test must not start installed CLIs/)
+    assert.deepEqual(w.calls(), [])
+  })
+
+  it('is not passed by a reply that only repeats the task', async () => {
+    const w = world()
+    const { code, out } = await smoke(w, [], { CLOUD_TASKS_CLIS_WITHIN: w.dir })
+    assert.equal(code, 1, out)
+    assert.match(out, /DRY RUN codex: FAIL \(the reply lacks Linux and [0-9a-f]{12}: "ECHO:/)
+    assert.equal(w.calls('codex').length, 1)
   })
 })
 
