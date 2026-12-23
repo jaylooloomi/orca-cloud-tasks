@@ -1,10 +1,10 @@
 // Unit tests for the state machine, the store and the scheduler. No Orca, no network.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { clampMaxLive, liveCount, nextQueued } from './scheduler.ts'
-import { IllegalTransition, canTransition, transition } from './state.ts'
-import { TaskStore, type KeyValue } from './store.ts'
-import type { TaskRecord, TaskStatus } from './types.ts'
+import { clampMaxLive, liveCount, nextQueued } from './scheduler'
+import { IllegalTransition, canTransition, transition } from './state'
+import { TaskStore, type KeyValue } from './store'
+import type { TaskRecord, TaskStatus } from './types'
 
 function task(partial: Partial<TaskRecord> = {}): TaskRecord {
   return {

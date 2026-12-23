@@ -10,9 +10,9 @@
   },
   "scripts": {
     "verify": "node scripts/verify.mjs",
-    "smoke": "node scripts/smoke.mjs",
+    "smoke": "node --import tsx scripts/smoke.mjs",
     "typecheck": "tsc -p tsconfig.core.json",
-    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "test": "node --import tsx --test src/core/*.test.ts src/providers/*.test.ts",
     "secrets": "node scripts/scan-secrets.mjs",
     "permissions": "node scripts/check-permissions.mjs"
   },

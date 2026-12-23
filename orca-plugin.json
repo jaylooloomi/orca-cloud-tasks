@@ -16,7 +16,24 @@
   "pluginApi": 1,
   "main": "src/worker.ts",
   "capabilities": [
-    { "kind": "storage:own" }
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "terminal:send"
+    },
+    {
+      "kind": "terminal:read"
+    },
+    {
+      "kind": "notifications:show"
+    }
   ],
   "contributes": {
     "panels": [
@@ -26,6 +43,23 @@
         "icon": "cloud",
         "entry": "src/panel.tsx",
         "ui": "components"
+      }
+    ],
+    "settings": [
+      {
+        "key": "maxLive",
+        "title": "Tasks running at once",
+        "description": "Extra tasks wait in a queue until a slot is free.",
+        "type": "integer",
+        "default": 2,
+        "minimum": 1,
+        "maximum": 4
+      },
+      {
+        "key": "notifications",
+        "title": "Notify when a task finishes, fails or needs you",
+        "type": "boolean",
+        "default": true
       }
     ]
   }

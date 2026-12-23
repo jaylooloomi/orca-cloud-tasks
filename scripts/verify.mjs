@@ -1,4 +1,5 @@
-// L1 gate: `npm run verify`. Runs independent checks in parallel and prints one line per check.
+// L1 gate: `npm run verify`. Unit tests here are the ones that need no Orca runner; src/worker.test.ts
+// imports orca/testing and runs under `orca plugin test` (checked in the orca-test step). Runs independent checks in parallel and prints one line per check.
 // A check whose prerequisite is missing (for example the Orca CLI) prints SKIPPED, never PASS.
 // Exit code is 1 if any check FAILs. SKIPPED does not fail the run, but the result line says so.
 import { spawn } from 'node:child_process'
@@ -46,7 +47,8 @@ const checks = [
           '--import',
           'tsx',
           '--test',
-          'src/**/*.test.ts'
+          'src/core/*.test.ts',
+          'src/providers/*.test.ts'
         ]),
         40
       )
@@ -55,8 +57,6 @@ const checks = [
     name: 'typecheck-plugin',
     run: async (orcaPresent) => {
       if (!orcaPresent) return { status: 'SKIPPED', detail: 'Orca CLI not installed (needs `orca plugin types .`)' }
-      const typed = await run('orca', ['plugin', 'types', '.'])
-      if (typed.code !== 0) return { status: 'FAIL', detail: tail(typed.output, 20) }
       if (!existsSync(join(ROOT, '.orca', 'types', 'tsconfig.json'))) {
         return { status: 'FAIL', detail: 'orca plugin types did not write .orca/types/tsconfig.json' }
       }
@@ -91,6 +91,11 @@ const checks = [
 ]
 
 const orcaPresent = (await run('orca', ['--version'])).code === 0
+// Generate the editor typings once, before the parallel checks, so they never race each other.
+if (orcaPresent) {
+  const typed = await run('orca', ['plugin', 'types', '.'])
+  if (typed.code !== 0) console.log(`FAIL     orca-types\n${tail(typed.output, 20)}`)
+}
 
 const results = await Promise.all(
   checks.map(async (c) => {

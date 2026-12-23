@@ -1,6 +1,6 @@
 // State machine. Every status change goes through transition(), so an illegal move throws
 // instead of silently marking a task done. See docs/PLAN.md section 4.
-import { MAX_EVIDENCE, type Evidence, type TaskRecord, type TaskStatus } from './types.ts'
+import { MAX_EVIDENCE, type Evidence, type TaskRecord, type TaskStatus } from './types'
 
 const NEXT: Record<TaskStatus, readonly TaskStatus[]> = {
   pending: ['starting'],

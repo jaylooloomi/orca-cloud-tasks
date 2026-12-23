@@ -13,6 +13,8 @@ export const METHOD_CAPABILITY = {
   'terminal.read': 'terminal:read',
   'notifications.show': 'notifications:show'
 }
+/** Host methods a components panel may call with no capability (the person's press is the gate). */
+export const NO_CAPABILITY = new Set(['shell.openExternal', 'plugin.request'])
 /** Non-host APIs that need a capability just by being used. */
 export const API_CAPABILITY = {
   'orca.storage.': 'storage:own',
@@ -42,6 +44,7 @@ export async function checkPermissions(root = fileURLToPath(new URL('..', import
     const rel = file.slice(root.length).replace(/\\/g, '/')
     for (const m of text.matchAll(/host\.call\(\s*['"]([\w.]+)['"]/g)) {
       const method = m[1]
+      if (NO_CAPABILITY.has(method)) continue
       const cap = METHOD_CAPABILITY[method]
       if (!cap) {
         problems.push(`${rel}: host method "${method}" has no capability mapping in scripts/check-permissions.mjs`)

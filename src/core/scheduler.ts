@@ -1,6 +1,6 @@
 // Concurrency rules as pure functions. The worker decides what to start; this decides whether it may.
-import { isLive } from './state.ts'
-import type { TaskRecord } from './types.ts'
+import { isLive } from './state'
+import type { TaskRecord } from './types'
 
 export const DEFAULT_MAX_LIVE = 2
 export const MIN_MAX_LIVE = 1

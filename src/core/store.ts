@@ -1,6 +1,6 @@
 // TaskStore: the only writer of task records. Mutations run one at a time and are saved after
 // each one, so a crash never leaves a half-written list behind.
-import { STATUSES, PROVIDERS, type TaskRecord } from './types.ts'
+import { STATUSES, PROVIDERS, type TaskRecord } from './types'
 
 /** The plugin's own storage (`orca.storage`) or a fake in tests. */
 export interface KeyValue {

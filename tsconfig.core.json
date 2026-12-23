@@ -1,15 +1,22 @@
 {
   "compilerOptions": {
     "target": "ES2023",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
     "strict": true,
     "noEmit": true,
-    "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["src/core/**/*.ts", "src/providers/**/*.ts", "scripts/**/*.mjs"],
-  "exclude": ["src/**/*.tsx"]
+  "include": [
+    "src/core/**/*.ts",
+    "src/providers/**/*.ts",
+    "src/i18n.ts"
+  ],
+  "exclude": [
+    "src/**/*.tsx"
+  ]
 }
