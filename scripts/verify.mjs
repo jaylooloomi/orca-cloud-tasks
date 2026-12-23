@@ -16,15 +16,21 @@ const LIMIT_MS = 120_000
 function run(command, ...args) {
   return new Promise((resolve) => {
     let output = ''
-    const child = spawn(command, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: LIMIT_MS, killSignal: 'SIGKILL' })
+    const child = spawn(command, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    // Not spawn's own `timeout`: up to Node 24.19 it kept this process alive when a program was missing.
+    const timer = setTimeout(() => child.kill('SIGKILL'), LIMIT_MS)
+    const end = (problem) => {
+      clearTimeout(timer)
+      resolve(problem)
+    }
     for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', (d) => (output += d))
-    child.on('error', (err) => resolve(String(err.message)))
+    child.on('error', (err) => end(String(err.message)))
     child.on('close', (code, signal) => {
-      if (code === 0) return resolve(undefined)
+      if (code === 0) return end(undefined)
       const lines = output.trim().split(/\r?\n/)
       const failures = lines.findIndex((l) => l.includes('failing tests'))
       const shown = failures < 0 ? lines.slice(-25) : lines.slice(failures, failures + 60)
-      resolve([signal ? `stopped after ${LIMIT_MS / 1000} s` : `exit code ${code}`, ...shown].join('\n'))
+      end([signal ? `stopped after ${LIMIT_MS / 1000} s` : `exit code ${code}`, ...shown].join('\n'))
     })
   })
 }
