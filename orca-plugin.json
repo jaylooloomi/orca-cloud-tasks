@@ -1,0 +1,32 @@
+{
+  "manifestVersion": 2,
+  "id": "cloud-tasks",
+  "name": "Cloud Tasks",
+  "version": "0.1.0",
+  "description": "Unofficial. Send tasks to the Claude, Codex and Antigravity cloud from Orca and follow them in one panel.",
+  "license": "MIT",
+  "author": {
+    "name": "jaylooloomi"
+  },
+  "repository": "https://github.com/jaylooloomi/orca-cloud-tasks",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    { "kind": "storage:own" }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "cloud-tasks",
+        "title": "Cloud Tasks",
+        "icon": "cloud",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  }
+}
