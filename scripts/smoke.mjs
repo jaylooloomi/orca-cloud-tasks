@@ -2,8 +2,8 @@
 //
 // Sends one small real task through the plugin's own code and waits for its end. It USES QUOTA: one
 // cloud task per run, one more turn with --follow-up (Codex), and a few small checks for Claude.
-// `--task <cloud id> --answer <its last 12 characters>` instead goes on with a Codex task of an earlier
-// run and sends only the follow-up.
+// `--task <cloud id> --answer <the 12 characters of its first reply>` instead goes on with a Codex task
+// of an earlier run and sends only the follow-up.
 //
 // Nothing else in this repository may start installed CLIs, and this does so only with --live. With
 // CLOUD_TASKS_CLIS_WITHIN=<folder> it is a dry run that can start stand-ins from that folder only.
@@ -72,7 +72,7 @@ async function main() {
   if (!PROVIDERS.includes(provider)) return finish('SKIPPED', 2, `use --provider ${PROVIDERS.join('|')}`)
   if (clis === 'installed' && !values.live) return finish('SKIPPED', 2, 'this starts the real CLI and uses quota: add --live')
   if (values.task !== undefined && (provider !== 'codex' || !/^[0-9a-f]{12}$/.test(values.answer ?? ''))) {
-    return finish('SKIPPED', 2, '--task needs --provider codex and --answer <the 12 characters that it answered>')
+    return finish('SKIPPED', 2, '--task needs --provider codex and --answer <the 12 characters of its first reply>')
   }
   if (provider !== 'codex' && !(await orca('status').then(() => true, () => false))) {
     return finish('SKIPPED', 2, 'needs a running Orca for the terminal')
@@ -150,8 +150,8 @@ async function main() {
     }
 
     if (values['follow-up'] || values.task !== undefined) {
-      const second = question(' On a last line, repeat the 12 characters that you sent in your previous reply.')
-      if (second.text.includes(answer)) throw new Error('the follow-up holds the answer before it')
+      const second = question(' On a last line, repeat the 12 characters from your first reply in this conversation.')
+      if (second.text.includes(answer)) throw new Error('the follow-up holds the first answer')
       await service.followUp(id, second.text)
       const next = await until('the follow-up', id, (t) => t.status === 'done' && t.turns === 2)
       if (next.replyTurn !== 2 || next.cloudId !== task.cloudId) throw new Error('the follow-up did not stay in the same cloud task')
