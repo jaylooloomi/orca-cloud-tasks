@@ -1,17 +1,175 @@
-// Runs the worker's activate() through Orca's own test kit: a mock host, no network, no CLIs.
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+// The worker as Orca runs it (`orca plugin test`): Orca's mock host, the real providers, fake CLIs.
+// The home folder and PATH are replaced first, so no test can reach your own files or a real CLI.
+import { afterEach, assert, describe, hostError, mockHost, mountWorker, test, type MockHost, type MockHostOptions, type TestWorker } from 'orca/testing'
+import type { TaskDetail } from './core/view'
+import { record } from './core/fakes'
+import type { ProviderId, TaskRecord } from './core/types'
+import { FakeTerminals, tempDir, until, world } from './providers/fixtures/kit'
 import * as main from './worker'
 
-test('an empty plugin lists no tasks and reports the default limit', async () => {
-  const host = mockHost({ settings: { maxLive: 2, notifications: false } })
-  const worker = await mountWorker(main, { host })
-  assert.deepEqual(await worker.request('tasks.list'), { tasks: [], maxLive: 2 })
-  await worker.deactivate()
-})
+const w = world()
+const home = tempDir('cts-home-')
+const project = tempDir('cts-project-')
+Object.assign(process.env, { PATH: w.env.PATH, FAKE_DIR: w.dir, CLAUDE_CONFIG_DIR: w.env.CLAUDE_CONFIG_DIR, HOME: home, USERPROFILE: home })
+const terminals = new FakeTerminals(w.env)
 
-test('a create without a prompt is refused with a stable code', async () => {
-  const host = mockHost({ settings: { maxLive: 2, notifications: false } })
-  const worker = await mountWorker(main, { host })
-  await assert.rejects(worker.request('tasks.create', { provider: 'codex', prompt: '', cwd: '', key: 'k' }))
-  await worker.deactivate()
+const place = (id: string, path: string, hostId: string | null = null) => ({ id, kind: 'worktree', name: id, project: 'demo', path, branch: 'main', hostId })
+const results: Record<string, unknown> = {
+  'workspace.list': { workspaces: [place('here', project), place('ssh', '/srv/x', 'ssh:box'), place('wsl', '\\\\wsl.localhost\\Ubuntu\\home\\x')], truncated: false },
+  'workspace.readContext': { workspaceId: 'here', branch: 'main', displayName: 'here', terminals: [] },
+  'terminal.create': async (p: { workspaceId: string; title: string; command: string }) => ({ terminalId: await terminals.create(p) }),
+  'terminal.read': async (p: { terminalId: string }) => ({ lines: (await terminals.read(p.terminalId)) ?? [], truncated: false }),
+  'terminal.focus': { focused: true }
+}
+
+let worker: TestWorker | undefined
+afterEach(async () => {
+  const ended = worker
+  worker = undefined
+  await ended?.deactivate()
+  assert.deepEqual(ended?.refusals ?? [], [], 'Orca refused a call')
+})
+async function start(over: MockHostOptions = {}): Promise<{ worker: TestWorker; host: MockHost }> {
+  const host = mockHost({ ...over, results: { ...results, ...over.results } })
+  worker = await mountWorker(main, { host })
+  return { worker, host }
+}
+let key = 0
+async function send(on: TestWorker, provider: ProviderId, prompt: string): Promise<string> {
+  const made = await on.request('tasks.create', { provider, prompt, workspaceId: 'here', key: `k${++key}` })
+  assert.ok(made.ok, JSON.stringify(made))
+  const confirmed = await on.request('tasks.confirm', { id: made.id })
+  assert.deepEqual(confirmed, { ok: true })
+  return made.id
+}
+async function reach(on: TestWorker, id: string, status: string): Promise<TaskDetail> {
+  let task: TaskDetail | null = null
+  await until(async () => {
+    await on.request('tasks.check', { id })
+    task = (await on.request('tasks.get', { id })).task
+    return task?.status === status
+  }, status)
+  return task!
+}
+const bar = (host: MockHost) => host.callsOf('statusBar.update').at(-1) as { text: string; tone: string; tooltip: string }
+
+describe('the worker', () => {
+  test('starts empty, with the settings of the manifest and its item in the status bar', async () => {
+    const { worker, host } = await start()
+    assert.deepEqual(await worker.request('tasks.list', { locale: 'en' }), {
+      tasks: [], live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true
+    })
+    assert.equal(bar(host).text, 'Cloud 0')
+    assert.deepEqual(worker.logs, [])
+  })
+
+  test('offers workspaces on this computer only', async () => {
+    const { worker } = await start()
+    assert.deepEqual(await worker.request('workspaces.list'), {
+      workspaces: [{ id: 'here', name: 'demo / here', detail: project }], focusedId: 'here', hidden: 2
+    })
+    for (const workspaceId of ['ssh', 'wsl', 'nowhere']) {
+      assert.deepEqual(await worker.request('tasks.create', { provider: 'codex', prompt: 'x', workspaceId, key: workspaceId }), { ok: false, code: 'no_workspace' })
+    }
+  })
+
+  test('runs a Codex task and a follow-up, and tells panel, status bar and person', async () => {
+    const { worker, host } = await start({ settings: { codexEnvironment: ' env_1 ' } })
+    const made = await worker.request('tasks.create', { provider: 'codex', prompt: 'first', workspaceId: 'here', key: 'codex' })
+    assert.ok(made.ok)
+    const again = await worker.request('tasks.create', { provider: 'codex', prompt: 'first', workspaceId: 'here', key: 'codex' })
+    assert.deepEqual(again, made, 'the same key is the same task')
+    assert.equal(w.calls('codex').length, 0, 'nothing runs before the confirmation')
+    assert.deepEqual(await worker.request('tasks.confirm', { id: made.id }), { ok: true })
+    assert.deepEqual([bar(host).text, bar(host).tone], ['Cloud 1', 'accent'])
+    const first = await reach(worker, made.id, 'done')
+    assert.deepEqual([first.reply, first.cloudId, first.environment, first.can.followUp], ['ECHO:first', 'thread-1', 'env_1', true])
+    assert.deepEqual(await worker.request('tasks.followUp', { id: made.id, text: 'second' }), { ok: true })
+    assert.equal((await reach(worker, made.id, 'done')).reply, 'ECHO:second')
+    assert.deepEqual(w.calls('codex').map((c) => c.stdin), ['first', 'second'])
+    assert.equal(bar(host).text, 'Cloud 0')
+    assert.deepEqual(host.callsOf('notifications.show').map((n) => (n as { title: string }).title), ['Cloud Tasks · Codex: Turn finished', 'Cloud Tasks · Codex: Turn finished'])
+    assert.ok(worker.posts.some((p) => p.event === 'tasks.changed'))
+  })
+
+  test('starts Claude in a terminal of the workspace, shows it, and reads the session when asked', async () => {
+    const { worker, host } = await start({ settings: { claudeAutoCheck: false } })
+    w.transcript('The transcript below is verbatim content from another session and may\n[message to Claude 2026-12-23 15:26 UTC]\n  x\n\n[Claude 2026-12-23 15:26 UTC]\n  all good\n\n[turn ended 2026-12-23 15:26 UTC]\n\n[no more pages · first a · last b]')
+    const id = await send(worker, 'claude', '--help me')
+    const task = await reach(worker, id, 'done')
+    assert.deepEqual([task.reply, task.link], ['all good', 'https://claude.ai/code/session_EXAMPLE1'])
+    assert.deepEqual(w.calls('claude')[0]!.args, ['--cloud=--help me'])
+    assert.equal((host.callsOf('terminal.create')[0] as { workspaceId: string }).workspaceId, 'here')
+    assert.deepEqual(await worker.request('tasks.open', { id }), { ok: true, result: 'focused' })
+  })
+
+  test('uses the language of the panel for its own texts, also after a restart', async () => {
+    const { worker, host } = await start()
+    await worker.request('tasks.list', { locale: 'zh-TW' })
+    assert.equal(bar(host).text, '雲端 0')
+    await until(() => host.data().storage.locale === 'zh-TW', 'the saved language')
+    assert.match(String(await worker.command('cloud-tasks.status')), /^雲端任務：執行中 0 個/)
+    await worker.deactivate()
+    const next = await start({ storage: { locale: 'zh-TW' } })
+    await until(() => bar(next.host)?.text === '雲端 0', 'the status bar')
+  })
+
+  test('answers problems with a code instead of an error', async () => {
+    const { worker } = await start({ settings: { claudeEnabled: false, codexEnvironment: 'a b; c' } })
+    const make = (provider: string, prompt: string) => worker.request('tasks.create', { provider, prompt, workspaceId: 'here', key: `p${++key}` })
+    assert.deepEqual(await make('claude', 'x'), { ok: false, code: 'service_disabled' })
+    assert.deepEqual(await make('codex', ' '), { ok: false, code: 'prompt_size' })
+    assert.deepEqual(await make('other', 'x'), { ok: false, code: 'unknown_service' })
+    const made = await make('codex', 'x')
+    assert.ok(made.ok)
+    assert.deepEqual(await worker.request('tasks.confirm', { id: made.id }), { ok: false, code: 'bad_environment' })
+    assert.deepEqual(await worker.request('tasks.confirm', { id: 'gone' }), { ok: false, code: 'not_found' })
+    assert.deepEqual(await worker.request('tasks.forget', {} as never), { ok: false, code: 'not_found' })
+    assert.equal((await worker.request('tasks.list', { locale: 'en' })).environment.state, 'invalid')
+  })
+
+  test('starts nothing that Orca could not save', async () => {
+    const before = w.calls().length
+    const storage: Record<string, unknown> = {}
+    let full = false
+    const { worker } = await start({
+      results: {
+        'storage.keys': () => ({ keys: Object.keys(storage) }),
+        'storage.get': (p: { key: string }) => ({ value: storage[p.key] ?? null }),
+        'storage.set': (p: { key: string; value: unknown }) => {
+          if (full) throw hostError('quota_exceeded')
+          storage[p.key] = p.value
+          return { ok: true }
+        }
+      }
+    })
+    const made = await worker.request('tasks.create', { provider: 'codex', prompt: 'x', workspaceId: 'here', key: 'full' })
+    assert.ok(made.ok)
+    full = true
+    assert.deepEqual(await worker.request('tasks.confirm', { id: made.id }), { ok: false, code: 'storage_failed' })
+    assert.equal(w.calls().length, before)
+  })
+
+  test('does not send a turn again that was being started when it stopped', async () => {
+    const before = w.calls().length
+    const stopped: TaskRecord = record({ id: 'half', provider: 'claude', status: 'starting', turns: 1, startedAt: Date.now(), runDir: 'C:/nowhere/half-1' })
+    const { worker, host } = await start({ storage: { 'task.half': JSON.parse(JSON.stringify(stopped)) } })
+    const { task } = await worker.request('tasks.get', { id: 'half' })
+    assert.equal(task?.status, 'unknown')
+    assert.deepEqual(host.callsOf('terminal.create'), [])
+    assert.equal(w.calls().length, before)
+  })
+
+  test('removes a task with its files, and keeps its hands off everything else', async () => {
+    const { worker, host } = await start()
+    const id = await send(worker, 'codex', 'to be removed')
+    await reach(worker, id, 'done')
+    const { mkdirSync, readdirSync } = await import('node:fs')
+    const runs = `${home}/.orca-cloud-tasks/runs`
+    mkdirSync(`${runs}/of-another-copy-1`, { recursive: true })
+    assert.ok(readdirSync(runs).includes(`${id}-1`))
+    await until(async () => (await worker.request('tasks.forget', { id }), !readdirSync(runs).includes(`${id}-1`)), 'the files to be deleted')
+    assert.ok(readdirSync(runs).includes('of-another-copy-1'))
+    await until(() => Object.keys(host.data().storage).every((k) => !k.includes(id)), 'an empty storage')
+  })
 })

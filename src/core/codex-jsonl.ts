@@ -1,12 +1,14 @@
-// Codex `exec --cloud --json` output. Parsing and the status decision are pure so they can be
-// tested with recorded samples. Everything the cloud returns is untrusted text: it is only stored
-// and shown, never executed.
-import { MAX_REPLY_CHARS, type TaskStatus } from './types'
+// Codex `exec --cloud --json` output. Parsing and the status decision are pure, so they are tested
+// with recorded samples. Everything the cloud returns is untrusted text: stored and shown, never run.
+import type { Observation } from './provider'
+import { clip, MAX_DETAIL_CHARS, MAX_REPLY_CHARS, type TaskRecord } from './types'
 
 export interface CodexParse {
   /** Cloud task id from thread.started, only if it has a safe shape. */
   threadId?: string
   completed: boolean
+  /** turn.failed was reported: the turn ended, without a result. */
+  failed: boolean
   /** Final answer text, or the last agent message once the turn completed. */
   reply?: string
   errors: string[]
@@ -14,21 +16,25 @@ export interface CodexParse {
 }
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
-const MAX_ERROR_CHARS = 500
 
+/** Safe as a command-line argument: it cannot start with a dash or hold a shell character. */
 export function isSafeCloudId(id: unknown): id is string {
   return typeof id === 'string' && SAFE_ID.test(id)
 }
 
-function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}…` : text
-}
-
-export function parseCodexJsonl(text: string): CodexParse {
-  const out: CodexParse = { completed: false, errors: [], invalidLines: 0 }
+/**
+ * `head` is the start of the output and `tail` its end; tail is empty when head is everything.
+ * The id is on the first line, so a long run must not lose it.
+ */
+export function parseCodexJsonl(head: string, tail = ''): CodexParse {
+  const out: CodexParse = { completed: false, failed: false, errors: [], invalidLines: 0 }
   let lastAgentText: string | undefined
   let finalText: string | undefined
-  for (const raw of text.split(/\r?\n/)) {
+  // The cut goes through the middle of a line, so the last head line and the first tail line are dropped.
+  const lines = tail
+    ? [...head.split('\n').slice(0, -1), ...tail.split('\n').slice(1)]
+    : head.split('\n')
+  for (const raw of lines) {
     const line = raw.trim()
     if (!line) continue
     let event: unknown
@@ -52,12 +58,14 @@ export function parseCodexJsonl(text: string): CodexParse {
         break
       case 'turn.failed':
       case 'error': {
-        const message = typeof e.message === 'string' ? e.message : String(e.type)
-        out.errors.push(clip(message, MAX_ERROR_CHARS))
+        if (e.type === 'turn.failed') out.failed = true
+        const nested = (e.error as { message?: unknown } | null | undefined)?.message
+        const message = [e.message, nested].find((m) => typeof m === 'string') as string | undefined
+        out.errors.push(clip(message ?? String(e.type), MAX_DETAIL_CHARS))
         break
       }
       case 'item.completed': {
-        const item = e.item as Record<string, unknown> | undefined
+        const item = e.item as Record<string, unknown> | null | undefined
         if (item?.type === 'agent_message' && typeof item.text === 'string') {
           lastAgentText = item.text
           if (item.phase === 'final_answer') finalText = item.text
@@ -75,70 +83,49 @@ export function parseCodexJsonl(text: string): CodexParse {
 
 export interface CodexFacts {
   parsed: CodexParse
-  /** The process is still running (or we cannot tell, and treat it as running). */
+  /** The launcher is still running, so the CLI is too. */
   alive: boolean
-  /** Exit code seen in this worker session; undefined after a restart. */
-  exitCode?: number
-  /** Start of stderr, if any. */
+  /** Recorded by the launcher when the CLI ended. `code` is null when a signal ended it. */
+  exit?: { code: number | null }
   stderr: string
-  /** The task already has a cloud id from an earlier turn. */
-  knownCloudId: boolean
-  /** This worker session launched the process (so its exit will be reported here). */
-  ownRun: boolean
-}
-
-export interface CodexDecision {
-  status?: TaskStatus
-  source: string
-  detail: string
-  reply?: string
-  error?: string
+  /** Id saved from an earlier turn or an earlier look. It is never replaced. */
+  knownId?: string
 }
 
 /**
- * Turns the facts into a status. Returns status undefined when nothing new is known.
- * Rule: a turn is done only with turn.completed AND a cloud id. A dead process without
- * completion is never done; it is unknown (or failed when no cloud task was created).
+ * Turns the facts into a status; undefined when nothing new is known.
+ * A turn is done only with turn.completed AND a cloud id. A run that ended without completion is
+ * never done: it is unknown, or failed when the CLI ended by itself before a cloud task existed.
  */
-export function decideCodex(facts: CodexFacts): CodexDecision {
-  const { parsed, alive, exitCode, stderr, knownCloudId, ownRun } = facts
-  const hasId = parsed.threadId !== undefined || knownCloudId
+export function decideCodex(facts: CodexFacts): Observation | undefined {
+  const { parsed, alive, exit, knownId } = facts
+  const id = knownId ?? parsed.threadId
+  const stderr = facts.stderr.trim()
+  const error = parsed.errors.at(-1) ?? (stderr ? clip(stderr, MAX_DETAIL_CHARS) : undefined)
+  const patch: Partial<TaskRecord> = {}
+  if (knownId === undefined && parsed.threadId !== undefined) patch.cloudId = parsed.threadId
+  if (parsed.reply !== undefined) patch.lastReply = parsed.reply
 
-  if (parsed.completed && hasId) {
-    return { status: 'done', source: 'turn.completed', detail: 'the cloud task finished this turn', reply: parsed.reply }
+  if (knownId !== undefined && parsed.threadId !== undefined && parsed.threadId !== knownId) {
+    return { status: 'unknown', code: 'codex_other_task', detail: `${knownId} / ${parsed.threadId}` }
   }
-  if (alive) {
-    return hasId
-      ? { status: 'running', source: 'process alive', detail: 'cloud task created; turn not finished yet' }
-      : { source: 'process alive', detail: 'waiting for the cloud task id' }
+  if (parsed.completed && id !== undefined) {
+    return { status: 'done', code: 'codex_done', patch: { ...patch, error: undefined } }
   }
-  if (exitCode === undefined && ownRun) {
-    // The process is gone but its exit event has not arrived yet: wait for it, do not guess.
-    return { source: 'exit pending', detail: 'waiting for the process to report how it ended' }
+  if (parsed.failed && id !== undefined) {
+    return { status: 'failed', code: 'codex_turn_failed', detail: error, patch: { ...patch, error } }
+  }
+  if (alive && !exit) {
+    return id !== undefined && parsed.threadId !== undefined
+      ? { status: 'running', code: 'codex_running', patch }
+      : undefined
   }
   if (/outcome unknown/i.test(stderr)) {
-    return {
-      status: 'unknown',
-      source: 'stderr',
-      detail: 'codex reported the outcome is unknown; it was not retried'
-    }
+    return { status: 'unknown', code: 'codex_outcome_unknown', detail: error, patch: { ...patch, error } }
   }
-  const error = parsed.errors[0] ?? (stderr.trim() ? clip(stderr.trim(), MAX_ERROR_CHARS) : undefined)
-  if (hasId) {
-    return {
-      status: 'unknown',
-      source: exitCode === undefined ? 'process gone' : `exit ${exitCode}`,
-      detail: 'the turn ended without a completion event; check the cloud task before acting',
-      error
-    }
+  if (id === undefined && exit && exit.code !== null && exit.code !== 0) {
+    const detail = error ?? `exit ${exit.code}`
+    return { status: 'failed', code: 'codex_failed', detail, patch: { error: detail } }
   }
-  if (exitCode === undefined) {
-    return {
-      status: 'unknown',
-      source: 'process gone',
-      detail: 'could not confirm the cloud task was created; it was not retried',
-      error
-    }
-  }
-  return { status: 'failed', source: `exit ${exitCode}`, detail: 'no cloud task was created', error: error ?? `exit ${exitCode}` }
+  return { status: 'unknown', code: 'codex_ended_early', detail: error, patch: { ...patch, error } }
 }

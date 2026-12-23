@@ -1,11 +1,12 @@
-// Codex JSONL parsing and the status decision, on recorded-shape samples. Pure; no process runs.
+// Codex output and the decision made from it, on samples in the recorded shape. No process runs.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { decideCodex, parseCodexJsonl } from './codex-jsonl'
+import { decideCodex, isSafeCloudId, parseCodexJsonl, type CodexFacts } from './codex-jsonl'
 
-const line = (o: unknown) => JSON.stringify(o)
+const line = (o: unknown): string => JSON.stringify(o)
+const STARTED = line({ type: 'thread.started', thread_id: '6b2bdf8a-cd18-83ee' })
 const SAMPLE = [
-  line({ type: 'thread.started', thread_id: '6b2bdf8a-cd18-83ee' }),
+  STARTED,
   line({ type: 'turn.started' }),
   line({ type: 'item.completed', item: { type: 'agent_message', text: 'working', phase: 'commentary' } }),
   line({ type: 'item.completed', item: { type: 'agent_message', text: 'ANSWER', phase: 'final_answer' } }),
@@ -22,58 +23,82 @@ describe('parseCodexJsonl', () => {
   })
 
   it('counts bad lines and ignores unknown events', () => {
-    const p = parseCodexJsonl(`garbage\n${line({ type: 'mystery' })}\n[1,2]\n${SAMPLE}`)
-    assert.equal(p.invalidLines, 2)
+    const p = parseCodexJsonl(`garbage\n${line({ type: 'mystery' })}\n[1,2]\nnull\n${SAMPLE}`)
+    assert.equal(p.invalidLines, 3)
     assert.equal(p.reply, 'ANSWER')
   })
 
-  it('rejects an unsafe thread id', () => {
-    const p = parseCodexJsonl(line({ type: 'thread.started', thread_id: '../../etc' }))
-    assert.equal(p.threadId, undefined)
+  it('takes the id from the start and the end from the end, and drops the cut lines between them', () => {
+    const p = parseCodexJsonl(`${STARTED}\n{"type":"turn.com`, `pleted"}\n${SAMPLE.split('\n').slice(3).join('\n')}`)
+    assert.equal(p.threadId, '6b2bdf8a-cd18-83ee')
+    assert.equal(p.completed, true)
+    assert.equal(p.invalidLines, 0)
   })
 
   it('a partial last line (still being written) is not a completion', () => {
-    const p = parseCodexJsonl(SAMPLE.split('\n').slice(0, 4).join('\n') + '\n{"type":"turn.comp')
+    const p = parseCodexJsonl(`${SAMPLE.split('\n').slice(0, 4).join('\n')}\n{"type":"turn.comp`)
     assert.equal(p.completed, false)
     assert.equal(p.invalidLines, 1)
   })
 
-  it('caps very long replies', () => {
-    const p = parseCodexJsonl(line({ type: 'item.completed', item: { type: 'agent_message', text: 'x'.repeat(30000), phase: 'final_answer' } }) + '\n' + line({ type: 'turn.completed' }))
-    assert.ok((p.reply ?? '').length <= 20001)
+  it('caps very long replies without cutting a character in half', () => {
+    const reply = (text: string) =>
+      parseCodexJsonl(`${line({ type: 'item.completed', item: { type: 'agent_message', text, phase: 'final_answer' } })}\n${line({ type: 'turn.completed' })}`).reply!
+    assert.ok(reply('x'.repeat(30000)).length <= 20001)
+    assert.equal(reply(`${'x'.repeat(19999)}😀${'y'.repeat(50)}`).at(-2), 'x')
+  })
+
+  it('accepts only ids that are safe as an argument', () => {
+    for (const bad of ['', '../../etc', '-x', '--env', 'a b', 'a;b', 'a"b', 'a\nb', '$(x)', 'x'.repeat(200), 5, undefined]) {
+      assert.equal(isSafeCloudId(bad), false, String(bad))
+    }
+    assert.equal(parseCodexJsonl(line({ type: 'thread.started', thread_id: '../../etc' })).threadId, undefined)
   })
 })
 
 describe('decideCodex', () => {
-  const base = { alive: false, stderr: '', knownCloudId: false, ownRun: false }
-  const parsed = parseCodexJsonl(SAMPLE)
+  const facts = (text: string, more: Partial<CodexFacts> = {}): CodexFacts => ({ parsed: parseCodexJsonl(text), alive: false, stderr: '', ...more })
+  const status = (text: string, more: Partial<CodexFacts> = {}) => decideCodex(facts(text, more))?.status
 
-  it('done needs completion and an id', () => {
-    assert.equal(decideCodex({ ...base, parsed, exitCode: 0 }).status, 'done')
-    const noId = parseCodexJsonl(line({ type: 'turn.completed' }))
-    assert.notEqual(decideCodex({ ...base, parsed: noId, exitCode: 0 }).status, 'done')
+  it('is done only with a completed turn and an id', () => {
+    assert.equal(status(SAMPLE, { exit: { code: 0 } }), 'done')
+    assert.equal(status(SAMPLE, { alive: true }), 'done', 'the CLI may take a moment to exit')
+    assert.equal(status(line({ type: 'turn.completed' }), { exit: { code: 0 } }), 'unknown')
+    assert.equal(status(STARTED, { exit: { code: 0 } }), 'unknown', 'a clean exit alone proves nothing')
   })
 
-  it('a run of this session whose exit has not been reported yet is waited for, not unknown', () => {
-    const none = parseCodexJsonl('')
-    assert.equal(decideCodex({ ...base, parsed: none, ownRun: true }).status, undefined)
+  it('is running once the id is there, and says nothing before', () => {
+    assert.equal(status(STARTED, { alive: true }), 'running')
+    assert.equal(status('', { alive: true }), undefined)
+    assert.equal(status('', { alive: true, knownId: 'abc' }), undefined, 'a follow-up that has not started yet')
   })
 
-  it('a run from an earlier session with no exit information is unknown when no id exists', () => {
-    const none = parseCodexJsonl('')
-    assert.equal(decideCodex({ ...base, parsed: none }).status, 'unknown')
+  it('is failed when the CLI ended with an error before there was a cloud task', () => {
+    const seen = decideCodex(facts(line({ type: 'error', message: 'quota exceeded' }), { exit: { code: 1 } }))
+    assert.equal(seen?.status, 'failed')
+    assert.equal(seen?.detail, 'quota exceeded')
+    assert.equal(decideCodex(facts('', { exit: { code: 1 }, stderr: 'auth required\n' }))?.detail, 'auth required')
   })
 
-  it('a clean exit with no cloud id is failed', () => {
-    const none = parseCodexJsonl(line({ type: 'error', message: 'quota exceeded' }))
-    const d = decideCodex({ ...base, parsed: none, exitCode: 1 })
-    assert.equal(d.status, 'failed')
-    assert.equal(d.error, 'quota exceeded')
+  it('is failed when Codex reports that the turn failed', () => {
+    const seen = decideCodex(facts(`${STARTED}\n${line({ type: 'turn.failed', error: { message: 'model error' } })}`, { exit: { code: 1 } }))
+    assert.deepEqual([seen?.status, seen?.code, seen?.detail], ['failed', 'codex_turn_failed', 'model error'])
   })
 
-  it('an alive process with an id is running; without an id, no status yet', () => {
-    const started = parseCodexJsonl(line({ type: 'thread.started', thread_id: 'abc-1' }))
-    assert.equal(decideCodex({ ...base, alive: true, parsed: started }).status, 'running')
-    assert.equal(decideCodex({ ...base, alive: true, parsed: parseCodexJsonl('') }).status, undefined)
+  it('is unknown in every other case', () => {
+    assert.equal(status('', { exit: { code: 126 }, stderr: 'mutation outcome unknown; do not automatically retry' }), 'unknown')
+    assert.equal(status(STARTED, { exit: { code: 1 } }), 'unknown', 'ended early')
+    assert.equal(status(''), 'unknown', 'the launcher is gone')
+    assert.equal(status('', { exit: { code: null } }), 'unknown', 'ended by a signal')
+    assert.equal(status('', { exit: { code: 0 } }), 'unknown', 'a clean exit without anything')
+    assert.equal(status('', { exit: { code: 1 }, knownId: 'abc' }), 'unknown', 'a follow-up without a trace')
+  })
+
+  it('never replaces an id it already has', () => {
+    const seen = decideCodex(facts(SAMPLE, { knownId: 'another-id', exit: { code: 0 } }))
+    assert.equal(seen?.status, 'unknown')
+    assert.equal(seen?.code, 'codex_other_task')
+    assert.equal(seen?.patch, undefined)
+    assert.equal('cloudId' in (decideCodex(facts(SAMPLE, { knownId: '6b2bdf8a-cd18-83ee' }))?.patch ?? {}), false)
   })
 })

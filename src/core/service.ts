@@ -1,25 +1,29 @@
-// TaskService: the rules for creating, confirming, starting, observing and forgetting tasks.
+// TaskService: the rules for creating, confirming, starting, observing and removing tasks.
 // It has no Orca or Node imports, so every rule here is tested with fake providers.
-import { canTransition, isLive, transition } from './state'
+import { promptProblem, type PromptProblem } from './prompt'
+import { LaunchError, type Observation, type OpenResult, type Provider } from './provider'
 import { liveCount, nextQueued } from './scheduler'
-import type { Provider } from './provider'
+import { canTransition, isLive, transition, withReason, type Reason } from './state'
 import type { TaskStore } from './store'
-import { MAX_PROMPT_CHARS, PROVIDERS, type ProviderId, type TaskRecord, type TaskStatus } from './types'
+import { PROVIDERS, type ProviderId, type TaskRecord, type TaskStatus, type TaskWorkspace } from './types'
 
 export type ServiceErrorCode =
+  | PromptProblem
   | 'not_found'
-  | 'invalid_input'
-  | 'provider_unavailable'
+  | 'unknown_service'
+  | 'service_disabled'
+  | 'no_workspace'
+  | 'bad_environment'
   | 'not_supported'
   | 'not_done'
   | 'busy'
 
+/** Everything the panel can be told: the rules above, or that the worker itself had a problem. */
+export type ErrorCode = ServiceErrorCode | 'storage_failed' | 'internal'
+
 export class ServiceError extends Error {
-  constructor(
-    readonly code: ServiceErrorCode,
-    message: string
-  ) {
-    super(message)
+  constructor(readonly code: ServiceErrorCode) {
+    super(code)
   }
 }
 
@@ -27,29 +31,40 @@ export interface CreateInput {
   provider: ProviderId
   prompt: string
   idempotencyKey: string
-  cwd?: string
-  workspaceId?: string
+  workspace: TaskWorkspace | undefined
 }
+
+/** The person's settings, read again each time they matter. */
+export interface Options {
+  maxLive: number
+  enabled: Record<ProviderId, boolean>
+  /** Codex environment: an id, undefined for none, or 'invalid' when the setting is not an id. */
+  environment?: string
+}
+export const INVALID_ENVIRONMENT = 'invalid'
 
 export interface ServiceDeps {
   store: TaskStore
-  providers: Partial<Record<ProviderId, Provider>>
-  maxLive: () => number | Promise<number>
+  providers: Record<ProviderId, Provider>
+  options: () => Options | Promise<Options>
   now?: () => number
   newId?: () => string
-  /** Returns false when a folder does not exist; the worker passes an fs check. */
-  folderExists?: (path: string) => boolean
-  /** Called for the three events worth a desktop notification. */
   notify?: (task: TaskRecord, status: 'done' | 'failed' | 'needs_input') => void
-  /** Called after every stored change, so the panel can re-read. */
+  /** Deletes what a task left on this computer. False when some of it is still in use. */
+  removeFiles?: (taskId: string) => boolean
+  /** Called after stored changes, so the panel and the status bar can follow. */
   changed?: () => void
 }
 
-const NOTIFY: ReadonlySet<TaskStatus> = new Set(['done', 'failed', 'needs_input'])
+/** Unknown tasks are looked at again at this pace, for a day. */
+const UNKNOWN_EVERY_MS = 60_000
+const UNKNOWN_FOR_MS = 24 * 60 * 60_000
 
 export class TaskService {
   private readonly now: () => number
   private readonly newId: () => string
+  private readonly looking = new Map<string, Promise<Observation | undefined>>()
+  private readonly lookedAt = new Map<string, number>()
 
   constructor(private readonly deps: ServiceDeps) {
     this.now = deps.now ?? Date.now
@@ -64,31 +79,22 @@ export class TaskService {
     return this.deps.store.list()
   }
 
-  /** Stores a new pending task. The same idempotency key returns the existing task. */
+  /** Stores a draft. The same idempotency key returns the existing task. */
   async create(input: CreateInput): Promise<TaskRecord> {
+    if (!(PROVIDERS as readonly string[]).includes(input.provider)) throw new ServiceError('unknown_service')
     const prompt = input.prompt.trim()
-    if (prompt.length === 0 || prompt.length > MAX_PROMPT_CHARS) {
-      throw new ServiceError('invalid_input', `prompt must be 1 to ${MAX_PROMPT_CHARS} characters`)
-    }
-    if (!(PROVIDERS as readonly string[]).includes(input.provider)) {
-      throw new ServiceError('invalid_input', 'unknown provider')
-    }
-    if (!this.deps.providers[input.provider]) {
-      throw new ServiceError('provider_unavailable', `${input.provider} is not available in this version`)
-    }
-    if (input.provider === 'codex') {
-      if (!input.cwd || !this.deps.folderExists?.(input.cwd)) {
-        throw new ServiceError('invalid_input', 'choose an existing folder for Codex')
-      }
-    } else if (!input.workspaceId) {
-      throw new ServiceError('invalid_input', 'choose a workspace for this provider')
-    }
-    const key = input.idempotencyKey.slice(0, 80)
-    return this.deps.store.mutate(() => {
-      const existing = this.deps.store.list().find((t) => t.idempotencyKey === key)
+    const problem = promptProblem(input.provider, prompt)
+    if (problem) throw new ServiceError(problem)
+    const { workspace } = input
+    if (!workspace) throw new ServiceError('no_workspace')
+    const options = await this.deps.options()
+    if (!options.enabled[input.provider]) throw new ServiceError('service_disabled')
+    const idempotencyKey = input.idempotencyKey.slice(0, 80)
+    const task = await this.deps.store.mutate(() => {
+      const existing = this.list().find((t) => t.idempotencyKey === idempotencyKey)
       if (existing) return existing
       const at = this.now()
-      const task: TaskRecord = {
+      const draft: TaskRecord = {
         id: this.newId(),
         provider: input.provider,
         prompt,
@@ -96,124 +102,198 @@ export class TaskService {
         updatedAt: at,
         status: 'pending',
         queued: false,
-        idempotencyKey: key,
-        cwd: input.cwd,
-        workspaceId: input.workspaceId,
+        idempotencyKey,
+        workspace,
         turns: 0,
-        evidence: [{ at, source: 'create', detail: 'waiting for the person to confirm' }]
+        evidence: [{ at, status: 'pending', code: 'created' }]
       }
-      this.deps.store.put(task)
-      return task
-    }).then((task) => {
-      this.changed()
-      return task
+      this.deps.store.put(draft)
+      return draft
     })
+    this.changed()
+    return task
   }
 
   /**
-   * The person pressed Confirm. Pressing it twice starts the task once. A task over the limit is
-   * queued and starts when a slot is free.
+   * The person pressed Confirm. Pressing it twice starts the task once. A task over the limit waits
+   * in the queue and starts when a slot is free.
    */
   async confirm(id: string): Promise<TaskRecord> {
-    const max = await this.deps.maxLive()
+    const options = await this.deps.options()
     const started = await this.deps.store.mutate(() => {
       const t = this.require(id)
-      if (t.status !== 'pending' || t.queued) return false
-      if (liveCount(this.deps.store.list()) >= max) {
+      if (t.status !== 'pending' || t.queued) return undefined
+      this.mayStart(t, options)
+      if (liveCount(this.list()) >= options.maxLive) {
         this.deps.store.put({ ...t, queued: true, updatedAt: this.now() })
-        return false
+        return undefined
       }
-      this.deps.store.put(transition(t, 'starting', { source: 'confirm', detail: 'the person confirmed' }, this.now()))
-      return true
+      return this.beginTurn(t, { code: 'confirmed' }, options)
     })
     this.changed()
-    if (started) await this.startRun(id, this.require(id).prompt)
+    if (started) await this.launch(started, started.prompt)
     await this.pump()
     return this.require(id)
   }
 
-  /** Re-reads one task from its vendor signal and stores any change. */
-  async observe(id: string): Promise<TaskRecord | undefined> {
-    const before = this.get(id)
-    if (!before || !(isLive(before.status) || before.status === 'unknown')) return before
-    const provider = this.providerFor(before.provider)
-    // A provider that cannot read its state leaves the task as it is; it never guesses.
-    const observation = await provider.observe(before).catch(() => undefined)
-    if (!observation) return this.get(id)
-    await this.deps.store.mutate(() => {
-      const cur = this.get(id)
-      if (!cur) return
-      const to = observation.status
-      if (to !== cur.status) {
-        if (!canTransition(cur.status, to)) return
-        const next = transition(cur, to, { source: observation.source, detail: observation.detail }, this.now(), {
-          ...observation.patch
-        })
-        this.deps.store.put(next)
-        if (NOTIFY.has(to) && (to === 'done' || to === 'failed' || to === 'needs_input')) {
-          this.deps.notify?.(next, to)
-        }
-      } else if (observation.patch) {
-        this.deps.store.put({ ...cur, ...observation.patch, updatedAt: this.now() })
-      }
-    })
-    this.changed()
-    await this.pump()
-    return this.get(id)
-  }
-
-  /** Observes every live or unknown task. Returns how many are still live. */
-  async tick(): Promise<number> {
-    for (const t of this.list()) {
-      if (isLive(t.status) || t.status === 'unknown') await this.observe(t.id)
-    }
-    return liveCount(this.list())
-  }
-
-  /** A new Codex turn on a finished task. Only Codex supports this in v1. */
+  /** A new turn on a finished task. */
   async followUp(id: string, text: string): Promise<TaskRecord> {
-    const trimmed = text.trim()
-    if (trimmed.length === 0 || trimmed.length > MAX_PROMPT_CHARS) {
-      throw new ServiceError('invalid_input', `follow-up must be 1 to ${MAX_PROMPT_CHARS} characters`)
-    }
-    const max = await this.deps.maxLive()
-    await this.deps.store.mutate(() => {
+    const options = await this.deps.options()
+    const prompt = text.trim()
+    const started = await this.deps.store.mutate(() => {
       const t = this.require(id)
-      const provider = this.providerFor(t.provider)
-      if (!provider.supportsFollowUp) throw new ServiceError('not_supported', 'this provider has no follow-up')
-      if (t.status !== 'done' || !t.cloudId) throw new ServiceError('not_done', 'follow-up needs a finished task')
-      if (liveCount(this.deps.store.list()) >= max) throw new ServiceError('busy', 'all running slots are in use')
-      this.deps.store.put(transition(t, 'running', { source: 'followUp', detail: 'the person sent a follow-up' }, this.now()))
+      const problem = promptProblem(t.provider, prompt)
+      if (problem) throw new ServiceError(problem)
+      if (!this.deps.providers[t.provider].supportsFollowUp) throw new ServiceError('not_supported')
+      if (t.status !== 'done' || !t.cloudId) throw new ServiceError('not_done')
+      this.mayStart(t, options)
+      if (liveCount(this.list()) >= options.maxLive) throw new ServiceError('busy')
+      return this.beginTurn(t, { code: 'follow_up' }, options)
     })
     this.changed()
-    await this.startRun(id, trimmed)
+    await this.launch(started, prompt)
     return this.require(id)
   }
 
-  /**
-   * Removes the local record only. The cloud task may keep running; the caller must say so.
-   */
-  async forget(id: string): Promise<{ removed: boolean; wasLive: boolean }> {
-    const result = await this.deps.store.mutate(() => {
-      const t = this.get(id)
-      if (!t) return { removed: false, wasLive: false }
-      this.deps.store.remove(id)
-      return { removed: true, wasLive: isLive(t.status) }
+  /** The person asked to look now. Returns what was seen, also when it changes nothing. */
+  async check(id: string): Promise<{ task: TaskRecord; seen?: Reason }> {
+    const t = this.require(id)
+    if (t.status === 'pending') return { task: t }
+    const seen = await this.observe(id, true)
+    return { task: this.require(id), ...(seen ? { seen: { code: seen.code, detail: seen.detail } } : {}) }
+  }
+
+  /** Reads one task from its vendor signal and stores any change. */
+  async observe(id: string, manual = false): Promise<Observation | undefined> {
+    const busy = this.looking.get(id)
+    if (busy) {
+      const seen = await busy
+      if (!manual) return seen
+    }
+    const look = this.look(id, manual)
+    this.looking.set(id, look)
+    try {
+      return await look
+    } finally {
+      if (this.looking.get(id) === look) this.looking.delete(id)
+    }
+  }
+
+  private async look(id: string, manual: boolean): Promise<Observation | undefined> {
+    const before = this.get(id)
+    if (!before || before.status === 'pending') return undefined
+    this.lookedAt.set(id, this.now())
+    const provider = this.deps.providers[before.provider]
+    // A provider that cannot read its state leaves the task as it is; it never guesses.
+    const seen = await provider.observe(before, { manual }).catch(() => undefined)
+    if (!seen) return undefined
+    const stored = await this.deps.store.mutate(() => {
+      const cur = this.get(id)
+      // A follow-up may have been started in the meantime: what was seen belongs to an older turn.
+      if (!cur || cur.runDir !== before.runDir || cur.status === 'pending') return undefined
+      const patch = { ...seen.patch, ...(seen.patch?.lastReply !== undefined ? { replyTurn: cur.turns } : {}) }
+      if (seen.status !== cur.status) {
+        if (!canTransition(cur.status, seen.status)) {
+          // The status stays. Where the cloud task can be found is true whatever its status is.
+          const found = address(patch)
+          if (!differs(cur, found)) return undefined
+          const next = { ...cur, ...found }
+          this.deps.store.put(next)
+          return { next, turned: false }
+        }
+        const next = transition(cur, seen.status, seen, this.now(), patch)
+        this.deps.store.put(next)
+        return { next, turned: true }
+      }
+      const sameReason = cur.evidence.at(-1)?.code === seen.code
+      if (sameReason && !differs(cur, patch)) return undefined
+      const next = { ...(sameReason ? cur : withReason(cur, cur.status, seen, this.now())), ...patch }
+      this.deps.store.put(next)
+      return { next, turned: false }
     })
+    if (!stored) return seen
+    if (stored.turned) this.announce(stored.next)
     this.changed()
     await this.pump()
+    return seen
+  }
+
+  /** Looks at every task whose state can still change by itself. */
+  async tick(): Promise<void> {
+    const now = this.now()
+    const due = this.list().filter((t) => {
+      if (isLive(t.status)) return true
+      if (t.status === 'unknown') {
+        return now - t.updatedAt < UNKNOWN_FOR_MS && now - (this.lookedAt.get(t.id) ?? 0) >= UNKNOWN_EVERY_MS
+      }
+      return t.status === 'done' && this.deps.providers[t.provider].watchFinished?.(t) === true
+    })
+    await Promise.all(due.map((t) => this.observe(t.id)))
+  }
+
+  /** Shows the task's terminal, or resumes its conversation in a new one. */
+  async open(id: string): Promise<OpenResult> {
+    const t = this.require(id)
+    const provider = this.deps.providers[t.provider]
+    if (!provider.open) return 'nothing'
+    const { result, patch } = await provider.open(t)
+    if (patch) {
+      await this.deps.store.mutate(() => {
+        const cur = this.get(id)
+        if (cur) this.deps.store.put({ ...cur, ...patch })
+      })
+      this.changed()
+    }
     return result
   }
 
-  /** After a restart: nothing that never got a launch is resent; live tasks are re-read. */
+  /** Removes the local record and files only. The cloud task may keep running; the panel says so. */
+  async forget(id: string): Promise<void> {
+    const gone = await this.deps.store.mutate(() => {
+      const t = this.get(id)
+      if (t) this.deps.store.remove(id)
+      return t
+    })
+    if (gone) this.deps.providers[gone.provider].withdraw(gone)
+    this.changed()
+    await this.pump()
+    await this.cleanRemoved()
+  }
+
+  /**
+   * Deletes the files of removed tasks, and of tasks that ended before `olderThan`; those keep their
+   * entry in the list. What is still in use stays until the next time.
+   */
+  async cleanUp(olderThan: number): Promise<void> {
+    await this.cleanRemoved()
+    for (const { id } of this.list()) {
+      const t = this.get(id)
+      if (!t || t.runDir === undefined || t.status === 'pending' || isLive(t.status) || t.updatedAt >= olderThan) continue
+      if (!this.deps.removeFiles?.(id)) continue
+      await this.deps.store.mutate(() => {
+        const cur = this.get(id)
+        // A follow-up may have made a new folder in the meantime.
+        if (cur && cur.runDir === t.runDir) this.deps.store.put({ ...cur, runDir: undefined })
+      })
+    }
+  }
+
+  private async cleanRemoved(): Promise<void> {
+    for (const id of this.deps.store.removed()) {
+      if (this.deps.removeFiles?.(id)) await this.deps.store.filesDeleted(id)
+    }
+  }
+
+  /**
+   * After a restart. A turn that was being started is not started again: its text is taken back and
+   * it becomes unknown. If the launcher did take the text before, the next look finds its records.
+   */
   async reconcile(): Promise<void> {
     await this.deps.store.mutate(() => {
       for (const t of this.list()) {
-        if (t.status === 'starting' && !t.outputFile && !t.terminalId && !t.cloudId) {
-          this.deps.store.put(
-            transition(t, 'unknown', { source: 'restart', detail: 'stopped before launch; not resent' }, this.now())
-          )
-        }
+        if (t.status !== 'starting') continue
+        const unsent = this.deps.providers[t.provider].withdraw(t)
+        this.deps.store.put(transition(t, 'unknown', { code: unsent ? 'restart_unsent' : 'restart_unconfirmed' }, this.now()))
       }
     })
     await this.tick()
@@ -221,74 +301,106 @@ export class TaskService {
     this.changed()
   }
 
-  /** Subscribes to providers that report when a run ends. Returns a disposer. */
-  attach(): () => void {
-    const disposers: Array<() => void> = []
-    for (const provider of Object.values(this.deps.providers)) {
-      if (provider?.onSettled) disposers.push(provider.onSettled((id) => void this.observe(id)))
-    }
-    return () => disposers.forEach((d) => d())
-  }
-
   /** Starts queued tasks while slots are free. */
   async pump(): Promise<void> {
     for (let guard = 0; guard < 50; guard++) {
-      const max = await this.deps.maxLive()
+      if (!this.list().some((t) => t.queued)) return
+      const options = await this.deps.options()
       const next = await this.deps.store.mutate(() => {
-        const q = nextQueued(this.deps.store.list(), max)
+        const q = nextQueued(this.list(), options.maxLive)
         if (!q) return undefined
-        const s = transition(q, 'starting', { source: 'queue', detail: 'a slot is free' }, this.now())
-        this.deps.store.put(s)
-        return s
+        try {
+          this.mayStart(q, options)
+        } catch {
+          // The service was turned off or its setting broke while the task waited: back to a draft.
+          this.deps.store.put({ ...q, queued: false, updatedAt: this.now() })
+          return 'skipped' as const
+        }
+        return this.beginTurn(q, { code: 'slot_free' }, options)
       })
-      if (!next) break
+      if (!next) return
       this.changed()
-      await this.startRun(next.id, next.prompt)
+      if (next !== 'skipped') await this.launch(next, next.prompt)
     }
   }
 
-  /** Persists what is needed for recovery first, then launches. Never called twice for one turn. */
-  private async startRun(id: string, prompt: string): Promise<void> {
-    const provider = this.providerFor(this.require(id).provider)
-    await this.deps.store.mutate(() => {
-      const t = this.require(id)
-      const turns = t.turns + 1
-      this.deps.store.put({ ...t, ...provider.prepare(t, turns), turns, updatedAt: this.now() })
+  private mayStart(t: TaskRecord, options: Options): void {
+    if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
+    if (t.provider === 'codex' && options.environment === INVALID_ENVIRONMENT) throw new ServiceError('bad_environment')
+  }
+
+  /**
+   * Marks the next turn as starting, together with everything a restart needs to recognise it. One
+   * write: a crash can never leave the new turn pointing at the files of the previous one.
+   */
+  private beginTurn(t: TaskRecord, reason: Reason, options: Options): TaskRecord {
+    const turn = t.turns + 1
+    const next = transition(t, 'starting', reason, this.now(), {
+      ...this.deps.providers[t.provider].prepare(t, turn),
+      ...(t.provider === 'codex' && turn === 1 ? { environment: options.environment } : {}),
+      turns: turn,
+      startedAt: this.now(),
+      terminalId: undefined,
+      checks: undefined,
+      error: undefined
     })
+    this.deps.store.put(next)
+    return next
+  }
+
+  /** Runs once per turn, only after beginTurn() was saved. */
+  private async launch(task: TaskRecord, prompt: string): Promise<void> {
+    const provider = this.deps.providers[task.provider]
     try {
-      const patch = await provider.launch(this.require(id), prompt)
+      const patch = await provider.launch(task, prompt)
       await this.deps.store.mutate(() => {
-        const t = this.require(id)
-        if (isLive(t.status)) this.deps.store.put({ ...t, ...patch, updatedAt: this.now() })
+        const cur = this.get(task.id)
+        if (cur && cur.runDir === task.runDir) this.deps.store.put({ ...cur, ...patch })
       })
     } catch (err) {
-      const message = String((err as Error).message ?? err).slice(0, 500)
-      await this.deps.store.mutate(() => {
-        const t = this.require(id)
-        if (!isLive(t.status)) return
-        const to: TaskStatus = t.cloudId || t.turns > 1 ? 'unknown' : 'failed'
-        this.deps.store.put(
-          transition(t, to, { source: 'launch', detail: message }, this.now(), { error: message })
-        )
-        if (to === 'failed') this.deps.notify?.(this.require(id), 'failed')
+      const reason: Reason =
+        err instanceof LaunchError ? err.reason : { code: 'launch_failed', detail: String((err as Error)?.message ?? err) }
+      const unsent = provider.withdraw(task)
+      const next = await this.deps.store.mutate(() => {
+        const cur = this.get(task.id)
+        if (!cur || cur.runDir !== task.runDir || cur.status !== 'starting') return undefined
+        // An unsent follow-up leaves the finished turn before it as it was.
+        const to: TaskStatus = !unsent ? 'unknown' : task.turns > 1 ? 'done' : 'failed'
+        const why: Reason = !unsent
+          ? { code: 'launch_unclear', detail: reason.detail }
+          : task.turns > 1
+            ? { code: 'follow_up_not_sent', detail: reason.detail ?? reason.code }
+            : reason
+        const ended = transition(cur, to, why, this.now(), { error: why.detail })
+        this.deps.store.put(ended)
+        return ended
       })
+      if (next?.status === 'failed') this.announce(next)
     }
     this.changed()
   }
 
-  private require(id: string): TaskRecord {
-    const t = this.get(id)
-    if (!t) throw new ServiceError('not_found', 'no such task')
-    return t
+  private announce(task: TaskRecord): void {
+    if (task.status === 'done' || task.status === 'failed' || task.status === 'needs_input') {
+      this.deps.notify?.(task, task.status)
+    }
   }
 
-  private providerFor(id: ProviderId): Provider {
-    const p = this.deps.providers[id]
-    if (!p) throw new ServiceError('provider_unavailable', `${id} is not available`)
-    return p
+  private require(id: string): TaskRecord {
+    const t = this.get(id)
+    if (!t) throw new ServiceError('not_found')
+    return t
   }
 
   private changed(): void {
     this.deps.changed?.()
   }
+}
+
+function address({ cloudId, link }: Partial<TaskRecord>): Partial<TaskRecord> {
+  return { ...(cloudId !== undefined ? { cloudId } : {}), ...(link !== undefined ? { link } : {}) }
+}
+
+function differs(task: TaskRecord, patch: Partial<TaskRecord>): boolean {
+  return Object.entries(patch).some(([k, v]) => JSON.stringify(task[k as keyof TaskRecord]) !== JSON.stringify(v))
 }

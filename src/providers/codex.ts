@@ -1,151 +1,91 @@
-// Codex provider: runs `codex exec --cloud --json` as a child process and reads its JSONL file.
-// Safety: the task text is written to the child's stdin. The command line holds only constants
-// and a cloud id that passed isSafeCloudId, so no user text is ever parsed by a shell.
-import { spawn, type ChildProcess } from 'node:child_process'
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs'
+// Codex: `codex exec --cloud --json`, started by a detached launcher that owns the files.
+// The task text goes to the CLI's stdin from a file. The command line holds only constants, the
+// environment id and a cloud id, and both ids are checked first.
+import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { decideCodex, isSafeCloudId, parseCodexJsonl } from '../core/codex-jsonl'
-import type { Observation, Provider } from '../core/provider'
+import { LaunchError, type Observation, type Provider } from '../core/provider'
 import type { TaskRecord } from '../core/types'
+import { isFolder, readEnds, readRun, type RunFolders } from './runs'
+import { neverPickedUp } from './waiting'
 
-export interface CodexLaunch {
-  command: string
-  prefixArgs: readonly string[]
-  /** Needed on Windows, where `codex` is a .cmd shim. Arguments are still constants. */
-  shell: boolean
+const HEAD_BYTES = 64 * 1024
+const TAIL_BYTES = 4 * 1024 * 1024
+
+export function startArgs(environment?: string): string[] {
+  if (environment !== undefined && !isSafeCloudId(environment)) throw new Error('environment id has an unexpected shape')
+  return ['exec', '--cloud', '--json', '--skip-git-repo-check', ...(environment ? ['--env', environment] : []), '-']
 }
 
-export const DEFAULT_CODEX_LAUNCH: CodexLaunch = { command: 'codex', prefixArgs: [], shell: true }
-
-const MAX_READ_BYTES = 4 * 1024 * 1024
-
-export function startArgs(): string[] {
-  return ['exec', '--cloud', '--json', '--skip-git-repo-check', '-']
-}
-
+/** A new turn on an existing task. The CLI takes `--env` only when it starts one. */
 export function resumeArgs(cloudId: string): string[] {
-  if (!isSafeCloudId(cloudId)) throw new Error('refusing to resume: cloud id has an unexpected shape')
+  if (!isSafeCloudId(cloudId)) throw new Error('cloud id has an unexpected shape')
   return ['exec', 'resume', '--cloud', '--json', cloudId, '-']
 }
 
-function readTail(file: string, max = MAX_READ_BYTES): string {
-  if (!existsSync(file)) return ''
-  const buf = readFileSync(file)
-  return (buf.length > max ? buf.subarray(buf.length - max) : buf).toString('utf8')
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
 export interface CodexOptions {
-  launch?: CodexLaunch
-  /** Where JSONL and stderr files go. Outside the repository; never committed. */
-  outputDir: string
+  runs: RunFolders
+  /** Starts Node. Looked up on PATH. */
+  node?: string
   env?: NodeJS.ProcessEnv
+  now?: () => number
 }
 
 export class CodexProvider implements Provider {
   readonly id = 'codex' as const
   readonly supportsFollowUp = true
-  /** Exit codes seen by this worker session, keyed by task and turn. */
-  private readonly exits = new Map<string, number>()
-  private readonly spawnErrors = new Map<string, string>()
-  /** Runs launched by this worker session; their exit is reported here, so a gap is a wait. */
-  private readonly ownRuns = new Set<string>()
-  private readonly listeners = new Set<(taskId: string) => void>()
+  private readonly now: () => number
 
-  constructor(private readonly options: CodexOptions) {}
+  constructor(private readonly options: CodexOptions) {
+    this.now = options.now ?? Date.now
+  }
 
   prepare(task: TaskRecord, turn: number): Partial<TaskRecord> {
-    return { outputFile: join(this.options.outputDir, `${task.id}-${turn}.jsonl`) }
+    return { runDir: this.options.runs.pathOf(task.id, turn) }
   }
 
   async launch(task: TaskRecord, prompt: string): Promise<Partial<TaskRecord>> {
-    if (!task.outputFile || !task.cwd) throw new Error('task is missing its folder or output file')
-    const args = task.cloudId ? resumeArgs(task.cloudId) : startArgs()
-    const launch = this.options.launch ?? DEFAULT_CODEX_LAUNCH
-    mkdirSync(this.options.outputDir, { recursive: true })
-    const errFile = errorFileOf(task.outputFile)
-    const out = openSync(task.outputFile, 'w')
-    const err = openSync(errFile, 'w')
-    let child: ChildProcess
-    try {
-      child = spawn(launch.command, [...launch.prefixArgs, ...args], {
-        cwd: task.cwd,
-        shell: launch.shell,
-        stdio: ['pipe', out, err],
-        windowsHide: true,
-        // Windows: detached children lose their stdio (measured: stderr came back empty and the
-        // run ended silently). POSIX: own process group so the run is not killed with the worker.
-        detached: process.platform !== 'win32',
-        env: this.options.env ?? process.env
-      })
-    } finally {
-      // The child keeps its own copies of these descriptors.
-      closeSync(out)
-      closeSync(err)
-    }
-    // shell: true is needed only to reach the codex.cmd shim on Windows. Every argument here is a
-    // constant or a validated cloud id, so the Node deprecation warning about unescaped args is noise.
-    const key = `${task.id}:${task.turns}`
-    this.ownRuns.add(key)
-    child.stdin?.on('error', () => undefined)
-    child.stdin?.end(prompt, 'utf8')
-    child.on('error', (e) => {
-      this.spawnErrors.set(key, `spawn failed: ${e.message}`)
-      this.exits.set(key, -1)
-      this.emit(task.id)
+    const { runs, env = process.env } = this.options
+    if (!isFolder(task.workspace.path)) throw new LaunchError({ code: 'folder_missing', detail: task.workspace.path })
+    const args = task.cloudId ? resumeArgs(task.cloudId) : startArgs(task.environment)
+    const dir = task.runDir!
+    const script = runs.create(dir, { cli: 'codex', args, prompt: 'stdin', cwd: task.workspace.path }, prompt)
+    // Detached: on Windows a normal child is killed together with its parent (measured), and Orca may
+    // stop this worker at any time. The launcher opens its files itself, because a detached Codex with
+    // handed-over files printed nothing (measured). It starts in its own folder, never in a project.
+    const child = spawn(this.options.node ?? 'node', [script], {
+      cwd: dir,
+      env,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true
     })
-    child.on('exit', (code) => {
-      this.exits.set(key, code ?? -1)
-      this.emit(task.id)
+    await new Promise<void>((resolve, reject) => {
+      child.once('spawn', resolve)
+      child.once('error', (err: NodeJS.ErrnoException) =>
+        reject(new LaunchError(err.code === 'ENOENT' ? { code: 'node_missing' } : { code: 'launch_failed', detail: err.message }))
+      )
     })
     child.unref()
-    return { pid: child.pid }
+    return {}
+  }
+
+  withdraw(task: TaskRecord): boolean {
+    return this.options.runs.withdraw(task.runDir)
   }
 
   async observe(task: TaskRecord): Promise<Observation | undefined> {
-    if (!task.outputFile) return undefined
-    const key = `${task.id}:${task.turns}`
-    const parsed = parseCodexJsonl(readTail(task.outputFile))
-    const stderr = [readTail(errorFileOf(task.outputFile), 4096), this.spawnErrors.get(key) ?? ''].join('\n')
-    const exitCode = this.exits.get(key)
-    const alive = exitCode === undefined && task.pid !== undefined && isAlive(task.pid)
-    const decision = decideCodex({
-      parsed,
-      alive,
-      exitCode,
-      stderr,
-      knownCloudId: task.cloudId !== undefined,
-      ownRun: this.ownRuns.has(key)
+    const run = readRun(task.runDir, this.now())
+    if (run.notStarted) return { status: 'failed', ...run.notStarted }
+    if (!run.launcher) return neverPickedUp(task, run, this.now(), () => this.withdraw(task))
+    const output = readEnds(join(task.runDir!, 'out.jsonl'), HEAD_BYTES, TAIL_BYTES)
+    const errors = readEnds(join(task.runDir!, 'err.txt'), 2048, 2048)
+    return decideCodex({
+      parsed: parseCodexJsonl(output.head, output.tail),
+      alive: run.alive,
+      exit: run.exit,
+      stderr: errors.head + errors.tail,
+      knownId: task.cloudId
     })
-    const patch: Partial<TaskRecord> = {}
-    if (parsed.threadId !== undefined && parsed.threadId !== task.cloudId) patch.cloudId = parsed.threadId
-    if (parsed.reply !== undefined) patch.lastReply = parsed.reply
-    if (decision.error !== undefined) patch.error = decision.error
-    if (!alive && task.pid !== undefined) patch.pid = undefined
-    if (decision.status === undefined) {
-      return Object.keys(patch).length > 0 ? { status: task.status, source: decision.source, detail: decision.detail, patch } : undefined
-    }
-    return { status: decision.status, source: decision.source, detail: decision.detail, patch }
   }
-
-  onSettled(listener: (taskId: string) => void): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
-  }
-
-  private emit(taskId: string): void {
-    for (const l of this.listeners) l(taskId)
-  }
-}
-
-function errorFileOf(outputFile: string): string {
-  return outputFile.replace(/\.jsonl$/, '.err.txt')
 }

@@ -1,86 +1,154 @@
-// L2 smoke test: `npm run smoke -- --provider codex`.
-// Runs one small real cloud task through the same provider code the plugin uses (no Orca needed),
-// from a new empty temporary folder. Pass = a cloud id, status done, and a reply that contains this
-// run's random nonce and the output of `uname -s`. The nonce stops an old reply from passing.
-// This is NOT L3: it does not prove the Orca panel works (that needs an approved plugin load).
-// Costs quota: one cloud task per run. Never run it in a loop.
-import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+// L2: `npm run smoke -- --provider codex|claude|antigravity [--follow-up] [--environment <id>]`
+//
+// Sends one small real task through the plugin's own code and waits for its end. It USES QUOTA: one
+// cloud task per run, one more turn with --follow-up (Codex), and a few small checks for Claude.
+//
+// It passes when the task has a cloud id, reached `done`, and the reply holds "Linux" and the first 12
+// characters of the SHA-256 of a random value from this run. The task text holds the value but not
+// the answer, so neither an old reply nor an echo of the text can pass.
+//
+// Claude and Antigravity need a terminal: run it inside a workspace that is open in Orca. This is
+// not L3. It does not show that the panel works inside Orca.
+//
+// Exit code: 0 passed, 1 failed, 2 skipped (something it needs is missing).
+import { spawnSync } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { parseArgs } from 'node:util'
+import { TaskService } from '../src/core/service.ts'
+import { TaskStore } from '../src/core/store.ts'
+import { PROVIDERS } from '../src/core/types.ts'
+import { AntigravityProvider } from '../src/providers/antigravity.ts'
+import { ClaudeProvider } from '../src/providers/claude.ts'
+import { CodexProvider } from '../src/providers/codex.ts'
+import { readRun, RunFolders } from '../src/providers/runs.ts'
+import { orca, OrcaTerminals } from './orca-terminals.mjs'
 
-const args = process.argv.slice(2)
-const providerIndex = args.indexOf('--provider')
-const provider = providerIndex >= 0 ? args[providerIndex + 1] : undefined
-
-function say(status, text) {
-  console.log(`${status.padEnd(8)} L2 ${provider ?? '(none)'}: ${text}`)
-}
-
-if (provider !== 'codex') {
-  say('SKIPPED', 'only the codex provider has a live path in this version (claude and antigravity: see docs/verification-log.md)')
-  process.exit(2)
-}
-
-const probe = spawnSync(process.platform === 'win32' ? 'codex.cmd' : 'codex', ['--version'], { shell: true, encoding: 'utf8' })
-if (probe.status !== 0) {
-  say('SKIPPED', 'codex CLI not found on PATH')
-  process.exit(2)
-}
-
-const { TaskService } = await import('../src/core/service.ts')
-const { TaskStore } = await import('../src/core/store.ts')
-const { CodexProvider } = await import('../src/providers/codex.ts')
-
-const nonce = randomBytes(6).toString('hex')
-const cwd = mkdtempSync(join(tmpdir(), 'cloud-tasks-smoke-'))
-const outputDir = mkdtempSync(join(tmpdir(), 'cloud-tasks-smoke-out-'))
-const data = new Map()
-const kv = {
-  get: async (k) => data.get(k),
-  set: async (k, v) => data.set(k, JSON.parse(JSON.stringify(v)))
-}
-const service = new TaskService({
-  store: new TaskStore(kv),
-  providers: { codex: new CodexProvider({ outputDir }) },
-  maxLive: () => 1,
-  folderExists: () => true
+const { values } = parseArgs({
+  options: { provider: { type: 'string' }, 'follow-up': { type: 'boolean', default: false }, environment: { type: 'string' } }
 })
+const provider = values.provider
+const DEADLINE_MS = 15 * 60_000
+const started = Date.now()
+const say = (text) => console.log(`${String(Math.round((Date.now() - started) / 1000)).padStart(4)} s  ${text}`)
+const short = (id) => (id ? `${id.slice(0, id.startsWith('session_') ? 12 : 8)}…` : 'none')
+const git = (...args) => spawnSync('git', args, { encoding: 'utf8' }).stdout.trim()
 
-const prompt = `Reply with the output of \`uname -s\` and this exact random code: ${nonce}. Keep the code exactly as written.`
+function finish(status, code, text) {
+  console.log(`L2 ${provider ?? '-'}: ${status} (${text})`)
+  process.exitCode = code
+}
 
-let exitCode = 1
-try {
-  const task = await service.create({ provider: 'codex', prompt, idempotencyKey: `smoke-${nonce}`, cwd })
-  await service.confirm(task.id)
-  const deadline = Date.now() + 10 * 60_000
-  let current = service.get(task.id)
-  while (current && !['done', 'failed', 'unknown'].includes(current.status) && Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 3000))
-    await service.tick()
-    current = service.get(task.id)
+/** A task whose answer cannot be found in its own text. */
+function question(more = '') {
+  const value = randomBytes(16).toString('hex')
+  return {
+    // The first word looks like an option, to show that the text cannot become one.
+    text: `--version is the first word of this task and not an option. Do not create or change files. Run \`uname -s\` and \`printf %s ${value} | sha256sum | cut -c1-12\`, then reply with nothing but the output of both commands.${more}`,
+    answer: createHash('sha256').update(value).digest('hex').slice(0, 12)
   }
-  const cloudId = current?.cloudId ? `${current.cloudId.slice(0, 8)}…` : 'none'
-  const reply = current?.lastReply ?? ''
-  const replyOk = reply.includes(nonce) && /\bLinux\b/.test(reply)
-  if (current?.status === 'done' && replyOk) {
-    say('PASS', `status done, cloud id ${cloudId}, reply contains this run's nonce and Linux`)
-    exitCode = 0
-  } else {
-    say('FAIL', `status ${current?.status ?? 'missing'}, cloud id ${cloudId}, nonce or Linux missing from reply; error: ${current?.error ?? '-'}`)
+}
+
+async function main() {
+  if (!PROVIDERS.includes(provider)) return finish('SKIPPED', 2, `use --provider ${PROVIDERS.join('|')}`)
+  if (provider !== 'codex' && !(await orca('status').then(() => true, () => false))) {
+    return finish('SKIPPED', 2, 'needs a running Orca for the terminal')
   }
-} catch (err) {
-  say('FAIL', String(err?.message ?? err))
-} finally {
-  // Windows keeps a folder locked while a process uses it as its working directory; a failed
-  // cleanup must not hide the result above.
-  for (const dir of [cwd, outputDir]) {
+  console.log(`commit ${git('rev-parse', '--short=12', 'HEAD')}${git('status', '--porcelain') ? ' with local changes' : ', clean tree'}; ${new Date().toISOString().slice(0, 16)}Z; ${process.platform}, node ${process.version}`)
+
+  // Always the same empty folder, so that Claude asks only once whether it is trusted. This script
+  // does not answer that question.
+  const project = join(tmpdir(), 'cloud-tasks-smoke', 'empty')
+  mkdirSync(project, { recursive: true })
+  if (readdirSync(project).length > 0) return finish('FAIL', 1, `${project} is not empty`)
+  const base = mkdtempSync(join(tmpdir(), 'cloud-tasks-smoke-run-'))
+  const runs = new RunFolders(base)
+  const port = new OrcaTerminals()
+  const saved = new Map()
+  const service = new TaskService({
+    store: new TaskStore({
+      get: async (k) => saved.get(k) ?? null,
+      set: async (k, v) => void saved.set(k, v),
+      delete: async (k) => void saved.delete(k),
+      keys: async () => [...saved.keys()]
+    }),
+    providers: {
+      codex: new CodexProvider({ runs }),
+      claude: new ClaudeProvider({ runs, port, autoCheck: () => true }),
+      antigravity: new AntigravityProvider({ runs, port })
+    },
+    options: () => ({ maxLive: 1, enabled: { codex: true, claude: true, antigravity: true }, environment: values.environment })
+  })
+
+  let shown = ''
+  /** Looks as often as the plugin does, and prints every new reason. */
+  async function until(what, id, ok) {
+    while (Date.now() - started < DEADLINE_MS) {
+      await service.tick()
+      const task = service.get(id)
+      const last = task.evidence.at(-1)
+      const now = `${task.status}: ${last.code}${last.detail ? ` (${last.detail})` : ''}, cloud id ${short(task.cloudId)}`
+      if (now !== shown) say((shown = now))
+      if (ok(task)) return task
+      // A Claude session that could not be read once is read again, as in the plugin.
+      const over = task.status === 'failed' || (task.status === 'unknown' && task.checks?.nextAt === undefined)
+      if (over) throw new Error(`${what}: ${now}`)
+      await new Promise((r) => setTimeout(r, 2000))
+    }
+    throw new Error(`${what}: no result in time`)
+  }
+  function expect(task, ...answers) {
+    const missing = ['Linux', ...answers].filter((a) => !task.lastReply?.includes(a))
+    if (missing.length > 0) throw new Error(`the reply lacks ${missing.join(' and ')}: ${JSON.stringify(task.lastReply?.slice(0, 300))}`)
+    say(`the reply of turn ${task.replyTurn} holds Linux and ${answers.join(' and ')}, as computed here`)
+  }
+
+  try {
+    const first = question()
+    if (first.text.includes(first.answer)) throw new Error('the task text holds its own answer')
+    const { id } = await service.create({ provider, prompt: first.text, idempotencyKey: first.answer, workspace: { id: 'smoke', name: 'smoke', path: project } })
+    await service.confirm(id)
+    let task = await until('the first turn', id, (t) => t.status === 'done')
+    expect(task, first.answer)
+    const proved = ['new task']
+
+    if (values['follow-up']) {
+      const second = question(' On a last line, repeat the 12 characters that you sent in your previous reply.')
+      if (second.text.includes(first.answer)) throw new Error('the follow-up holds the first answer')
+      await service.followUp(id, second.text)
+      const next = await until('the follow-up', id, (t) => t.status === 'done' && t.turns === 2)
+      if (next.replyTurn !== 2 || next.cloudId !== task.cloudId) throw new Error('the follow-up did not stay in the same cloud task')
+      expect(next, second.answer, first.answer)
+      task = next
+      proved.push('follow-up')
+    }
+
+    if (provider === 'antigravity') {
+      // The id that can be resumed is printed when the CLI ends. Reopening sends nothing.
+      await port.type(task.terminalId, '/exit')
+      task = await until('the conversation id', id, (t) => t.cloudId !== undefined)
+      if ((await service.open(id)) !== 'resumed') throw new Error('the conversation was not reopened')
+      task = await until('the reopened conversation', id, (t) => readRun(t.runDir, Date.now()).states.some((s) => s.conversation === t.cloudId))
+      if (task.status !== 'done') throw new Error(`reopening changed the status to ${task.status}`)
+      await port.type(task.terminalId, '/exit')
+      await until('the end', id, (t) => readRun(t.runDir, Date.now()).exit !== undefined)
+      proved.push('reopen')
+    }
+    if (task.checks) say(`${task.checks.count} automatic checks`)
+    if (!task.cloudId) throw new Error('no cloud id')
+    finish('PASS', 0, `${proved.join(', ')}; cloud id ${short(task.cloudId)}`)
+  } catch (err) {
+    finish('FAIL', 1, String(err?.message ?? err))
+  } finally {
+    await port.closeAll()
     try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 500 })
+      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
     } catch (err) {
-      console.log(`note: could not remove ${dir}: ${err.code ?? err.message}`)
+      console.log(`note: could not remove ${base} (${err.code})`)
     }
   }
 }
-process.exit(exitCode)
+
+await main()

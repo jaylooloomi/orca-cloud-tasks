@@ -1,0 +1,18 @@
+// A turn whose launcher has not reported yet.
+import type { Observation } from '../core/provider'
+import type { TaskRecord } from '../core/types'
+import type { RunView } from './runs'
+
+/** A slow shell profile can delay a terminal; after this the launcher is not coming. */
+export const LAUNCH_DEADLINE_MS = 90_000
+
+/**
+ * Undefined while the launcher may still come. After the deadline the text is taken back: if that
+ * works, nothing was sent and the task failed; if the launcher took it first, the outcome is unknown.
+ */
+export function neverPickedUp(task: TaskRecord, run: RunView, now: number, withdraw: () => boolean): Observation | undefined {
+  if (task.status !== 'starting' || now - (task.startedAt ?? task.updatedAt) < LAUNCH_DEADLINE_MS) return undefined
+  return run.waiting && withdraw()
+    ? { status: 'failed', code: 'launcher_silent' }
+    : { status: 'unknown', code: 'launch_unclear' }
+}

@@ -1,186 +1,226 @@
-// The plugin's worker: wires the core TaskService to Orca and answers the panel's requests.
-// Everything that decides behaviour lives in src/core; this file only adapts Orca's API to it.
-import { statSync } from 'node:fs'
+// The plugin's worker: connects the TaskService to Orca and answers the panel. The rules are in
+// src/core; this file only adapts Orca's API to them.
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
-import { clampMaxLive } from './core/scheduler'
-import { liveCount } from './core/scheduler'
-import { ServiceError, TaskService } from './core/service'
-import { TaskStore, type KeyValue } from './core/store'
-import { MAX_PROMPT_CHARS, type ProviderId } from './core/types'
+import { isSafeCloudId } from './core/codex-jsonl'
+import { clampMaxLive, liveCount } from './core/scheduler'
+import { INVALID_ENVIRONMENT, ServiceError, TaskService, type ErrorCode, type Options } from './core/service'
+import { StorageError, TaskStore } from './core/store'
+import { plain, type ProviderId, type TaskWorkspace } from './core/types'
+import { detailOf, summaryOf } from './core/view'
+import { langOf, worker as text, type Lang } from './i18n'
+import type { Answer, WorkspaceRow } from './protocol'
+import { AntigravityProvider } from './providers/antigravity'
+import { ClaudeProvider } from './providers/claude'
+import { stopClaudeChecks } from './providers/claude-check'
 import { CodexProvider } from './providers/codex'
-import { TerminalProvider, type TerminalPort } from './providers/terminal'
+import { RunFolders } from './providers/runs'
+import type { TerminalPort } from './providers/terminal'
 
-const TICK_MS = 15_000
+const TICK_MS = 5_000
+const CLEAN_UP_MS = 60 * 60_000
+const DAY_MS = 24 * 60 * 60_000
+const STATUS_ITEM = 'tasks'
+const LOCALE_KEY = 'locale'
 
-/** Thrown back to the panel with a stable code the UI can translate. */
-function fail(err: unknown): never {
-  if (err instanceof ServiceError) {
-    throw Object.assign(new Error(err.message), { code: err.code })
-  }
-  throw err
+let stop: (() => void) | undefined
+
+export function deactivate(): void {
+  stop?.()
+  stop = undefined
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
-  const kv: KeyValue = {
-    get: async (key) => (await orca.storage.get(key)) ?? null,
-    set: (key, value) => orca.storage.set(key, value as JsonValue)
+  /** For work nobody waits for. An unhandled rejection would end the worker. */
+  const background = (what: string, work: Promise<unknown>): void => {
+    work.catch((err: unknown) => orca.log(`${what} failed: ${String((err as Error)?.message ?? err)}`))
   }
-  const store = new TaskStore(kv)
-  const folderExists = (path: string): boolean => {
-    try {
-      return statSync(path).isDirectory()
-    } catch {
-      return false
+  const store = new TaskStore({
+    get: (key) => orca.storage.get(key),
+    set: (key, value) => orca.storage.set(key, value as JsonValue),
+    delete: (key) => orca.storage.delete(key),
+    keys: () => orca.storage.keys()
+  })
+  const port: TerminalPort = {
+    create: async (input) => (await orca.host.call('terminal.create', input)).terminalId,
+    read: (terminalId, maxLines) =>
+      orca.host.call('terminal.read', { terminalId, maxLines }).then((r) => r.lines, () => undefined),
+    focus: (terminalId) => orca.host.call('terminal.focus', { terminalId }).then((r) => r.focused, () => false)
+  }
+  const options = async (): Promise<Options> => {
+    const s = await orca.settings.get()
+    const environment = typeof s.codexEnvironment === 'string' ? s.codexEnvironment.trim() : ''
+    return {
+      maxLive: clampMaxLive(s.maxLive),
+      enabled: { codex: s.codexEnabled !== false, claude: s.claudeEnabled !== false, antigravity: s.antigravityEnabled !== false },
+      environment: environment === '' ? undefined : isSafeCloudId(environment) ? environment : INVALID_ENVIRONMENT
     }
   }
-  let timer: ReturnType<typeof setInterval> | undefined
-
-  // Orca's own terminal runs the vendor CLIs; the worker only sends fixed commands (see launcher.ts).
-  const terminal: TerminalPort = {
-    create: async (input) => {
-      const r = (await orca.host.call('terminal.create', input)) as { terminalId: string }
-      return r.terminalId
-    },
-    read: async (terminalId, maxLines) => {
-      try {
-        const r = (await orca.host.call('terminal.read', { terminalId, maxLines })) as { lines: string[] }
-        return r.lines
-      } catch {
-        return undefined
-      }
-    }
-  }
-  const launchDir = join(homedir(), '.orca-cloud-tasks', 'launch')
+  const autoCheck = async (): Promise<boolean> => (await orca.settings.get('claudeAutoCheck')) !== false
+  let lang: Lang = 'en'
+  const runs = new RunFolders(join(homedir(), '.orca-cloud-tasks'))
 
   const service = new TaskService({
     store,
     providers: {
-      codex: new CodexProvider({ outputDir: join(homedir(), '.orca-cloud-tasks', 'runs') }),
-      claude: new TerminalProvider({ id: 'claude', port: terminal, dir: launchDir }),
-      antigravity: new TerminalProvider({ id: 'antigravity', port: terminal, dir: launchDir })
+      codex: new CodexProvider({ runs }),
+      claude: new ClaudeProvider({ runs, port, autoCheck }),
+      antigravity: new AntigravityProvider({ runs, port })
     },
-    maxLive: async () => clampMaxLive(await orca.settings.get('maxLive')),
-    folderExists,
+    options,
+    removeFiles: (id) => runs.removeTask(id),
     changed: () => {
-      void orca.panels.post('tasks.changed', { count: store.list().length })
+      orca.panels.post('tasks.changed', { live: liveCount(service.list()) })
+      showCount()
     },
     notify: (task, status) => {
-      void (async () => {
-        if ((await orca.settings.get('notifications')) === false) return
-        const label = { done: 'finished', failed: 'failed', needs_input: 'needs your input' }[status]
-        await orca.host.call('notifications.show', {
-          title: `Cloud Tasks: ${task.provider} ${label}`,
-          body: task.prompt.slice(0, 120)
-        })
-      })().catch(() => undefined)
+      background(
+        'notification',
+        orca.settings.get('notifications').then((on) =>
+          on === false
+            ? undefined
+            : orca.host.call('notifications.show', {
+                title: text.notice(lang, task.provider, status),
+                body: task.prompt.replace(/\s+/g, ' ').slice(0, 120)
+              })
+        )
+      )
     }
   })
 
-  /** Re-reads live tasks every few seconds; stops when none is live, so the worker can idle. */
-  const armTimer = (): void => {
-    if (timer) return
-    timer = setInterval(() => {
-      void service.tick().then((live) => {
-        if (live === 0 && timer) {
-          clearInterval(timer)
-          timer = undefined
-        }
-      })
-    }, TICK_MS)
+  const counts = (): { live: number; waiting: number; queued: number } => {
+    const tasks = service.list()
+    return {
+      live: liveCount(tasks),
+      waiting: tasks.filter((t) => t.status === 'needs_input').length,
+      queued: tasks.filter((t) => t.queued).length
+    }
+  }
+  let shown = ''
+  /** The status bar item. Having one also makes Orca keep this worker running while it is enabled. */
+  const showCount = (): void => {
+    const { live, waiting, queued } = counts()
+    const update = {
+      id: STATUS_ITEM,
+      text: text.bar(lang, live, waiting),
+      tone: waiting > 0 ? ('warning' as const) : live > 0 ? ('accent' as const) : ('neutral' as const),
+      tooltip: text.summary(lang, live, waiting, queued)
+    }
+    if (shown === JSON.stringify(update)) return
+    shown = JSON.stringify(update)
+    background('status bar', orca.host.call('statusBar.update', update))
+  }
+  orca.commands.register('cloud-tasks.status', () => {
+    const { live, waiting, queued } = counts()
+    return text.summary(lang, live, waiting, queued)
+  })
+
+  const cleanUp = async (): Promise<void> => {
+    const days = await orca.settings.get('retentionDays')
+    await service.cleanUp(Date.now() - (typeof days === 'number' && days >= 1 ? days : 7) * DAY_MS)
   }
 
-  const ready = store
-    .load()
-    .then(() => service.reconcile())
-    .then(() => {
-      if (liveCount(service.list()) > 0) armTimer()
-    })
-  service.attach()
-
-  orca.panels.handle('tasks.list', async () => {
-    await ready
-    return { tasks: service.list() as unknown as JsonValue[], maxLive: clampMaxLive(await orca.settings.get('maxLive')) }
+  const ready = store.load().then(async () => {
+    lang = langOf(await orca.storage.get(LOCALE_KEY))
+    if (store.droppedOnLoad > 0) orca.log(`${store.droppedOnLoad} stored records were not readable and were left alone`)
+    await service.reconcile()
   })
+  background('start', ready)
+  background('clean-up', ready.then(cleanUp))
+  const ticker = setInterval(() => background('look', ready.then(() => service.tick())), TICK_MS)
+  const cleaner = setInterval(() => background('clean-up', ready.then(cleanUp)), CLEAN_UP_MS)
+  stop = () => {
+    clearInterval(ticker)
+    clearInterval(cleaner)
+    stopClaudeChecks()
+  }
 
-  orca.panels.handle('tasks.create', async (input) => {
-    await ready
-    const body = (input ?? {}) as Record<string, unknown>
+  /** Orca passes only its own error codes to a panel, so failures are part of the answer. */
+  const answer = async <T extends object>(what: string, work: () => Promise<T>): Promise<Answer<T>> => {
     try {
-      const workspaceId = body.provider === 'codex' ? undefined : await focusedWorkspaceId(orca)
-      const task = await service.create({
-        provider: body.provider as ProviderId,
-        prompt: typeof body.prompt === 'string' ? body.prompt : '',
-        cwd: typeof body.cwd === 'string' ? body.cwd.trim() : undefined,
-        workspaceId,
-        idempotencyKey: typeof body.key === 'string' ? body.key : `${Date.now()}`
-      })
-      return { task: task as unknown as JsonValue }
+      await ready
+      return { ok: true, ...(await work()) }
     } catch (err) {
-      return fail(err)
+      const code: ErrorCode = err instanceof ServiceError ? err.code : err instanceof StorageError ? 'storage_failed' : 'internal'
+      if (!(err instanceof ServiceError)) orca.log(`${what} failed: ${String((err as Error)?.message ?? err)}`)
+      return { ok: false, code }
+    }
+  }
+
+  orca.panels.handle('tasks.list', async (input) => {
+    await ready
+    const wanted = langOf(input?.locale)
+    if (wanted !== lang) {
+      lang = wanted
+      background('language', orca.storage.set(LOCALE_KEY, wanted))
+      showCount()
+    }
+    const o = await options()
+    const environment = o.environment === INVALID_ENVIRONMENT ? undefined : o.environment
+    const tasks = service.list()
+    return {
+      tasks: plain(tasks.map((t) => summaryOf(t, environment))),
+      live: liveCount(tasks),
+      maxLive: o.maxLive,
+      enabled: o.enabled,
+      environment: o.environment === INVALID_ENVIRONMENT ? { state: 'invalid' as const } : environment ? { state: 'set' as const, id: environment } : { state: 'none' as const },
+      autoCheck: await autoCheck()
     }
   })
-
-  orca.panels.handle('tasks.confirm', async (input) => {
-    await ready
-    const id = idOf(input)
-    try {
-      armTimer()
-      return { task: (await service.confirm(id)) as unknown as JsonValue }
-    } catch (err) {
-      return fail(err)
-    }
-  })
-
-  orca.panels.handle('tasks.refresh', async (input) => {
-    await ready
-    try {
-      const task = await service.observe(idOf(input))
-      return { task: (task ?? null) as unknown as JsonValue }
-    } catch (err) {
-      return fail(err)
-    }
-  })
-
-  orca.panels.handle('tasks.followUp', async (input) => {
-    await ready
-    const body = (input ?? {}) as Record<string, unknown>
-    try {
-      const text = typeof body.text === 'string' ? body.text.slice(0, MAX_PROMPT_CHARS + 1) : ''
-      armTimer()
-      return { task: (await service.followUp(idOf(input), text)) as unknown as JsonValue }
-    } catch (err) {
-      return fail(err)
-    }
-  })
-
-  orca.panels.handle('tasks.forget', async (input) => {
-    await ready
-    try {
-      return (await service.forget(idOf(input))) as unknown as JsonValue
-    } catch (err) {
-      return fail(err)
-    }
-  })
-
   orca.panels.handle('tasks.get', async (input) => {
     await ready
-    return { task: (service.get(idOf(input)) ?? null) as unknown as JsonValue }
+    const task = service.get(idOf(input))
+    const { environment } = await options()
+    return { task: task ? plain(detailOf(task, environment === INVALID_ENVIRONMENT ? undefined : environment)) : null }
   })
-
+  orca.panels.handle('workspaces.list', async () => {
+    const { rows, hidden } = await localWorkspaces(orca)
+    const focused = await orca.host.call('workspace.readContext').catch(() => null)
+    const focusedId = focused?.workspaceId !== undefined && rows.some((w) => w.id === focused.workspaceId) ? focused.workspaceId : null
+    return { workspaces: rows.map(({ id, name, detail }) => ({ id, name, detail })), focusedId, hidden }
+  })
+  orca.panels.handle('tasks.create', (input) =>
+    answer('create', async () => {
+      // The folder comes from Orca, never from the panel.
+      const { rows } = await localWorkspaces(orca)
+      const row = rows.find((w) => w.id === input?.workspaceId)
+      const task = await service.create({
+        provider: input?.provider as ProviderId,
+        prompt: typeof input?.prompt === 'string' ? input.prompt : '',
+        idempotencyKey: typeof input?.key === 'string' && input.key !== '' ? input.key : globalThis.crypto.randomUUID(),
+        workspace: row && { id: row.id, name: row.name, path: row.path }
+      })
+      return { id: task.id }
+    })
+  )
+  orca.panels.handle('tasks.confirm', (input) => answer('confirm', async () => (await service.confirm(idOf(input)), {})))
+  orca.panels.handle('tasks.check', (input) => answer('check', async () => ({ seen: (await service.check(idOf(input))).seen ?? null })))
+  orca.panels.handle('tasks.followUp', (input) =>
+    answer('follow-up', async () => (await service.followUp(idOf(input), typeof input?.text === 'string' ? input.text : ''), {}))
+  )
+  orca.panels.handle('tasks.open', (input) => answer('open', async () => ({ result: await service.open(idOf(input)) })))
+  orca.panels.handle('tasks.forget', (input) => answer('remove', async () => (await service.forget(idOf(input)), {})))
 }
 
-function idOf(input: unknown): string {
-  const id = (input as { id?: unknown } | null)?.id
-  if (typeof id !== 'string' || id.length === 0 || id.length > 80) {
-    throw Object.assign(new Error('missing task id'), { code: 'invalid_input' })
+function idOf(input: { id?: unknown } | undefined): string {
+  if (typeof input?.id !== 'string') throw new ServiceError('not_found')
+  return input.id
+}
+
+type LocalWorkspace = WorkspaceRow & TaskWorkspace
+
+/** Tasks start on this computer, so workspaces on SSH hosts and inside WSL are left out and counted. */
+async function localWorkspaces(orca: OrcaWorkerApi): Promise<{ rows: LocalWorkspace[]; hidden: number }> {
+  const { workspaces } = await orca.host.call('workspace.list')
+  const local = workspaces.filter((w) => (w.hostId === null || w.hostId === 'local') && !/^[\\/]{2}wsl(\.localhost|\$)[\\/]/i.test(w.path))
+  return {
+    rows: local.map((w) => ({
+      id: w.id,
+      name: w.project && w.project !== w.name ? `${w.project} / ${w.name}` : w.name,
+      detail: w.path,
+      path: w.path
+    })),
+    hidden: workspaces.length - local.length
   }
-  return id
-}
-
-/** The focused workspace, or undefined when none is focused (terminal providers need one). */
-async function focusedWorkspaceId(orca: OrcaWorkerApi): Promise<string | undefined> {
-  const context = (await orca.host.call('workspace.readContext')) as { workspaceId?: string } | null
-  return context?.workspaceId
 }

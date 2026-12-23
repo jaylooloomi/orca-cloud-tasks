@@ -1,0 +1,203 @@
+// The two small scripts that are written into each run folder. They run outside the worker (in an
+// Orca terminal, or detached), so they are plain Node without imports from this plugin. The tests run
+// the generated files.
+//
+//   run.cjs         starts one vendor CLI for one turn, at most once, and records what happened
+//   statusline.cjs  gets Antigravity's status data and records a few fields of it
+//
+// Why a script: Orca's default Windows terminal is PowerShell 5.1, which breaks quoted arguments
+// (measured), and .cmd files hand their arguments to cmd.exe. So the terminal only gets the path of
+// run.cjs, and run.cjs hands the text to the CLI as one argument, without a shell.
+
+export const RUN_SCRIPT = String.raw`// Written by the Cloud Tasks plugin for Orca (unofficial). Starts one CLI for one task, at most once.
+'use strict'
+const { spawn } = require('child_process')
+const fs = require('fs')
+const path = require('path')
+
+const WINDOWS = process.platform === 'win32'
+const file = (name) => path.join(__dirname, name)
+const say = (text) => process.stderr.write('Cloud Tasks: ' + text + '\n')
+const note = (type, data) =>
+  fs.appendFileSync(file('events.jsonl'), JSON.stringify({ t: Date.now(), type, ...data }) + '\n', { mode: 0o600 })
+const drop = () => { try { fs.unlinkSync(file('prompt.claimed')) } catch {} }
+
+function is(kind, p) {
+  try { return fs.statSync(p)[kind]() } catch { return false }
+}
+
+function canRun(p) {
+  try { fs.accessSync(p, fs.constants.X_OK); return is('isFile', p) } catch { return false }
+}
+
+// Absolute PATH folders only: a program lying in the project folder must never be started.
+function searchPath() {
+  return (process.env.PATH || '').split(path.delimiter).map((d) => d.replace(/^"(.*)"$/, '$1')).filter((d) => path.isAbsolute(d))
+}
+
+function isNodeScript(p) {
+  if (/\.[cm]?js$/i.test(p)) return true
+  if (path.extname(p) !== '') return false
+  const fd = fs.openSync(p, 'r')
+  try {
+    const start = Buffer.alloc(80)
+    return /^#!.*\bnode\b/.test(start.toString('latin1', 0, fs.readSync(fd, start, 0, 80, 0)))
+  } finally { fs.closeSync(fd) }
+}
+
+// A .cmd file (npm, pnpm, a forwarder) names the program it starts, followed by %*. That program is
+// started directly, because cmd.exe would interpret characters in the task text.
+function shimTarget(cmdFile) {
+  let lines
+  try { lines = fs.readFileSync(cmdFile, 'utf8').slice(0, 65536).split(/\r?\n/).reverse() } catch { return undefined }
+  for (const line of lines) {
+    const word = /"([^"]+)"\s+%\*\s*$/.exec(line)
+    if (!word) continue
+    const target = path.resolve(path.dirname(cmdFile), word[1].replace(/^%~?dp0%?[\\/]*/i, ''))
+    if (target.includes('%') || !is('isFile', target)) continue
+    if (/\.(exe|com)$/i.test(target)) return { command: target, args: [] }
+    if (isNodeScript(target)) return { command: process.execPath, args: [target] }
+  }
+  return undefined
+}
+
+function resolveCli(name) {
+  const dirs = searchPath()
+  if (!WINDOWS) {
+    const found = dirs.map((d) => path.join(d, name)).find(canRun)
+    return found ? { command: found, args: [] } : { reason: 'cli_missing' }
+  }
+  // A real program anywhere on PATH is better than a shim that comes earlier.
+  for (const d of dirs) for (const ext of ['.exe', '.com']) {
+    if (is('isFile', path.join(d, name + ext))) return { command: path.join(d, name + ext), args: [] }
+  }
+  let shim
+  for (const d of dirs) for (const ext of ['.cmd', '.bat']) {
+    const p = path.join(d, name + ext)
+    if (!is('isFile', p)) continue
+    const target = shimTarget(p)
+    if (target) return target
+    shim = shim || p
+  }
+  return shim ? { reason: 'cli_shim', detail: shim } : { reason: 'cli_missing' }
+}
+
+function refuse(reason, detail, text) {
+  drop()
+  note('refused', { reason, detail })
+  say(text + ' Nothing was sent.')
+  process.exit(4)
+}
+
+function main() {
+  const spec = JSON.parse(fs.readFileSync(file('run.json'), 'utf8'))
+  let prompt
+  if (spec.prompt !== 'none') {
+    // This rename can succeed only once. If the command runs again, or the plugin has withdrawn the
+    // task, there is no prompt any more and nothing is sent.
+    try { fs.renameSync(file('prompt.txt'), file('prompt.claimed')) } catch {
+      say('this task was already started or withdrawn. Nothing was sent.')
+      process.exit(3)
+    }
+    prompt = fs.readFileSync(file('prompt.claimed'), 'utf8')
+  }
+  const cli = resolveCli(spec.cli)
+  // With the text on stdin every argument is a constant or a checked id, so a shell is safe.
+  const viaShell = cli.reason === 'cli_shim' && spec.prompt === 'stdin' && spec.args.every((a) => /^[A-Za-z0-9._-]+$/.test(a))
+  if (cli.reason === 'cli_missing') refuse('cli_missing', spec.cli, 'the "' + spec.cli + '" command was not found on PATH.')
+  if (cli.reason === 'cli_shim' && !viaShell) {
+    refuse('cli_shim', cli.detail, cli.detail + ' passes its arguments through a command shell, which is not safe for task text. Install the CLI with its own installer.')
+  }
+  if (!is('isDirectory', spec.cwd)) refuse('folder_missing', spec.cwd, 'the folder ' + spec.cwd + ' does not exist.')
+
+  // If this cannot be recorded, it throws, and nothing is sent.
+  note('launcher', { pid: process.pid, command: cli.command, args: cli.args, configDir: process.env.CLAUDE_CONFIG_DIR })
+  fs.writeFileSync(file('alive'), '', { mode: 0o600 })
+  setInterval(() => { try { const now = new Date(); fs.utimesSync(file('alive'), now, now) } catch {} }, 10000).unref()
+
+  let child
+  if (spec.prompt === 'stdin') {
+    const stdio = [fs.openSync(file('prompt.claimed'), 'r'), fs.openSync(file('out.jsonl'), 'a', 0o600), fs.openSync(file('err.txt'), 'a', 0o600)]
+    child = viaShell
+      ? spawn([spec.cli, ...spec.args].join(' '), { cwd: spec.cwd, stdio, shell: true, windowsHide: true })
+      : spawn(cli.command, [...cli.args, ...spec.args], { cwd: spec.cwd, stdio, windowsHide: true })
+  } else {
+    const args = [...cli.args, ...spec.args]
+    // One argument, as in --cloud=<text>: text that starts with a dash cannot become an option.
+    if (spec.prompt === 'argument') args.push(spec.prefix + prompt)
+    drop()
+    child = spawn(cli.command, args, { cwd: spec.cwd, stdio: 'inherit' })
+  }
+  child.on('spawn', () => note('spawned', { pid: child.pid }))
+  child.on('error', (err) => {
+    drop()
+    note('spawn_error', { code: String(err.code) })
+    say('could not start ' + spec.cli + ' (' + err.code + ').')
+    process.exit(127)
+  })
+  child.on('exit', (code, signal) => {
+    drop()
+    note('exit', { code, signal })
+    process.exit(code === null ? 1 : code)
+  })
+  // Ctrl+C belongs to the CLI, which shares this terminal. A closed terminal is recorded and passed on.
+  process.on('SIGINT', () => {})
+  for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => {
+    note('closed', { signal })
+    try { child.kill(signal) } catch {}
+  })
+}
+
+try { main() } catch (err) {
+  drop()
+  try { note('spawn_error', { code: String(err && err.code || 'error') }) } catch {}
+  say('could not start the task (' + (err && err.code || err) + ').')
+  process.exit(5)
+}
+`
+
+export const STATUSLINE_SCRIPT = String.raw`// Written by the Cloud Tasks plugin for Orca (unofficial). Antigravity runs this with its status data on
+// stdin, in this session only. The data also holds your e-mail address and folders: only the fields
+// named here are kept.
+'use strict'
+const fs = require('fs')
+const path = require('path')
+const file = path.join(__dirname, 'events.jsonl')
+const started = Math.round(Date.now() - process.uptime() * 1000)
+const word = (v) => (typeof v === 'string' && /^[\w.-]{1,64}$/.test(v) ? v : undefined)
+const count = (v) => (Number.isInteger(v) && v > 0 ? v : undefined)
+
+function lastLine() {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const size = fs.fstatSync(fd).size
+    const tail = Buffer.alloc(Math.min(size, 2048))
+    fs.readSync(fd, tail, 0, tail.length, size - tail.length)
+    return tail.toString('utf8').trimEnd().split('\n').pop()
+  } finally { fs.closeSync(fd) }
+}
+
+let text = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (d) => { if (text.length < 1000000) text += d })
+process.stdin.on('end', () => {
+  let p
+  try { p = JSON.parse(text) } catch { return }
+  const agents = Array.isArray(p.subagents) ? p.subagents.slice(0, 20).map((a) => word(a && a.status)).filter(Boolean) : []
+  const row = {
+    type: 'state',
+    state: word(p.agent_state) || 'unnamed',
+    conversation: word(p.conversation_id),
+    confirm: p.tool_confirmation_pending === true || undefined,
+    pending: count(p.pending_input_count),
+    tasks: count(p.task_count),
+    agents: agents.length ? agents : undefined
+  }
+  // The CLI calls this again and again while nothing changes; only changes are worth a line.
+  try {
+    const { t, s, ...last } = JSON.parse(lastLine())
+    if (JSON.stringify(last) === JSON.stringify(row)) return
+  } catch {}
+  try { fs.appendFileSync(file, JSON.stringify({ t: Date.now(), s: started, ...row }) + '\n', { mode: 0o600 }) } catch {}
+})
+`

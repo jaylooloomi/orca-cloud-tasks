@@ -1,16 +1,45 @@
-// The panel <-> worker contract, declared once. Both src/panel.tsx and src/worker.ts read it.
-export {}
+// The panel <-> worker contract, declared once. Both src/panel.tsx and src/worker.ts include it.
+// Failures are answers, not exceptions: Orca passes only its own error codes on to a panel.
+import type { OpenResult } from './core/provider'
+import type { ErrorCode } from './core/service'
+import type { Reason } from './core/state'
+import type { ProviderId } from './core/types'
+import type { TaskDetail, TaskSummary } from './core/view'
 
-export const PROVIDER_IDS = ['codex', 'claude', 'antigravity'] as const
-export type ProviderId = (typeof PROVIDER_IDS)[number]
+export interface PanelState {
+  tasks: TaskSummary[]
+  live: number
+  maxLive: number
+  enabled: Record<ProviderId, boolean>
+  /** Codex environment setting: an id, or why there is none. Without one Codex cannot change files. */
+  environment: { state: 'none' | 'invalid' | 'set'; id?: string }
+  autoCheck: boolean
+}
+
+export interface WorkspaceRow {
+  id: string
+  name: string
+  detail: string
+}
+
+export type Answer<T extends object = object> = ({ ok: true } & T) | { ok: false; code: ErrorCode }
 
 declare module 'orca' {
   interface PluginRequests {
-    /** Every task record, newest first. */
-    'tasks.list': { output: { tasks: unknown[]; maxLive: number } }
+    /** `locale` is Orca's language: the worker cannot read it and uses it for notifications. */
+    'tasks.list': { input: { locale: string }; output: PanelState }
+    'tasks.get': { input: { id: string }; output: { task: TaskDetail | null } }
+    'tasks.create': { input: { provider: string; prompt: string; workspaceId: string; key: string }; output: Answer<{ id: string }> }
+    'tasks.confirm': { input: { id: string }; output: Answer }
+    'tasks.check': { input: { id: string }; output: Answer<{ seen: Reason | null }> }
+    'tasks.followUp': { input: { id: string; text: string }; output: Answer }
+    'tasks.open': { input: { id: string }; output: Answer<{ result: OpenResult }> }
+    'tasks.forget': { input: { id: string }; output: Answer }
+    /** Workspaces on this computer. `hidden` counts the ones on SSH hosts or in WSL. */
+    'workspaces.list': { output: { workspaces: WorkspaceRow[]; focusedId: string | null; hidden: number } }
   }
   interface PluginPanelEvents {
-    /** Posted after any task changes, so the panel re-reads instead of polling. */
-    'tasks.changed': { count: number }
+    /** Posted after any task changes, so the panel reads again instead of polling. */
+    'tasks.changed': { live: number }
   }
 }

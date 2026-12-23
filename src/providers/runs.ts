@@ -1,0 +1,246 @@
+// Run folders: one per turn, under ~/.orca-cloud-tasks/runs. A folder holds the launcher, the task
+// text until the launcher takes it, what the launcher recorded, and the output. Everything a status
+// is based on is in there, so a restarted worker sees exactly what the old one saw.
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs'
+import { isAbsolute, join } from 'node:path'
+import type { AgyState } from '../core/agy-state'
+import { LaunchError } from '../core/provider'
+import { REASONS, type ReasonCode } from '../core/types'
+import { RUN_SCRIPT } from './scripts'
+
+/** What run.cjs starts. `args` never hold task text. */
+export interface RunSpec {
+  cli: 'codex' | 'claude' | 'agy'
+  args: readonly string[]
+  /** How the CLI gets the text: on stdin, as `<prefix><text>` in one argument, or not at all. */
+  prompt: 'stdin' | 'argument' | 'none'
+  prefix?: string
+  cwd: string
+}
+
+export interface RunView {
+  /** The launcher has not taken the text yet. */
+  waiting: boolean
+  launcher?: { command: string; args: string[]; configDir?: string }
+  /** The launcher ended before the CLI started. The text did not leave this computer. */
+  notStarted?: { code: ReasonCode; detail?: string }
+  /** The CLI ended. `code` is null when a signal ended it. */
+  exit?: { at: number; code: number | null }
+  /** When the launcher was last known to run, if it is gone without recording an exit. */
+  goneAt?: number
+  alive: boolean
+  states: AgyState[]
+}
+
+const TASK_ID = /^[A-Za-z0-9-]{1,64}$/
+/** What follows the task id in the name of a run folder. */
+const TURN = /^-\d{1,4}(-r[a-z0-9]{1,16})?$/
+/** The launcher marks itself alive every 10 s. The margin allows for a computer that slept. */
+const STALE_MS = 5 * 60_000
+const MAX_EVENTS_BYTES = 1024 * 1024
+const PRIVATE_DIR = { recursive: true, mode: 0o700 } as const
+
+export class RunFolders {
+  readonly runs: string
+  /** An empty folder: Antigravity and the Claude check start here, never in a project. */
+  readonly neutral: string
+
+  constructor(readonly base: string) {
+    this.runs = join(base, 'runs')
+    this.neutral = join(base, 'empty')
+  }
+
+  pathOf(taskId: string, turn: number, resume?: string): string {
+    const suffix = `-${turn}${resume ? `-r${resume}` : ''}`
+    if (!TASK_ID.test(taskId) || !TURN.test(suffix)) throw new Error('unexpected run folder name')
+    return join(this.runs, taskId + suffix)
+  }
+
+  ensureNeutral(): string {
+    mkdirSync(this.neutral, PRIVATE_DIR)
+    return this.neutral
+  }
+
+  /** Creates the folder with everything the launcher needs. Refuses to reuse an existing one. */
+  create(dir: string, spec: RunSpec, prompt?: string, files: Record<string, string> = {}): string {
+    mkdirSync(this.runs, PRIVATE_DIR)
+    mkdirSync(dir, { mode: 0o700 })
+    const write = (name: string, text: string): void =>
+      writeFileSync(join(dir, name), text, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+    write('run.cjs', RUN_SCRIPT)
+    write('run.json', JSON.stringify(spec))
+    for (const [name, text] of Object.entries(files)) write(name, text)
+    if (prompt !== undefined) write('prompt.txt', prompt)
+    return join(dir, 'run.cjs')
+  }
+
+  /**
+   * Takes the text back. The launcher takes it with the same rename, so only one side can win: true
+   * proves that no CLI got the text and none will.
+   */
+  withdraw(dir: string | undefined): boolean {
+    if (dir === undefined) return false
+    try {
+      renameSync(join(dir, 'prompt.txt'), join(dir, 'prompt.withdrawn'))
+    } catch {
+      // No folder means that it was never created, so there was nothing to take either.
+      return !existsSync(dir)
+    }
+    unlinkQuietly(join(dir, 'prompt.withdrawn'))
+    return true
+  }
+
+  /**
+   * Deletes the folders of one task, for all its turns. False when one is left, because its launcher
+   * still runs or Windows keeps a file that is in use.
+   *
+   * There is deliberately no "delete what no task uses": another copy of the plugin (a development
+   * load, or `orca plugin check`) has its own storage and shares this folder.
+   */
+  removeTask(taskId: string): boolean {
+    if (!TASK_ID.test(taskId) || !existsSync(this.runs)) return true
+    let clean = true
+    for (const name of readdirSync(this.runs)) {
+      if (!name.startsWith(taskId) || !TURN.test(name.slice(taskId.length))) continue
+      const dir = join(this.runs, name)
+      try {
+        // A link is never followed.
+        if (!lstatSync(dir).isDirectory() || readRun(dir, Date.now()).alive) clean = false
+        else rmSync(dir, { recursive: true, force: true, maxRetries: 2 })
+      } catch {
+        clean = false
+      }
+    }
+    return clean
+  }
+}
+
+/** Reads what the launcher and the status recorder wrote. A line that is cut short is skipped. */
+export function readRun(dir: string | undefined, now: number): RunView {
+  const view: RunView = { waiting: false, alive: false, states: [] }
+  if (dir === undefined) return view
+  view.waiting = existsSync(join(dir, 'prompt.txt'))
+  const { head, tail } = readEnds(join(dir, 'events.jsonl'), MAX_EVENTS_BYTES / 4, MAX_EVENTS_BYTES)
+  let pid: number | undefined
+  for (const line of `${head}\n${tail}`.split('\n')) {
+    let e: Record<string, unknown>
+    try {
+      e = JSON.parse(line) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    if (typeof e !== 'object' || e === null) continue
+    const detail = typeof e.detail === 'string' ? e.detail : undefined
+    if (e.type === 'state' && typeof e.s === 'number' && typeof e.state === 'string') {
+      view.states.push(e as unknown as AgyState)
+    } else if (e.type === 'refused') {
+      const code = (REASONS as readonly unknown[]).includes(e.reason) ? (e.reason as ReasonCode) : 'launch_failed'
+      view.notStarted = { code, detail }
+    } else if (e.type === 'spawn_error') {
+      view.notStarted = { code: 'cli_start_failed', detail: String(e.code) }
+    } else if (e.type === 'launcher' && typeof e.command === 'string') {
+      // A resumed conversation can be started again from its terminal; the newest start counts.
+      view.exit = undefined
+      view.notStarted = undefined
+      view.launcher = {
+        command: e.command,
+        args: Array.isArray(e.args) ? e.args.filter((a): a is string => typeof a === 'string') : [],
+        ...(typeof e.configDir === 'string' ? { configDir: e.configDir } : {})
+      }
+      pid = typeof e.pid === 'number' ? e.pid : undefined
+    } else if (e.type === 'exit' && typeof e.t === 'number') {
+      view.exit = { at: e.t, code: typeof e.code === 'number' ? e.code : null }
+    }
+  }
+  if (pid !== undefined && !view.exit && !view.notStarted) {
+    const seen = modifiedAt(join(dir, 'alive'))
+    // The process id alone is not enough: Windows gives it to another program soon.
+    view.alive = isRunning(pid) && (seen === undefined || now - seen < STALE_MS)
+    if (!view.alive) view.goneAt = seen ?? now
+  }
+  return view
+}
+
+/** The start and the end of a file; `tail` is empty when `head` is all of it. */
+export function readEnds(file: string, headBytes: number, tailBytes: number): { head: string; tail: string } {
+  let fd: number
+  try {
+    fd = openSync(file, 'r')
+  } catch {
+    return { head: '', tail: '' }
+  }
+  try {
+    const size = fstatSync(fd).size
+    const part = (from: number, length: number): string => {
+      const buf = Buffer.alloc(length)
+      return buf.toString('utf8', 0, readSync(fd, buf, 0, length, from))
+    }
+    if (size <= headBytes + tailBytes) return { head: part(0, size), tail: '' }
+    return { head: part(0, headBytes), tail: part(size - tailBytes, tailBytes) }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** The one line a terminal runs. It holds the launcher's path and nothing else. */
+export function terminalCommand(script: string, platform: NodeJS.Platform = process.platform): string {
+  return `node ${quotePath(script, platform)}`
+}
+
+/**
+ * Quotes a path so that it means the same in every shell Orca may use. On Windows that is double
+ * quotes and forward slashes (PowerShell, cmd.exe, Git Bash); a path that one of them would still
+ * interpret is refused.
+ */
+export function quotePath(path: string, platform: NodeJS.Platform = process.platform): string {
+  const unsafe = platform === 'win32' ? /["`$%&^|<>!;\r\n\0]/ : /[\r\n\0]/
+  if (unsafe.test(path)) throw new LaunchError({ code: 'unsafe_path', detail: path })
+  return platform === 'win32' ? `"${path.replace(/\\/g, '/')}"` : `'${path.replace(/'/g, `'\\''`)}'`
+}
+
+export function isFolder(path: string): boolean {
+  try {
+    return isAbsolute(path) && statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+function modifiedAt(file: string): number | undefined {
+  try {
+    return statSync(file).mtimeMs
+  } catch {
+    return undefined
+  }
+}
+
+function unlinkQuietly(file: string): void {
+  try {
+    unlinkSync(file)
+  } catch {
+    // Removed with the folder later.
+  }
+}

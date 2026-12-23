@@ -1,0 +1,276 @@
+// The generated scripts, run as files with fake CLIs. Nothing here needs a network or an account.
+import assert from 'node:assert/strict'
+import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { describe, it } from 'node:test'
+import { FakeTerminals, npmShim, tempDir, until, WINDOWS, world, type World } from './fixtures/kit'
+import { quotePath, readRun, RunFolders, terminalCommand, type RunSpec } from './runs'
+import { STATUSLINE_SCRIPT } from './scripts'
+
+const TRICKY = `He said "hi" \`tick\` $(date) %PATH% ^& | < > ! 你好 it's\nline2 \\" \\\\ end\\`
+
+function prepare(prompt: string | undefined, spec: Partial<RunSpec> = {}, base = tempDir()) {
+  const runs = new RunFolders(base)
+  const dir = runs.pathOf('task', 1)
+  const script = runs.create(dir, { cli: 'claude', args: [], prompt: 'argument', prefix: '--cloud=', cwd: base, ...spec }, prompt)
+  return { runs, dir, script, view: () => readRun(dir, Date.now()) }
+}
+const start = (script: string, w: World, env: NodeJS.ProcessEnv = w.env): SpawnSyncReturns<string> =>
+  spawnSync(process.execPath, [script], { env, encoding: 'utf8' })
+
+describe('the launcher', () => {
+  it('hands the text over as one argument, character for character', () => {
+    const w = world()
+    for (const prompt of [TRICKY, '--dangerously-skip-permissions', '-p', '--help']) {
+      const { script, dir, view } = prepare(prompt, {}, tempDir())
+      const r = start(script, w)
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(w.calls().at(-1)!.args, [`--cloud=${prompt}`])
+      assert.deepEqual(readdirSync(dir).sort(), ['alive', 'events.jsonl', 'run.cjs', 'run.json'], 'the text is gone')
+      if (prompt.length > 10) assert.equal(readFileSync(join(dir, 'events.jsonl'), 'utf8').includes(prompt), false)
+      assert.equal(view().exit?.code, 0)
+    }
+  })
+
+  it('hands the text over on stdin, so that it is on no command line', () => {
+    const w = world()
+    const { script, dir } = prepare(TRICKY, { cli: 'codex', args: ['exec', '--cloud', '--json', '-'], prompt: 'stdin' })
+    assert.equal(start(script, w).status, 0)
+    assert.equal(w.calls()[0]!.stdin, TRICKY)
+    assert.deepEqual(w.calls()[0]!.args, ['exec', '--cloud', '--json', '-'])
+    assert.match(readFileSync(join(dir, 'out.jsonl'), 'utf8'), /turn\.completed/)
+  })
+
+  it('sends at most once, also when its command runs again or twice at the same time', async () => {
+    const w = world()
+    const { script, view } = prepare('once')
+    const runs = await Promise.all(
+      Array.from({ length: 4 }, () => new Promise((r) => spawn(process.execPath, [script], { env: w.env, stdio: 'ignore' }).on('exit', r)))
+    )
+    assert.deepEqual(runs.sort(), [0, 3, 3, 3])
+    const again = start(script, w)
+    assert.equal(again.status, 3)
+    assert.match(again.stderr, /already started or withdrawn. Nothing was sent/)
+    assert.equal(w.calls().length, 1)
+    assert.equal(view().exit?.code, 0, 'the record of the first run is unchanged')
+  })
+
+  it('sends nothing after the text was taken back', () => {
+    const w = world()
+    const { runs, script, dir } = prepare('x')
+    assert.equal(runs.withdraw(dir), true)
+    assert.equal(start(script, w).status, 3)
+    assert.equal(runs.withdraw(dir), false, 'only once')
+    assert.deepEqual(w.calls(), [])
+  })
+
+  it('and the text cannot be taken back after it was sent', () => {
+    const { runs, script, dir } = prepare('x')
+    start(script, world())
+    assert.equal(runs.withdraw(dir), false)
+  })
+
+  it('refuses when the CLI or the folder is missing, and leaves no text behind', () => {
+    const w = world([])
+    const missing = prepare('x')
+    assert.equal(start(missing.script, w).status, 4)
+    assert.equal(missing.view().notStarted?.code, 'cli_missing')
+    assert.equal(existsSync(join(missing.dir, 'prompt.claimed')), false)
+    const nowhere = prepare('x', { cwd: join(tempDir(), 'gone') })
+    assert.equal(start(nowhere.script, world()).status, 4)
+    assert.equal(nowhere.view().notStarted?.code, 'folder_missing')
+  })
+
+  it('never starts a program that lies in the project folder', () => {
+    const w = world([])
+    const project = tempDir()
+    for (const name of ['claude', 'claude.exe', 'claude.cmd', 'claude.bat']) writeFileSync(join(project, name), 'planted', { mode: 0o755 })
+    const { script, view } = prepare('x', { cwd: project })
+    const env = { ...w.env, PATH: `.${WINDOWS ? ';' : ':'}${w.env.PATH}` }
+    const r = spawnSync(process.execPath, [script], { env, cwd: project, encoding: 'utf8' })
+    assert.equal(r.status, 4, r.stderr)
+    assert.equal(view().notStarted?.code, 'cli_missing')
+  })
+
+  it('records an exit code, and a CLI that was ended', async () => {
+    const w = world()
+    w.set('claude', { mode: 'no-session' })
+    const failed = prepare('x')
+    assert.equal(start(failed.script, w).status, 1)
+    assert.equal(failed.view().exit?.code, 1)
+
+    w.set('claude', { mode: 'trust' })
+    const killed = prepare('x')
+    const child = spawn(process.execPath, [killed.script], { env: w.env, stdio: 'ignore' })
+    await until(() => killed.view().alive, 'the launcher')
+    child.kill('SIGKILL')
+    await until(() => !killed.view().alive, 'the end')
+    assert.equal(killed.view().exit, undefined)
+    assert.ok(killed.view().goneAt)
+    w.signal('go')
+  })
+})
+
+describe('finding the CLI on Windows', { skip: WINDOWS ? false : 'Windows only' }, () => {
+  const put = (dir: string, name: string, text: string): string => {
+    mkdirSync(dirname(join(dir, name)), { recursive: true })
+    writeFileSync(join(dir, name), text)
+    return join(dir, name)
+  }
+  const fake = (name = 'claude') => `process.env.FAKE_NAME='${name}';require(${JSON.stringify(join(import.meta.dirname, 'fixtures', 'fake-cli.cjs'))})`
+
+  it('follows npm, pnpm and forwarding .cmd files to the program itself', () => {
+    const shims: Record<string, (dir: string) => string> = {
+      npm: () => npmShim('pkg\\cli.js'),
+      pnpm: () => '@SETLOCAL\r\n@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\pkg\\cli.js" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  "%~dp0\\pkg\\cli.js" %*\r\n)\r\n',
+      forwarder: (dir) => `@"${dir}\\pkg\\cli.js" %*\r\n`,
+      'no extension': () => '@node "%~dp0\\pkg\\cli" %*\r\n'
+    }
+    for (const [kind, shim] of Object.entries(shims)) {
+      const w = world([])
+      put(w.bin, kind === 'no extension' ? 'pkg/cli' : 'pkg/cli.js', `#!/usr/bin/env node\n${fake()}`)
+      put(w.bin, 'claude.cmd', shim(w.bin))
+      const { script } = prepare(TRICKY)
+      const r = start(script, w)
+      assert.equal(r.status, 0, `${kind}: ${r.stderr}`)
+      assert.deepEqual(w.calls().at(-1)?.args, [`--cloud=${TRICKY}`], kind)
+    }
+  })
+
+  it('prefers a real program later on PATH to a shim', () => {
+    const w = world(['claude'])
+    const native = tempDir()
+    // node.exe stands for the vendor's program: with "--cloud=x" it ends with an error of its own.
+    writeFileSync(join(native, 'claude.exe'), readFileSync(process.execPath))
+    const { script, view } = prepare('x')
+    start(script, w, { ...w.env, PATH: `${w.env.PATH};${native}` })
+    assert.equal(view().launcher?.command, join(native, 'claude.exe'))
+    assert.deepEqual(w.calls(), [])
+  })
+
+  it('refuses a shim that needs a shell for task text, and uses it for Codex, whose arguments are constants', () => {
+    const w = world([])
+    put(w.bin, 'codex-impl.cjs', fake('codex'))
+    put(w.bin, 'volta.cmd', '@node "%~dp0codex-impl.cjs" %3 %4 %5 %6 %7 %8 %9\r\n')
+    for (const name of ['claude', 'codex']) put(w.bin, `${name}.cmd`, '@echo off\r\nvolta run %~n0 %*\r\n')
+    const claude = prepare('x & calc')
+    assert.equal(start(claude.script, w).status, 4)
+    assert.deepEqual(claude.view().notStarted, { code: 'cli_shim', detail: join(w.bin, 'claude.cmd') })
+    const codex = prepare(TRICKY, { cli: 'codex', args: ['exec', '--cloud', '--json', '-'], prompt: 'stdin' })
+    const r = start(codex.script, w)
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(w.calls('codex')[0]?.stdin, TRICKY)
+    const unsafe = prepare('x', { cli: 'codex', args: ['exec', '--env', 'a&calc', '-'], prompt: 'stdin' })
+    assert.equal(start(unsafe.script, w).status, 4, 'an argument that a shell would read')
+  })
+})
+
+describe('the terminal command', () => {
+  it('holds one path and works in the shells that Orca can use', () => {
+    const w = world()
+    const shells: Array<[string, string[]]> = WINDOWS
+      ? [[join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command']], ['cmd.exe', ['/d', '/s', '/c']]]
+      : [['/bin/sh', ['-c']]]
+    for (const [shell, args] of shells) {
+      const { script } = prepare(TRICKY, {}, tempDir("cts it's 你好 "))
+      const command = terminalCommand(script)
+      assert.equal(command.includes('tick'), false)
+      const before = w.calls().length
+      const all = shell === 'cmd.exe' ? [...args, `"${command}"`] : [...args, command]
+      const r = spawnSync(shell, all, { env: w.env, encoding: 'utf8', windowsVerbatimArguments: shell === 'cmd.exe' })
+      assert.equal(w.calls().length, before + 1, `${shell}: ${r.stderr}`)
+      assert.deepEqual(w.calls().at(-1)!.args, [`--cloud=${TRICKY}`], shell)
+    }
+  })
+
+  it('is refused for a path that a shell would still interpret', () => {
+    for (const bad of ['C:\\a"b', 'C:\\a`b', 'C:\\a$b', 'C:\\a%b%', 'C:\\a&b', 'C:\\a!b', 'C:\\a\nb']) {
+      assert.throws(() => quotePath(bad, 'win32'), { name: 'Error' }, bad)
+    }
+    assert.throws(() => quotePath('/a\nb', 'linux'))
+    assert.equal(quotePath("/a'b $x", 'linux'), `'/a'\\''b $x'`)
+    assert.equal(quotePath("C:\\it's\\b", 'win32'), `"C:/it's/b"`)
+  })
+})
+
+describe('run folders', () => {
+  it('are private and never reused', () => {
+    const { runs, dir } = prepare('x')
+    if (!WINDOWS) {
+      const mode = (p: string) => (spawnSync('sh', ['-c', `ls -ld "${p}"`], { encoding: 'utf8' }).stdout.slice(0, 10))
+      assert.equal(mode(dir), 'drwx------')
+      assert.equal(mode(join(dir, 'prompt.txt')), '-rw-------')
+    }
+    assert.throws(() => runs.create(dir, { cli: 'claude', args: [], prompt: 'none', cwd: dir }), /EEXIST/)
+    assert.throws(() => runs.pathOf('../x', 1))
+  })
+
+  it('are deleted for one task, with all its turns, and for no other', () => {
+    const base = tempDir()
+    const runs = new RunFolders(base)
+    const make = (id: string, turn: number, resume?: string): void => {
+      runs.create(runs.pathOf(id, turn, resume), { cli: 'claude', args: [], prompt: 'none', cwd: base })
+    }
+    assert.equal(runs.removeTask('a'), true, 'nothing there yet')
+    make('a', 1)
+    make('a', 2)
+    make('a', 2, 'k3')
+    make('ab', 1)
+    make('a-b', 1)
+    const outside = tempDir()
+    writeFileSync(join(outside, 'keep.txt'), 'x')
+    // A link is not a run folder, whatever its name is.
+    symlinkSync(outside, join(runs.runs, 'a-3'), 'junction')
+    for (const name of ['a-x', 'a-1 copy', 'something else']) mkdirSync(join(runs.runs, name))
+    for (const id of ['', '..', '.', '*', '../runs']) runs.removeTask(id)
+    assert.equal(runs.removeTask('a'), false, 'the link is left')
+    assert.deepEqual(readdirSync(runs.runs).sort(), ['a-1 copy', 'a-3', 'a-b-1', 'a-x', 'ab-1', 'something else'])
+    assert.ok(existsSync(join(outside, 'keep.txt')))
+  })
+
+  it('are kept while their launcher runs', async () => {
+    const w = world()
+    w.set('claude', { mode: 'trust' })
+    const { runs, script, view } = prepare('x')
+    const terminals = new FakeTerminals(w.env)
+    await terminals.create({ workspaceId: 'w', title: 't', command: terminalCommand(script) })
+    await until(() => view().alive, 'the launcher')
+    assert.equal(runs.removeTask('task'), false)
+    assert.equal(view().alive, true, 'its records are still there')
+    w.signal('go')
+    await until(() => runs.removeTask('task'), 'the end')
+    assert.deepEqual(readdirSync(runs.runs), [])
+  })
+})
+
+describe('the status recorder', () => {
+  const run = (dir: string, data: unknown): SpawnSyncReturns<string> =>
+    spawnSync(process.execPath, [join(dir, 'statusline.cjs')], { input: typeof data === 'string' ? data : JSON.stringify(data), encoding: 'utf8' })
+  const recorder = (): string => {
+    const dir = tempDir()
+    writeFileSync(join(dir, 'statusline.cjs'), STATUSLINE_SCRIPT)
+    return dir
+  }
+
+  it('keeps only the named fields, without e-mail address, folders or titles', () => {
+    const dir = recorder()
+    const r = run(dir, {
+      agent_state: 'working', conversation_id: 'c1', email: 'person@example.com', cwd: '/home/<user>/x', conversation_title: 'secret title',
+      tool_confirmation_pending: true, pending_input_count: 2, task_count: 0, subagents: [{ name: 'secret', status: 'running' }], quota: { a: 1 }
+    })
+    assert.equal(r.stdout, '', 'the default status line stays as it is')
+    const { t, s, ...row } = JSON.parse(readFileSync(join(dir, 'events.jsonl'), 'utf8')) as Record<string, unknown>
+    assert.deepEqual(row, { type: 'state', state: 'working', conversation: 'c1', confirm: true, pending: 2, agents: ['running'] })
+    assert.ok(Number(s) <= Number(t))
+  })
+
+  it('writes a line only when something changed, and survives bad data', () => {
+    const dir = recorder()
+    const send = (...states: string[]) => states.forEach((agent_state) => run(dir, { agent_state, conversation_id: 'c1' }))
+    send('working', 'working', 'idle', 'idle', 'working')
+    run(dir, 'not json')
+    run(dir, { agent_state: 'x y\nz' })
+    assert.deepEqual(readRun(dir, Date.now()).states.map((r) => r.state), ['working', 'idle', 'working', 'unnamed'])
+  })
+})

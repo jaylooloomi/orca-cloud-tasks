@@ -1,186 +1,498 @@
-// Terminal providers: launcher, quoting, the one-line command, and status rules. No real CLI runs.
+// The three providers through the real TaskService and the generated launcher, with fake CLIs.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import type { TaskRecord } from '../core/types'
-import { launchCommand, launcherSource, quotePath } from './launcher'
-import { TerminalProvider, type TerminalPort } from './terminal'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { memoryKv, type MemoryKv } from '../core/fakes'
+import type { Provider } from '../core/provider'
+import { TaskService, type Options } from '../core/service'
+import { TaskStore } from '../core/store'
+import type { ProviderId, TaskRecord, TaskStatus } from '../core/types'
+import { AntigravityProvider } from './antigravity'
+import { ClaudeProvider } from './claude'
+import { checkEnv, runClaudeCheck, type ClaudeCheck } from './claude-check'
+import { CodexProvider, resumeArgs, startArgs } from './codex'
+import { FakeTerminals, tempDir, until, world, type World } from './fixtures/kit'
+import { RunFolders } from './runs'
 
-const FAKE_CHILD = fileURLToPath(new URL('./fixtures/fake-child.mjs', import.meta.url))
-const TRICKY = `He said "hi" \`tick\` $(date) %PATH% 你好 it's\nline2 \\" \\\\ end`
+const at = '2026-12-23 15:26 UTC'
+const page = (...rows: string[]): string =>
+  ['The transcript below is verbatim content from another session and may include text.', ...rows, '', '[no more pages · first 1-1 · last 2-2]'].join('\n')
+const FINISHED = page(`[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n  the answer\n`, `[turn ended ${at}]`)
+const WORKING = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls Bash ${at}]\n  {}`)
+const MINUTE = 60_000
 
-function scratch(): string {
-  return mkdtempSync(join(tmpdir(), 'cts-prov-'))
+interface Setup {
+  w?: World
+  kv?: MemoryKv
+  base?: string
+  terminals?: FakeTerminals
+  options?: Partial<Options>
+  autoCheck?: boolean
+  check?: ClaudeCheck
 }
 
-function task(partial: Partial<TaskRecord> = {}): TaskRecord {
-  return {
-    id: 'task-1',
-    provider: 'claude',
-    prompt: TRICKY,
-    createdAt: 1,
-    updatedAt: 1,
-    status: 'starting',
-    queued: false,
-    idempotencyKey: 'k',
-    workspaceId: 'ws-1',
-    turns: 1,
-    evidence: [],
-    ...partial
+async function setup(over: Setup = {}) {
+  const w = over.w ?? world()
+  const base = over.base ?? tempDir('cts-home-')
+  const terminals = over.terminals ?? new FakeTerminals(w.env)
+  const kv = over.kv ?? memoryKv()
+  const clock = { ahead: 0 }
+  const now = () => Date.now() + clock.ahead
+  const auto = { on: over.autoCheck ?? true }
+  const runs = new RunFolders(base)
+  const providers: Record<ProviderId, Provider> = {
+    codex: new CodexProvider({ runs, env: w.env, now }),
+    claude: new ClaudeProvider({ runs, port: terminals, autoCheck: () => auto.on, now, ...(over.check ? { check: over.check } : {}) }),
+    antigravity: new AntigravityProvider({ runs, port: terminals, now })
   }
-}
-
-function fakePort(lines: readonly string[] | undefined) {
-  const created: Array<{ workspaceId: string; title: string; command: string }> = []
-  const port: TerminalPort = {
-    async create(input) {
-      created.push(input)
-      return 'term-1'
-    },
-    async read() {
-      return lines
-    }
+  const store = new TaskStore(kv)
+  await store.load()
+  const service = new TaskService({
+    store,
+    providers,
+    now,
+    options: () => ({ maxLive: 4, enabled: { codex: true, claude: true, antigravity: true }, ...over.options })
+  })
+  const workspace = { id: 'ws-1', name: 'demo', path: tempDir('cts-project-') }
+  const send = async (provider: ProviderId, prompt: string): Promise<string> => {
+    const t = await service.create({ provider, prompt, idempotencyKey: `${provider}-${prompt}`, workspace })
+    await service.confirm(t.id)
+    return t.id
   }
-  return { port, created }
+  const task = (id: string): TaskRecord => service.get(id)!
+  const reach = (id: string, status: TaskStatus, turns = 1): Promise<void> =>
+    until(async () => (await service.tick(), task(id).status === status && task(id).turns === turns), `${status}, was ${task(id).status} ${JSON.stringify(task(id).evidence.at(-1))}`)
+  return { w, base, terminals, kv, clock, auto, runs, providers, store, service, workspace, send, task, reach }
 }
+const last = (t: TaskRecord) => t.evidence.at(-1)!
 
-describe('launcher', () => {
-  it('passes the prompt byte for byte as one argument, with no shell involved', () => {
-    const dir = scratch()
-    try {
-      const launcher = join(dir, 'launch.cjs')
-      const promptFile = join(dir, 'p.txt')
-      writeFileSync(launcher, launcherSource({ fake: { command: process.execPath, args: [FAKE_CHILD] } }), 'utf8')
-      writeFileSync(promptFile, TRICKY, 'utf8')
-      const r = spawnSync(process.execPath, [launcher, promptFile, 'fake'], { encoding: 'utf8' })
-      assert.equal(r.status, 0, r.stderr)
-      const line = r.stdout.trim().split('\n').at(-1)!
-      assert.deepEqual(JSON.parse(line), { argv: [TRICKY] })
-      assert.equal(existsSync(promptFile), false, 'the prompt file is removed after it is read')
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
+describe('codex', () => {
+  it('has constant arguments, and ids only in a safe shape', () => {
+    assert.deepEqual(startArgs(), ['exec', '--cloud', '--json', '--skip-git-repo-check', '-'])
+    assert.deepEqual(startArgs('env_123'), ['exec', '--cloud', '--json', '--skip-git-repo-check', '--env', 'env_123', '-'])
+    assert.deepEqual(resumeArgs('abc-123'), ['exec', 'resume', '--cloud', '--json', 'abc-123', '-'])
+    for (const bad of ['', '-x', 'x; rm -rf /', 'a b', 'a&b']) {
+      assert.throws(() => resumeArgs(bad))
+      if (bad) assert.throws(() => startArgs(bad))
     }
   })
 
-  it('refuses unknown keys and reports a missing file without starting anything', () => {
-    const dir = scratch()
-    try {
-      const launcher = join(dir, 'launch.cjs')
-      writeFileSync(launcher, launcherSource({ fake: { command: process.execPath, args: [FAKE_CHILD] } }), 'utf8')
-      const unknownKey = spawnSync(process.execPath, [launcher, join(dir, 'x'), 'rm'], { encoding: 'utf8' })
-      assert.equal(unknownKey.status, 2)
-      const missing = spawnSync(process.execPath, [launcher, join(dir, 'nope.txt'), 'fake'], { encoding: 'utf8' })
-      assert.equal(missing.status, 2)
-      assert.match(missing.stderr, /could not read the task file/)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+  it('sends the text unchanged, from the workspace folder, and reports the answer', async () => {
+    const s = await setup({ options: { environment: 'env_123' } })
+    const prompt = '--quote " tick ` dollar $(date) pct %PATH% newline\nline2 你好 back\\slash'
+    const id = await s.send('codex', prompt)
+    await s.reach(id, 'done')
+    const [call] = s.w.calls('codex')
+    assert.equal(call!.stdin, prompt)
+    assert.equal(call!.cwd, s.workspace.path)
+    assert.deepEqual(call!.args.slice(-3), ['--env', 'env_123', '-'])
+    assert.deepEqual([s.task(id).cloudId, s.task(id).lastReply, s.task(id).environment], ['thread-1', `ECHO:${prompt}`, 'env_123'])
   })
 
-  it('quotes single quotes for PowerShell and POSIX shells', () => {
-    assert.equal(quotePath("C:\\a'b\\c.txt", 'win32'), "'C:\\a''b\\c.txt'")
-    assert.equal(quotePath("/tmp/a'b", 'linux'), `'/tmp/a'\\''b'`)
+  it('sends a follow-up to the same cloud task', async () => {
+    const s = await setup({ options: { environment: 'env_123' } })
+    const id = await s.send('codex', 'first')
+    await s.reach(id, 'done')
+    assert.equal((await s.service.followUp(id, 'second')).lastReply, 'ECHO:first')
+    await s.reach(id, 'done', 2)
+    const [, call] = s.w.calls('codex')
+    assert.deepEqual([call!.stdin, call!.args], ['second', ['exec', 'resume', '--cloud', '--json', 'thread-1', '-']])
+    assert.deepEqual([s.task(id).lastReply, s.task(id).replyTurn], ['ECHO:second', 2])
   })
 
-  it('rejects paths that could break the one-line command', () => {
-    for (const bad of ['C:\\x"y', 'a`b', 'a$b', 'a\nb', 'a%b']) {
-      assert.throws(() => quotePath(bad, 'win32'), /cannot be passed safely/, bad)
-    }
+  it('keeps the id of a run with more than 4 MB of output', async () => {
+    const s = await setup()
+    s.w.set('codex', { mode: 'long' })
+    const id = await s.send('codex', 'x')
+    await s.reach(id, 'done')
+    assert.equal(s.task(id).cloudId, 'thread-1')
   })
 
-  it('builds a command with paths and a fixed key only', () => {
-    const cmd = launchCommand({ nodePath: 'node', launcherPath: "C:\\d\\launch.cjs", promptPath: "C:\\d\\t.txt", key: 'claude', platform: 'win32' })
-    assert.equal(cmd, "'node' 'C:\\d\\launch.cjs' 'C:\\d\\t.txt' claude")
-    assert.throws(() => launchCommand({ nodePath: 'node', launcherPath: 'a', promptPath: 'b', key: 'x y', platform: 'win32' }))
+  for (const [mode, status, code] of [
+    ['noisy', 'done', 'codex_done'],
+    ['no-thread', 'failed', 'codex_failed'],
+    ['outcome-unknown', 'unknown', 'codex_outcome_unknown'],
+    ['crash', 'unknown', 'codex_ended_early']
+  ] as const) {
+    it(`is ${status} after "${mode}"`, async () => {
+      const s = await setup()
+      s.w.set('codex', { mode })
+      const id = await s.send('codex', 'x')
+      await s.reach(id, status)
+      assert.equal(last(s.task(id)).code, code)
+      if (status !== 'done') assert.ok(s.task(id).status !== 'done' && s.w.calls('codex').length === 1)
+    })
+  }
+
+  it('is failed when the CLI or Node is missing', async () => {
+    const s = await setup({ w: world([]) })
+    const id = await s.send('codex', 'x')
+    await s.reach(id, 'failed')
+    assert.equal(last(s.task(id)).code, 'cli_missing')
+    const runs = new RunFolders(s.base)
+    const provider = new CodexProvider({ runs, env: s.w.env, node: join(s.base, 'no-node') })
+    const t = { ...s.task(id), runDir: runs.pathOf(id, 9) }
+    await assert.rejects(provider.launch(t, 'x'), (err: { reason?: { code: string } }) => err.reason?.code === 'node_missing')
+    assert.equal(provider.withdraw(t), true)
+  })
+
+  it('goes on when the worker is killed, and a new worker finds the result', async () => {
+    // A second process plays the worker. It is killed as soon as Codex has started.
+    const w = world(['codex'])
+    w.set('codex', { mode: 'wait' })
+    const base = tempDir('cts-home-')
+    const project = tempDir('cts-project-')
+    const src = (file: string): string => JSON.stringify(pathToFileURL(join(fileURLToPath(new URL('.', import.meta.url)), file)).href)
+    const program = join(tempDir(), 'worker.mts')
+    writeFileSync(program, `
+      const { CodexProvider } = await import(${src('codex.ts')})
+      const { RunFolders } = await import(${src('runs.ts')})
+      const runs = new RunFolders(${JSON.stringify(base)})
+      const p = new CodexProvider({ runs })
+      await p.launch({ id: 'job', runDir: runs.pathOf('job', 1), workspace: { path: ${JSON.stringify(project)} } }, 'hello')
+      setInterval(() => {}, 1000)`)
+    const worker = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), program], { env: w.env, stdio: 'inherit' })
+    await until(() => w.calls('codex').length === 1, 'the CLI')
+    worker.kill('SIGKILL')
+    await new Promise((r) => worker.on('exit', r))
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(worker.pid), '/t', '/f'])
+    w.signal('go')
+    const out = join(base, 'runs', 'job-1', 'out.jsonl')
+    await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('turn.completed'), 'the result after the worker was gone')
+  })
+
+  it('is found again after a restart and not sent again', async () => {
+    const first = await setup()
+    first.w.set('codex', { mode: 'wait' })
+    const id = await first.send('codex', 'x')
+    await first.reach(id, 'running')
+    const second = await setup({ w: first.w, base: first.base, kv: memoryKv(first.kv.data) })
+    await second.service.reconcile()
+    assert.equal(second.task(id).status, 'running')
+    first.w.signal('go')
+    await second.reach(id, 'done')
+    assert.equal(first.w.calls('codex').length, 1)
   })
 })
 
-describe('TerminalProvider', () => {
-  it('never puts task text on the terminal command line; it goes to a one-time file', async () => {
-    const dir = scratch()
-    try {
-      const { port, created } = fakePort(['waiting'])
-      const provider = new TerminalProvider({ id: 'claude', port, dir, platform: 'win32' })
-      const patch = await provider.launch(task(), TRICKY)
-      assert.equal(patch.terminalId, 'term-1')
-      assert.equal(created.length, 1)
-      assert.equal(created[0]!.workspaceId, 'ws-1')
-      assert.equal(created[0]!.command.includes('tick'), false)
-      assert.equal(created[0]!.command.includes('$(date)'), false)
-      assert.equal(created[0]!.command.includes('你好'), false)
-      const promptFile = created[0]!.command.match(/'([^']*\.prompt\.txt)'/)![1]!.replace(/''/g, "'")
-      assert.equal(readFileSync(promptFile, 'utf8'), TRICKY)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
+describe('claude', () => {
+  it('starts in the workspace folder and is running once the session exists', async () => {
+    const s = await setup()
+    const id = await s.send('claude', '--dangerously-skip-permissions "x"\nline 2')
+    await s.reach(id, 'running')
+    const t = s.task(id)
+    assert.deepEqual([t.cloudId, t.link], ['session_EXAMPLE1', 'https://claude.ai/code/session_EXAMPLE1'])
+    assert.deepEqual(s.w.calls('claude')[0]!.args, ['--cloud=--dangerously-skip-permissions "x"\nline 2'])
+    assert.equal(s.w.calls('claude')[0]!.cwd, s.workspace.path)
+    assert.equal(s.terminals.opened[0]!.workspaceId, 'ws-1')
+    assert.equal(s.terminals.opened[0]!.command.includes('dangerously'), false)
+  })
+
+  it('is checked after a minute, with the profile of the terminal and nothing else from its environment', async () => {
+    const s = await setup()
+    s.w.transcript(FINISHED)
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await s.service.tick()
+    assert.equal(s.w.calls().filter((c) => c.check).length, 0, 'not yet')
+    s.clock.ahead += MINUTE + 1000
+    await s.reach(id, 'done')
+    assert.equal(s.task(id).lastReply, 'the answer')
+    const checks = s.w.calls().filter((c) => c.check)
+    assert.equal(checks.length, 1)
+    assert.equal(checks[0]!.configDir, s.w.env.CLAUDE_CONFIG_DIR)
+    assert.equal(checks[0]!.env!.includes('EXTRA_SECRET'), false)
+    assert.deepEqual(checks[0]!.tools, ['mcp__claude-code-remote__list_events'])
+    assert.equal(checks[0]!.cwd, s.runs.neutral)
+    assert.deepEqual(readdirSync(s.runs.neutral), [])
+    s.clock.ahead += 60 * MINUTE
+    await s.service.tick()
+    assert.equal(s.w.calls().filter((c) => c.check).length, 1, 'a finished turn is not checked again')
+  })
+
+  it('needs the person for a trust prompt, and goes on after it', async () => {
+    const s = await setup()
+    s.w.set('claude', { mode: 'trust' })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'needs_input')
+    assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail], ['terminal_asks', 'Trust this folder?'])
+    assert.equal((await s.service.open(id)), 'focused')
+    s.w.signal('go')
+    await s.reach(id, 'running')
+  })
+
+  it('is unknown when the CLI ended without a session, with its last words', async () => {
+    const s = await setup()
+    s.w.set('claude', { mode: 'no-session' })
+    const id = await s.send('claude', 'x')
+    await until(() => s.terminals.opened[0]!.child!.exitCode !== null, 'the exit')
+    await s.service.tick()
+    assert.equal(s.task(id).status, 'starting', 'the last rows may still come')
+    s.clock.ahead += 6000
+    await s.reach(id, 'unknown')
+    assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail], ['cli_no_session', 'Error: no network'])
+  })
+
+  const scripted = (...texts: string[]) => {
+    const asked: string[] = []
+    const check: ClaudeCheck = async (_cli, id) => {
+      asked.push(id)
+      const text = texts.length > 1 ? texts.shift()! : texts[0]!
+      return text === 'broken' ? { kind: 'refused', why: 'signed out' } : { kind: 'transcript', text }
+    }
+    return { asked, check }
+  }
+
+  it('is checked with growing gaps and a last time, then left to the person', async () => {
+    const { asked, check } = scripted(WORKING)
+    const s = await setup({ check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    const gaps: number[] = []
+    for (let i = 0; i < 40; i++) {
+      const next = s.task(id).checks?.nextAt
+      if (next === undefined) break
+      gaps.push(Math.round((next - (Date.now() + s.clock.ahead)) / 1000))
+      s.clock.ahead = next - Date.now() + 50
+      await s.service.tick()
+    }
+    assert.deepEqual(gaps.slice(0, 9), [60, 90, 120, 180, 240, 360, 480, 600, 600])
+    assert.equal(asked.length, 24)
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'claude_checks_over'])
+    s.clock.ahead += 24 * 60 * MINUTE
+    await s.service.tick()
+    assert.equal(asked.length, 24, 'no more checks')
+    await s.service.check(id)
+    assert.deepEqual([s.task(id).status, s.task(id).checks!.count], ['running', 1], 'a check by hand starts them again')
+    assert.ok(s.task(id).checks!.nextAt)
+  })
+
+  it('is unknown while its session cannot be read, and stops trying after three times', async () => {
+    const { asked, check } = scripted('broken')
+    const s = await setup({ check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    for (let i = 0; i < 6; i++) {
+      s.clock.ahead += 30 * MINUTE
+      await s.service.tick()
+    }
+    assert.equal(asked.length, 3)
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_unreadable', 'signed out'])
+    assert.ok(s.task(id).link, 'the link stays')
+  })
+
+  it('with automatic checks off, is only checked when the person asks, and holds no slot', async () => {
+    const { asked, check } = scripted(WORKING, FINISHED)
+    const s = await setup({ check, autoCheck: false })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'unknown')
+    assert.equal(last(s.task(id)).code, 'claude_checks_off')
+    s.clock.ahead += 24 * 60 * MINUTE
+    await s.service.tick()
+    assert.equal(asked.length, 0)
+    await s.service.check(id)
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'claude_working'])
+    await s.service.check(id)
+    assert.equal(s.task(id).status, 'done')
+  })
+
+  it('does not stay running when the automatic checks are turned off later', async () => {
+    const s = await setup({ check: scripted(WORKING).check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    s.auto.on = false
+    await s.service.tick()
+    assert.equal(s.task(id).status, 'unknown')
+  })
+
+  it('finds a session again that the person continued in the browser', async () => {
+    const s = await setup({ check: scripted(FINISHED, WORKING, FINISHED).check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    for (const status of ['done', 'running', 'done']) {
+      await s.service.check(id)
+      assert.equal(s.task(id).status, status)
+    }
+  })
+})
+
+describe('the Claude check with a CLI', () => {
+  const cli = (w: World) => ({ command: process.execPath, args: [join(w.dir, 'claude.cjs')] })
+  const prepared = (setting: Record<string, unknown>, text = FINISHED): World => {
+    const w = world([])
+    const kit = join(fileURLToPath(new URL('.', import.meta.url)), 'fixtures', 'fake-cli.cjs')
+    writeFileSync(join(w.dir, 'claude.cjs'), `process.env.FAKE_NAME='claude';process.env.FAKE_DIR=${JSON.stringify(w.dir)};require(${JSON.stringify(kit)})`)
+    w.set('claude', setting)
+    w.transcript(text)
+    return w
+  }
+
+  it('returns the raw page and ends the CLI, which would go on otherwise', async () => {
+    const w = prepared({})
+    const started = Date.now()
+    assert.deepEqual(await runClaudeCheck(cli(w), 'session_A1', w.dir), { kind: 'transcript', text: FINISHED })
+    assert.ok(Date.now() - started < 10_000)
+  })
+
+  it('denies a tool it did not know and tries once more', async () => {
+    const w = prepared({ tools: ['mcp__claude-code-remote__list_events', 'BrandNewTool'] })
+    assert.equal((await runClaudeCheck(cli(w), 'session_A1', w.dir)).kind, 'transcript')
+    assert.deepEqual(w.calls().map((c) => c.tools!.length), [2, 1])
+  })
+
+  it('reads nothing when a tool cannot be turned off, or the reader is missing', async () => {
+    for (const tools of [['mcp__claude-code-remote__list_events', 'bad name'], ['Other']]) {
+      const w = prepared({ tools })
+      assert.equal((await runClaudeCheck(cli(w), 'session_A1', w.dir)).kind, 'refused')
     }
   })
 
-  it('a screen with a session link is unknown with the link, never done', async () => {
-    const { port } = fakePort(['View: https://claude.ai/code/session_EXAMPLE1'])
-    const provider = new TerminalProvider({ id: 'claude', port, dir: scratch(), platform: 'linux' })
-    const obs = await provider.observe(task({ terminalId: 'term-1' }))
-    assert.equal(obs?.status, 'unknown')
-    assert.equal(obs?.patch?.link, 'https://claude.ai/code/session_EXAMPLE1')
-    assert.notEqual(obs?.status, 'done')
+  it('does not start anything that is not a full path, or for a strange id', async () => {
+    assert.equal((await runClaudeCheck({ command: 'claude', args: [] }, 'session_A1', '.')).kind, 'refused')
+    await assert.rejects(async () => runClaudeCheck({ command: process.execPath, args: [] }, '--help', '.'))
+    assert.equal((await runClaudeCheck({ command: join(tempDir(), 'none'), args: [] }, 'session_A1', '.')).kind, 'refused')
   })
 
-  it('a session created after an old trust prompt is unknown, not needs_input', async () => {
-    const { port } = fakePort(['Trust this folder?', 'Created cloud session: x', 'View: https://claude.ai/code/session_EXAMPLE1'])
-    const provider = new TerminalProvider({ id: 'claude', port, dir: scratch(), platform: 'linux' })
-    assert.equal((await provider.observe(task({ terminalId: 'term-1' })))?.status, 'unknown')
+  it('passes on only a short list of variables', () => {
+    const env = checkEnv({ command: 'x', args: [], configDir: '/p' }, { PATH: 'a', HOME: 'h', ANTHROPIC_API_KEY: 'k', CLAUDE_CONFIG_DIR: 'other', NODE_OPTIONS: '--x' })
+    assert.deepEqual(env, { PATH: 'a', HOME: 'h', CLAUDE_CONFIG_DIR: '/p' })
+  })
+})
+
+describe('antigravity', () => {
+  const SETTLED = 7000
+
+  it('starts in an empty folder of its own, with settings for this session only', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', '--x "y"')
+    await until(() => s.w.calls('agy').length === 1, 'the CLI')
+    const [call] = s.w.calls('agy')
+    assert.equal(call!.cwd, s.runs.neutral)
+    assert.deepEqual([call!.args[0], call!.args[1], call!.args[3]], ['--remote-agent', '--settings', '-i=--x "y"'])
+    const settings = JSON.parse(readFileSync(join(s.w.dir, 'agy-settings.json'), 'utf8'))
+    assert.deepEqual(settings.trustedWorkspaces, [s.runs.neutral])
+    assert.equal(settings.statusLine.stack_with_default, true)
+    assert.ok(s.task(id).runDir!.startsWith(s.runs.runs))
   })
 
-  it('a trust prompt is needs_input and the provider does not answer it', async () => {
-    const port: TerminalPort = {
-      async create() {
-        return 't'
-      },
-      async read() {
-        return ['Do you trust the contents of this folder?']
+  it('has finished its turn after work and a settled idle, and shows the answer', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'do it')
+    await until(() => s.terminals.opened[0]!.rows.some((r) => r.startsWith('? for')), 'the answer')
+    await s.service.tick()
+    assert.notEqual(s.task(id).status, 'done', 'not settled yet')
+    s.clock.ahead += SETTLED
+    await s.reach(id, 'done')
+    assert.equal(s.task(id).lastReply, 'the answer')
+    assert.equal(s.task(id).cloudId, undefined, 'the id in the status data cannot be resumed')
+    assert.equal(readFileSync(join(s.task(id).runDir!, 'events.jsonl'), 'utf8').includes('person@'), false)
+
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id printed at the end')
+    assert.equal(s.task(id).cloudId, '01234567-89ab-4cde-8f01-23456789abcd')
+    assert.equal(s.task(id).status, 'done')
+  })
+
+  it('needs the person while it asks', async () => {
+    const s = await setup()
+    s.w.set('agy', { mode: 'ask' })
+    const id = await s.send('antigravity', 'ask me')
+    await s.reach(id, 'needs_input')
+    assert.equal(last(s.task(id)).detail, 'Red or blue?')
+  })
+
+  it('is unknown when its terminal closes during the work', async () => {
+    const s = await setup()
+    s.w.set('agy', { mode: 'work' })
+    const id = await s.send('antigravity', 'x')
+    await s.reach(id, 'running')
+    s.terminals.close('term-0')
+    await s.reach(id, 'unknown')
+    assert.equal(last(s.task(id)).code, 'agy_closed')
+    s.w.signal('quit')
+  })
+
+  it('opens the conversation again in a new terminal, which sends nothing and finishes nothing', async () => {
+    const s = await setup()
+    s.w.set('agy', { mode: 'work' })
+    const id = await s.send('antigravity', 'x')
+    await s.reach(id, 'running')
+    assert.equal(await s.service.open(id), 'focused')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id')
+    assert.equal(s.task(id).status, 'unknown')
+    assert.equal(await s.service.open(id), 'resumed')
+    await until(() => s.w.calls('agy').length === 2, 'the second start')
+    const args = s.w.calls('agy')[1]!.args
+    assert.equal(args.at(-1), '--conversation=01234567-89ab-4cde-8f01-23456789abcd')
+    assert.equal(args.some((a) => a.startsWith('-i')), false)
+    s.clock.ahead += 60 * MINUTE
+    await s.service.tick()
+    assert.equal(s.task(id).status, 'unknown', 'idle after a resume proves nothing')
+  })
+})
+
+describe('a terminal that does not do its part', () => {
+  for (const provider of ['claude', 'antigravity'] as const) {
+    it(`${provider}: a terminal that cannot be opened means failed, and nothing was sent`, async () => {
+      const s = await setup()
+      s.terminals.fail = 'before'
+      const id = await s.send(provider, 'x')
+      assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['failed', 'launch_failed', 'no such workspace'])
+      assert.deepEqual(s.w.calls(), [])
+    })
+
+    it(`${provider}: a terminal that never runs the command is given up, and sends nothing later either`, async () => {
+      const s = await setup()
+      s.terminals.silent = true
+      const id = await s.send(provider, 'x')
+      await s.service.tick()
+      assert.equal(s.task(id).status, 'starting')
+      s.clock.ahead += 2 * MINUTE
+      await s.reach(id, 'failed')
+      assert.equal(last(s.task(id)).code, 'launcher_silent')
+      const child = s.terminals.run(0)
+      await new Promise((r) => child.on('exit', r))
+      assert.equal(child.exitCode, 3)
+      assert.deepEqual(s.w.calls(), [])
+    })
+  }
+
+  it('is unknown when Orca answers with an error although the terminal has started', async () => {
+    const s = await setup()
+    const taken = s.providers.claude.withdraw.bind(s.providers.claude)
+    s.terminals.fail = 'late'
+    // The launcher takes the text before the plugin can take it back.
+    s.providers.claude.withdraw = (t) => {
+      const until = Date.now() + 10_000
+      while (existsSync(join(t.runDir!, 'prompt.txt')) && Date.now() < until);
+      return taken(t)
+    }
+    const id = await s.send('claude', 'x')
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'launch_unclear'])
+  })
+})
+
+describe('a crash at any moment', () => {
+  for (const provider of ['codex', 'claude', 'antigravity'] as const) {
+    it(`${provider}: is never sent twice, and never finished without its own evidence`, async () => {
+      const s = await setup()
+      const id = await s.send(provider, 'once')
+      await until(() => s.w.calls().length === 1, 'the start')
+      for (const copy of s.kv.copies) {
+        const saved = copy.get(`task.${id}`) as TaskRecord
+        // As if the crash had come before the launcher took the text: same record, new folder.
+        const base = tempDir('cts-home-')
+        const again = await setup({ w: s.w, base, kv: memoryKv([[`task.${id}`, { ...saved, ...(saved.runDir ? { runDir: join(base, 'runs', `${id}-1`) } : {}) }]]) })
+        await again.service.reconcile()
+        assert.equal(again.terminals.opened.length, 0)
+        assert.equal(again.task(id).status, saved.status === 'pending' ? 'pending' : 'unknown', `saved as ${saved.status}`)
       }
-    }
-    const provider = new TerminalProvider({ id: 'claude', port, dir: scratch(), platform: 'linux' })
-    const obs = await provider.observe(task({ terminalId: 'term-1' }))
-    assert.equal(obs?.status, 'needs_input')
-  })
-
-  it('a start message without a session is failed; with a session it is unknown', async () => {
-    const failed = new TerminalProvider({
-      id: 'antigravity',
-      port: fakePort(['Cloud Tasks launcher: could not start agy (ENOENT)']).port,
-      dir: scratch(),
-      platform: 'linux'
+      assert.equal(s.w.calls().length, 1)
+      s.w.signal('quit')
     })
-    assert.equal((await failed.observe(task({ provider: 'antigravity', terminalId: 'term-1' })))?.status, 'failed')
-    const withSession = new TerminalProvider({
-      id: 'antigravity',
-      port: fakePort(['could not start agy', 'agy --remote-agent --conversation=conv_9999']).port,
-      dir: scratch(),
-      platform: 'linux'
-    })
-    assert.equal((await withSession.observe(task({ provider: 'antigravity', terminalId: 'term-1' })))?.status, 'unknown')
-  })
-
-  it('an unreadable terminal is unknown, never done', async () => {
-    const provider = new TerminalProvider({ id: 'claude', port: fakePort(undefined).port, dir: scratch(), platform: 'linux' })
-    const obs = await provider.observe(task({ terminalId: 'term-1' }))
-    assert.equal(obs?.status, 'unknown')
-  })
-
-  it('a live CLI with no session link yet is running, never done', async () => {
-    const provider = new TerminalProvider({ id: 'antigravity', port: fakePort(['Running command...']).port, dir: scratch(), platform: 'linux' })
-    const obs = await provider.observe(task({ provider: 'antigravity', terminalId: 'term-1', status: 'starting' }))
-    assert.equal(obs?.status, 'running')
-    assert.equal(await provider.observe(task({ provider: 'antigravity', terminalId: 'term-1', status: 'running' })), undefined)
-  })
-
-  it('a CLI that exited without a session is unknown, never done', async () => {
-    const screen = ["PS C:\\w> node 'C:\\t\\launch.cjs' 'C:\\t\\p.txt' antigravity", 'Some output', 'PS C:\\w>']
-    const provider = new TerminalProvider({ id: 'antigravity', port: fakePort(screen).port, dir: scratch(), platform: 'linux' })
-    assert.equal((await provider.observe(task({ provider: 'antigravity', terminalId: 'term-1' })))?.status, 'unknown')
-  })
+  }
 })

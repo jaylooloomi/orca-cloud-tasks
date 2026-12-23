@@ -1,126 +1,122 @@
-// Unit tests for the state machine, the store and the scheduler. No Orca, no network.
+// The state machine, the store and the scheduler. No Orca, no network, no processes.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { memoryKv, record } from './fakes'
 import { clampMaxLive, liveCount, nextQueued } from './scheduler'
-import { IllegalTransition, canTransition, transition } from './state'
-import { TaskStore, type KeyValue } from './store'
-import type { TaskRecord, TaskStatus } from './types'
-
-function task(partial: Partial<TaskRecord> = {}): TaskRecord {
-  return {
-    id: 't1',
-    provider: 'codex',
-    prompt: 'hello',
-    createdAt: 1,
-    updatedAt: 1,
-    status: 'pending',
-    queued: false,
-    idempotencyKey: 'k1',
-    turns: 0,
-    evidence: [],
-    ...partial
-  }
-}
-
-function memoryKv(initial: unknown = undefined): KeyValue & { data: Map<string, unknown> } {
-  const data = new Map<string, unknown>()
-  if (initial !== undefined) data.set('tasks.v1', initial)
-  return {
-    data,
-    async get(key) {
-      return data.get(key)
-    },
-    async set(key, value) {
-      data.set(key, JSON.parse(JSON.stringify(value)))
-    }
-  }
-}
+import { canTransition, IllegalTransition, transition } from './state'
+import { MAX_STORED_TASKS, StorageError, TaskStore } from './store'
+import { clip, STATUSES } from './types'
 
 describe('state machine', () => {
-  it('allows the documented forward path', () => {
+  it('allows the documented path', () => {
     assert.ok(canTransition('pending', 'starting'))
     assert.ok(canTransition('starting', 'running'))
     assert.ok(canTransition('running', 'done'))
     assert.ok(canTransition('unknown', 'done'))
+    assert.ok(canTransition('done', 'starting'), 'a follow-up')
   })
 
-  it('never allows a silent jump back to pending or to done from pending', () => {
-    const all: TaskStatus[] = ['pending', 'starting', 'running', 'needs_input', 'done', 'failed', 'unknown']
-    for (const from of all) assert.equal(canTransition(from, 'pending'), false, `${from} -> pending`)
+  it('never sends again: only a draft or a finished turn can start one', () => {
+    for (const from of STATUSES) {
+      assert.equal(canTransition(from, 'pending'), false, `${from} -> pending`)
+      assert.equal(canTransition(from, 'starting'), from === 'pending' || from === 'done', `${from} -> starting`)
+    }
     assert.equal(canTransition('pending', 'done'), false)
-    assert.equal(canTransition('unknown', 'starting'), false, 'an unknown task is never resent')
   })
 
-  it('throws on an illegal move and records evidence on a legal one', () => {
-    assert.throws(() => transition(task(), 'done', { source: 'x', detail: 'y' }, 5), IllegalTransition)
-    const next = transition(task({ status: 'pending', queued: true }), 'starting', { source: 'confirm', detail: 'user' }, 9)
+  it('throws on an illegal move and records the reason of a legal one', () => {
+    assert.throws(() => transition(record(), 'done', { code: 'codex_done' }, 5), IllegalTransition)
+    const next = transition(record({ queued: true }), 'starting', { code: 'confirmed', detail: 'x'.repeat(900) }, 9)
     assert.equal(next.status, 'starting')
     assert.equal(next.queued, false)
-    assert.deepEqual(next.evidence, [{ at: 9, source: 'confirm', detail: 'user' }])
+    assert.equal(next.updatedAt, 9)
+    assert.deepEqual([next.evidence[0]!.at, next.evidence[0]!.code, next.evidence[0]!.status], [9, 'confirmed', 'starting'])
+    assert.ok(next.evidence[0]!.detail!.length <= 501, 'vendor text is cut')
   })
 
-  it('caps the evidence list', () => {
-    let t = task({ status: 'starting' })
-    for (let i = 0; i < 40; i++) t = transition(t, i % 2 ? 'running' : 'needs_input', { source: 's', detail: String(i) }, i)
+  it('caps the history', () => {
+    let t = record({ status: 'starting' })
+    for (let i = 0; i < 40; i++) t = transition(t, i % 2 ? 'running' : 'needs_input', { code: 'agy_working', detail: String(i) }, i)
     assert.equal(t.evidence.length, 20)
     assert.equal(t.evidence.at(-1)?.detail, '39')
   })
 })
 
 describe('TaskStore', () => {
-  it('saves after each mutation and reloads the same records', async () => {
+  it('saves each task under its own key and loads the same records', async () => {
     const kv = memoryKv()
     const store = new TaskStore(kv)
     await store.load()
-    await store.mutate(() => store.put(task({ id: 'a', createdAt: 2 })))
-    await store.mutate(() => store.put(task({ id: 'b', createdAt: 3 })))
+    await store.mutate(() => store.put(record({ id: 'a', createdAt: 2 })))
+    await store.mutate(() => store.put(record({ id: 'b', createdAt: 3 })))
+    assert.deepEqual([...kv.data.keys()].sort(), ['task.a', 'task.b'])
     const again = new TaskStore(kv)
     await again.load()
-    assert.deepEqual(
-      again.list().map((t) => t.id),
-      ['b', 'a']
-    )
+    assert.deepEqual(again.list().map((t) => t.id), ['b', 'a'])
+    await again.mutate(() => again.remove('a'))
+    assert.deepEqual([...kv.data.keys()], ['task.b', 'removed.a'], 'marked until its files are deleted')
+    await again.filesDeleted('a')
+    assert.deepEqual([...kv.data.keys()], ['task.b'])
   })
 
-  it('runs mutations one at a time even when they await', async () => {
+  it('runs mutations one at a time even when they wait', async () => {
     const store = new TaskStore(memoryKv())
-    await store.load()
     const order: string[] = []
     const first = store.mutate(async () => {
       await new Promise((r) => setTimeout(r, 20))
       order.push('first')
     })
-    const second = store.mutate(() => {
-      order.push('second')
-    })
+    const second = store.mutate(() => void order.push('second'))
     await Promise.all([first, second])
     assert.deepEqual(order, ['first', 'second'])
   })
 
-  it('drops malformed stored records instead of trusting them', async () => {
-    const kv = memoryKv([task({ id: 'ok' }), { id: 'bad', status: 'done' }, null, 'x'])
+  it('leaves records alone that it cannot read', async () => {
+    const kv = memoryKv([['task.ok', record({ id: 'ok' })], ['task.bad', { id: 'bad', status: 'done' }], ['task.x', record({ id: 'y' })], ['locale', 'en']])
     const store = new TaskStore(kv)
     await store.load()
     assert.deepEqual(store.list().map((t) => t.id), ['ok'])
-    assert.equal(store.droppedOnLoad, 3)
+    assert.equal(store.droppedOnLoad, 2)
+    assert.ok(kv.data.has('task.bad'))
   })
 
-  it('a failing mutation does not block later ones', async () => {
-    const store = new TaskStore(memoryKv())
-    await store.load()
-    await assert.rejects(store.mutate(() => { throw new Error('boom') }))
-    await store.mutate(() => store.put(task({ id: 'after' })))
+  it('undoes a change that could not be saved, and goes on', async () => {
+    const kv = memoryKv()
+    const store = new TaskStore(kv)
+    await store.mutate(() => store.put(record({ id: 'a', status: 'pending' })))
+    kv.broken = true
+    await assert.rejects(store.mutate(() => store.put(record({ id: 'a', status: 'starting' }))), StorageError)
+    assert.equal(store.get('a')!.status, 'pending')
+    kv.broken = false
+    await assert.rejects(store.mutate(() => { throw new Error('boom') }), /boom/)
+    kv.broken = true
+    await assert.rejects(store.mutate(() => store.remove('a')), StorageError)
+    assert.deepEqual([store.get('a')!.id, store.removed()], ['a', []])
+    kv.broken = false
+    await store.mutate(() => store.put(record({ id: 'after' })))
     assert.ok(store.get('after'))
+  })
+
+  it('drops the oldest finished tasks over the limit, never a live or a draft one', async () => {
+    const store = new TaskStore(memoryKv())
+    await store.mutate(() => {
+      store.put(record({ id: 'live', createdAt: 0, status: 'running' }))
+      store.put(record({ id: 'draft', createdAt: 1 }))
+      for (let i = 0; i < MAX_STORED_TASKS; i++) store.put(record({ id: `d${i}`, createdAt: 10 + i, status: 'done' }))
+    })
+    assert.equal(store.list().length, MAX_STORED_TASKS)
+    assert.deepEqual([store.get('live')?.id, store.get('draft')?.id, store.get('d0'), store.get('d1')], ['live', 'draft', undefined, undefined])
+    assert.deepEqual(store.removed(), ['d0', 'd1'], 'their files are still to be deleted')
   })
 })
 
 describe('scheduler', () => {
   it('counts live tasks and picks the oldest queued one when a slot is free', () => {
     const tasks = [
-      task({ id: 'live', status: 'running', createdAt: 1 }),
-      task({ id: 'q2', queued: true, createdAt: 5 }),
-      task({ id: 'q1', queued: true, createdAt: 4 }),
-      task({ id: 'idle', queued: false, createdAt: 0 })
+      record({ id: 'live', status: 'running', createdAt: 1 }),
+      record({ id: 'q2', queued: true, createdAt: 5 }),
+      record({ id: 'q1', queued: true, createdAt: 4 }),
+      record({ id: 'draft', createdAt: 0 })
     ]
     assert.equal(liveCount(tasks), 1)
     assert.equal(nextQueued(tasks, 2)?.id, 'q1')
@@ -128,9 +124,12 @@ describe('scheduler', () => {
   })
 
   it('clamps the configured limit', () => {
-    assert.equal(clampMaxLive(undefined), 2)
-    assert.equal(clampMaxLive(0), 1)
-    assert.equal(clampMaxLive(99), 4)
-    assert.equal(clampMaxLive(2.5), 2)
+    assert.deepEqual([undefined, 0, 99, 2.5, 3].map(clampMaxLive), [2, 1, 4, 2, 3])
   })
+})
+
+it('text is cut without splitting a character', () => {
+  assert.equal(clip('abc', 3), 'abc')
+  assert.equal(clip('abcd', 3), 'abc…')
+  assert.equal(clip('ab😀d', 3), 'ab…')
 })

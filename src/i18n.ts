@@ -1,123 +1,250 @@
-// UI strings. English and Traditional Chinese; the panel picks by Orca's locale (zh* -> zh-TW).
-// Vendor text is never translated here: it is shown as received.
+// All texts the plugin shows, in English and Traditional Chinese. The panel follows Orca's language
+// (zh* is Traditional Chinese) and tells the worker, which cannot read it. Text from a vendor is
+// shown as received. The types make sure that no code lacks a text in either language.
+import type { ErrorCode } from './core/service'
+import type { ProviderId, ReasonCode, TaskStatus } from './core/types'
 
 export type Lang = 'en' | 'zh-TW'
+type Both = readonly [en: string, zh: string]
 
-interface Strings {
-  title: string
-  unofficial: string
-  runningCount: (running: number, max: number) => string
-  noticeTitle: string
-  newTask: string
-  service: string
-  folder: string
-  folderPlaceholder: string
-  terminalProviderNote: string
-  prompt: string
-  createDraft: string
-  emptyTitle: string
-  emptyBody: string
-  turns: (n: number) => string
-  cloudId: string
-  confirmWarning: string
-  confirm: string
-  refresh: string
-  openLink: string
-  followUp: string
-  followUpLabel: string
-  sendFollowUp: string
-  forget: string
+export function langOf(locale: unknown): Lang {
+  return typeof locale === 'string' && locale.toLowerCase().startsWith('zh') ? 'zh-TW' : 'en'
 }
 
-const EN: Strings = {
-  title: 'Cloud Tasks',
-  unofficial: 'Unofficial. Not affiliated with Anthropic, OpenAI, Google or Stably.',
-  runningCount: (running, max) => `${running} / ${max} running`,
-  noticeTitle: 'Could not do that',
-  newTask: 'New task',
-  service: 'Cloud service',
-  folder: 'Folder (Codex)',
-  folderPlaceholder: 'Absolute path to a Git folder',
-  terminalProviderNote: 'Claude and Antigravity open in a terminal of the focused workspace. Status may show as unknown.',
-  prompt: 'Task',
-  createDraft: 'Save as draft',
-  emptyTitle: 'No tasks yet',
-  emptyBody: 'Write a task, save it as a draft, then confirm it to send it to the cloud.',
-  turns: (n) => `turn ${n}`,
-  cloudId: 'Cloud id',
-  confirmWarning: 'Confirming sends this task to the {provider} cloud and uses quota on your account.',
-  confirm: 'Confirm and send',
-  refresh: 'Check now',
-  openLink: 'Open in browser',
-  followUp: 'Follow up',
-  followUpLabel: 'Follow-up message',
-  sendFollowUp: 'Send follow-up',
-  forget: 'Remove from list'
+const pick = (lang: Lang, text: Both): string => text[lang === 'zh-TW' ? 1 : 0]
+
+export const SERVICE_NAMES: Record<ProviderId, string> = { codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity' }
+
+const STATUS: Record<TaskStatus | 'queued', Both> = {
+  pending: ['Draft', '草稿'],
+  queued: ['Queued', '排隊中'],
+  starting: ['Starting', '啟動中'],
+  running: ['Running', '執行中'],
+  needs_input: ['Needs you', '需要你處理'],
+  // Not "done": the service said that its turn ended, not that the work is right.
+  done: ['Turn finished', '本輪已結束'],
+  failed: ['Failed', '失敗'],
+  unknown: ['Unknown', '狀態不明']
 }
 
-const ZH: Strings = {
-  title: '雲端任務',
-  unofficial: '非官方外掛，與 Anthropic、OpenAI、Google、Stably 無隸屬關係。',
-  runningCount: (running, max) => `執行中 ${running} / ${max}`,
-  noticeTitle: '無法完成',
-  newTask: '新任務',
-  service: '雲端服務',
-  folder: '資料夾（Codex）',
-  folderPlaceholder: 'Git 資料夾的完整路徑',
-  terminalProviderNote: 'Claude 與 Antigravity 會在目前工作區的終端機中開啟。狀態可能顯示為未知。',
-  prompt: '任務內容',
-  createDraft: '存為草稿',
-  emptyTitle: '還沒有任務',
-  emptyBody: '寫好任務、存成草稿，再按確認送到雲端。',
-  turns: (n) => `第 ${n} 輪`,
-  cloudId: '雲端編號',
-  confirmWarning: '確認後，任務會送到 {provider} 雲端，並使用你帳號的額度。',
-  confirm: '確認送出',
-  refresh: '立即檢查',
-  openLink: '在瀏覽器開啟',
-  followUp: '續問',
-  followUpLabel: '續問內容',
-  sendFollowUp: '送出續問',
-  forget: '從清單移除'
+export function statusText(lang: Lang, status: TaskStatus, queued = false): string {
+  return pick(lang, STATUS[status === 'pending' && queued ? 'queued' : status])
 }
 
-export function strings(lang: Lang): Strings {
-  return lang === 'zh-TW' ? ZH : EN
+const REASON: Record<ReasonCode, Both> = {
+  created: ['Not sent yet.', '尚未送出。'],
+  confirmed: ['Confirmed. The command-line tool is starting.', '已確認，正在啟動命令列工具。'],
+  slot_free: ['A slot is free. The command-line tool is starting.', '已有空位，正在啟動命令列工具。'],
+  follow_up: ['The follow-up is being sent.', '正在送出續問。'],
+  node_missing: ['Node.js was not found on PATH. Nothing was sent.', 'PATH 上找不到 Node.js，沒有送出任何內容。'],
+  cli_missing: ['The command-line tool of this service was not found on PATH. Nothing was sent.', 'PATH 上找不到這個服務的命令列工具，沒有送出任何內容。'],
+  cli_shim: [
+    'The command on PATH hands its arguments to a command shell, which is not safe for task text. Install the tool with its own installer. Nothing was sent.',
+    'PATH 上的指令會把參數交給命令殼層處理，傳送任務內容不安全。請改用該工具的官方安裝程式安裝。沒有送出任何內容。'
+  ],
+  cli_start_failed: ['The command-line tool could not be started. Nothing was sent.', '無法啟動命令列工具，沒有送出任何內容。'],
+  folder_missing: ['The workspace folder does not exist. Nothing was sent.', '工作區的資料夾不存在，沒有送出任何內容。'],
+  unsafe_path: [
+    'The path of your home folder has a character that cannot be passed to a terminal safely. Nothing was sent.',
+    '家目錄的路徑含有無法安全傳給終端機的字元，沒有送出任何內容。'
+  ],
+  launch_failed: ['The task could not be started. Nothing was sent.', '無法啟動任務，沒有送出任何內容。'],
+  launcher_silent: ['The terminal did not start the task in time, so it was withdrawn. Nothing was sent.', '終端機沒有及時啟動任務，任務已收回，沒有送出任何內容。'],
+  follow_up_not_sent: ['The follow-up could not be sent. The turn before it is unchanged.', '續問無法送出，前一輪的結果不受影響。'],
+  launch_unclear: [
+    'It is not known whether this was sent. It was not sent again. Look at the service before you send it again.',
+    '無法確定是否已送出，沒有自動重送。再次送出前，請先到該服務確認。'
+  ],
+  restart_unconfirmed: [
+    'Orca or the plugin stopped while this was being started. It was not sent again. Look at the service before you send it again.',
+    '啟動途中 Orca 或外掛停止了，沒有自動重送。再次送出前，請先到該服務確認。'
+  ],
+  restart_unsent: [
+    'Orca or the plugin stopped before the command-line tool got the text. Nothing was sent, and it was not sent again.',
+    'Orca 或外掛在命令列工具取得內容前停止了，沒有送出任何內容，也沒有自動重送。'
+  ],
+  terminal_asks: ['The command-line tool asks for something. Open its terminal and answer there.', '命令列工具需要你回應，請開啟終端機處理。'],
+  cli_no_session: [
+    'The command-line tool ended without showing a session. Look at claude.ai/code before you send it again.',
+    '命令列工具結束了，但沒有顯示雲端工作階段。再次送出前，請先到 claude.ai/code 確認。'
+  ],
+  codex_running: ['Codex is working.', 'Codex 正在執行。'],
+  codex_done: ['Codex finished this turn.', 'Codex 已完成這一輪。'],
+  codex_failed: ['Codex ended before it created a cloud task.', 'Codex 在建立雲端任務前就結束了。'],
+  codex_turn_failed: ['Codex reported that this turn failed.', 'Codex 回報這一輪失敗。'],
+  codex_outcome_unknown: [
+    'Codex does not know whether the request went through. It was not sent again. Look at Codex before you send it again.',
+    'Codex 無法確定請求是否成功，沒有自動重送。再次送出前，請先到 Codex 確認。'
+  ],
+  codex_ended_early: [
+    'The local Codex command ended without saying that the turn finished. The cloud task may still be running.',
+    '本機的 Codex 指令結束了，但沒有回報本輪完成。雲端任務可能仍在執行。'
+  ],
+  codex_other_task: ['Codex answered for a different cloud task than this one.', 'Codex 回覆的是另一個雲端任務。'],
+  claude_created: ['The cloud session was created and is checked from time to time.', '雲端工作階段已建立，會定時檢查進度。'],
+  claude_working: ['Claude was still working at the last check.', '上次檢查時 Claude 仍在執行。'],
+  claude_question: ['Claude asks a question. Answer it in the browser.', 'Claude 提出了問題，請在瀏覽器回答。'],
+  claude_turn_ended: ['Claude finished this turn.', 'Claude 已完成這一輪。'],
+  claude_stopped: ['This turn was stopped or failed.', '這一輪已被停止或失敗。'],
+  claude_unreadable: ['The session could not be read. Open it in the browser.', '無法讀取這個工作階段，請在瀏覽器開啟。'],
+  claude_checks_off: [
+    'The session was started. Automatic checks are off: press "Check now", or open it in the browser.',
+    '工作階段已啟動。自動檢查已關閉，請按「立即檢查」或在瀏覽器開啟。'
+  ],
+  claude_checks_over: [
+    'Claude was still working at the last automatic check, and there are no more of them. Press "Check now" to go on.',
+    '最後一次自動檢查時 Claude 仍在執行，自動檢查已結束。按「立即檢查」可繼續。'
+  ],
+  agy_working: ['Antigravity is working.', 'Antigravity 正在執行。'],
+  agy_question: ['Antigravity waits for your answer in the terminal.', 'Antigravity 正在終端機等你回答。'],
+  agy_turn_ended: ['Antigravity finished this turn. Its terminal is still open for more.', 'Antigravity 已完成這一輪，可在終端機繼續對話。'],
+  agy_error: ['Antigravity reports an error. Open its terminal.', 'Antigravity 回報錯誤，請開啟終端機查看。'],
+  agy_closed: [
+    'The terminal session ended before the turn did. The remote agent may still be working.',
+    '終端機在本輪結束前就關閉了，遠端 agent 可能仍在執行。'
+  ]
 }
 
-export function statusLabel(lang: Lang, status: string, queued: boolean): string {
-  const en: Record<string, string> = {
-    pending: queued ? 'Queued' : 'Draft',
-    starting: 'Starting',
-    running: 'Running',
-    needs_input: 'Needs you',
-    done: 'Done',
-    failed: 'Failed',
-    unknown: 'Unknown: check the link'
-  }
-  const zh: Record<string, string> = {
-    pending: queued ? '排隊中' : '草稿',
-    starting: '啟動中',
-    running: '執行中',
-    needs_input: '需要你處理',
-    done: '已完成',
-    failed: '失敗',
-    unknown: '未知：請到連結確認'
-  }
-  return (lang === 'zh-TW' ? zh : en)[status] ?? status
+export function reasonText(lang: Lang, code: ReasonCode): string {
+  return pick(lang, REASON[code])
 }
 
-const ERRORS: Record<string, { en: string; zh: string }> = {
-  invalid_input: { en: 'Check the task text and folder, then try again.', zh: '請檢查任務內容與資料夾後再試。' },
-  provider_unavailable: { en: 'This service is not available in this version.', zh: '此版本尚不支援這個服務。' },
-  not_supported: { en: 'This service does not support that action.', zh: '這個服務不支援此操作。' },
-  not_done: { en: 'Follow-up is only possible after the task is done.', zh: '任務完成後才能續問。' },
-  busy: { en: 'All running slots are in use. Wait for one to finish.', zh: '執行名額已滿，請等待其他任務完成。' },
-  not_found: { en: 'That task no longer exists.', zh: '找不到這個任務。' }
+const ERROR: Record<ErrorCode, Both> = {
+  prompt_size: ['Write a task of 1 to 8000 characters.', '任務內容須為 1 到 8000 個字元。'],
+  prompt_characters: ['The task holds a character that cannot be sent (NUL).', '任務內容含有無法傳送的字元（NUL）。'],
+  prompt_is_session: [
+    'This is only the address or id of a Claude session, and Claude would open that session instead of starting a task. Write what to do.',
+    '內容只有 Claude 工作階段的網址或編號，Claude 會開啟該工作階段而不是建立任務。請寫出要做的事。'
+  ],
+  prompt_is_command: [
+    'Antigravity runs text that starts with "/" or "!" as a command on this computer. Start with another character.',
+    'Antigravity 會把「/」或「!」開頭的內容當成本機指令執行，請改用其他字元開頭。'
+  ],
+  not_found: ['This task no longer exists.', '這個任務已不存在。'],
+  unknown_service: ['Choose a service.', '請選擇服務。'],
+  service_disabled: ['This service is turned off in the plugin settings.', '這個服務已在外掛設定中關閉。'],
+  no_workspace: ['Choose a workspace on this computer.', '請選擇這台電腦上的工作區。'],
+  bad_environment: ['The Codex environment id in the plugin settings is not valid. Correct or clear it.', '外掛設定中的 Codex 環境 ID 格式不正確，請修正或清空。'],
+  not_supported: ['This service has no follow-up here. Go on in the browser or the terminal.', '這個服務無法在此續問，請在瀏覽器或終端機繼續。'],
+  not_done: ['A follow-up is possible once the turn has finished.', '本輪結束後才能續問。'],
+  busy: ['All slots are in use. Wait for a task to finish.', '執行名額已滿，請等其他任務結束。'],
+  storage_failed: ['Orca could not save this, so nothing was started.', 'Orca 無法儲存，因此沒有啟動任何任務。'],
+  internal: ['Something went wrong in the plugin. Look at its log in Settings.', '外掛發生錯誤，請到設定查看記錄。']
 }
 
-export function errorText(lang: Lang, code: string | undefined, fallback: string): string {
-  const hit = code ? ERRORS[code] : undefined
-  if (hit) return lang === 'zh-TW' ? hit.zh : hit.en
-  return fallback
+export function errorText(lang: Lang, code: ErrorCode): string {
+  return pick(lang, ERROR[code] ?? ERROR.internal)
+}
+
+const UI = {
+  title: ['Cloud Tasks', '雲端任務'],
+  unofficial: ['Unofficial. Not affiliated with Anthropic, OpenAI, Google or Stably.', '非官方外掛，與 Anthropic、OpenAI、Google、Stably 無隸屬關係。'],
+  problem: ['That did not work', '無法完成'],
+  loading: ['Loading tasks', '正在載入任務'],
+  loadFailed: ['The tasks could not be loaded.', '無法載入任務。'],
+  tryAgain: ['Try again', '重試'],
+  newTask: ['New task', '新任務'],
+  service: ['Service', '服務'],
+  workspace: ['Workspace', '工作區'],
+  noWorkspaces: ['Open a workspace on this computer first.', '請先在這台電腦開啟一個工作區。'],
+  allDisabled: ['All services are turned off in the plugin settings.', '所有服務都已在外掛設定中關閉。'],
+  task: ['Task', '任務內容'],
+  taskHint: ['What should the cloud agent do?', '要請雲端 agent 做什麼？'],
+  review: ['Review', '下一步：確認'],
+  beforeSending: ['Before it is sent', '送出前請確認'],
+  goesTo: ['Goes to', '送往'],
+  textLabel: ['Text', '內容'],
+  quota: ['Cost', '費用'],
+  quotaText: ['Uses the quota of your own account.', '使用你自己帳號的額度。'],
+  codeAccess: ['Code', '程式碼'],
+  codexEnvironment: ['Codex environment', 'Codex 環境'],
+  codexReadOnly: ['None: the task is read-only', '未設定：任務為唯讀'],
+  codexReadOnlyHelp: [
+    'Codex can read and answer, but it cannot change files. To let it, create an environment at Codex and put its id into the settings of this plugin.',
+    'Codex 可以閱讀和回答，但不能修改檔案。若要允許修改，請先在 Codex 建立雲端環境，再把環境 ID 填入本外掛的設定。'
+  ],
+  codexInvalid: ['The id in the settings is not valid', '設定中的 ID 格式不正確'],
+  claudeCode: [
+    'With a Git repository, the session works on a copy of it. Otherwise it starts empty.',
+    '若為 Git 儲存庫，會使用其副本；否則從空的環境開始。'
+  ],
+  agyCode: [
+    'None. The remote agent does not get the files of this workspace; its terminal opens there.',
+    '不會取得此工作區的檔案，只在此開啟終端機。'
+  ],
+  agyPermissions: [
+    'By default, remote agents run commands without asking. You can change this in Antigravity.',
+    '遠端 agent 預設會直接執行指令，不會先詢問。可在 Antigravity 中更改。'
+  ],
+  checksOn: ['Automatic; each check uses a little more quota.', '自動檢查，每次會多用一點額度。'],
+  checksOff: ['Off. Only when you press "Check now".', '已關閉，只在你按「立即檢查」時進行。'],
+  checks: ['Progress checks', '進度檢查'],
+  confirm: ['Confirm and send', '確認送出'],
+  discard: ['Discard', '捨棄'],
+  emptyTitle: ['No tasks yet', '還沒有任務'],
+  emptyBody: ['Choose a service, write a task and review it. Nothing is sent before you confirm.', '選擇服務、寫下任務並確認。確認之前不會送出任何內容。'],
+  tasks: ['Tasks', '任務'],
+  created: ['Created', '建立'],
+  checked: ['Last check', '上次檢查'],
+  nextCheck: ['Next check', '下次檢查'],
+  checkNow: ['Check now', '立即檢查'],
+  checking: ['Checking', '檢查中'],
+  openBrowser: ['Open in browser', '在瀏覽器開啟'],
+  openTerminal: ['Open terminal', '開啟終端機'],
+  followUp: ['Follow up', '續問'],
+  followUpLabel: ['Follow-up', '續問內容'],
+  followUpNote: ['Starts a new turn and uses quota.', '會開始新的一輪，並使用額度。'],
+  sendFollowUp: ['Send', '送出'],
+  cancel: ['Cancel', '取消'],
+  details: ['Details', '詳細內容'],
+  hide: ['Hide details', '收合'],
+  reply: ['Reply', '回覆'],
+  replyNote: ['Text from the cloud. Nothing in it is run.', '來自雲端的文字，其中的內容不會被執行。'],
+  fullTask: ['Full text of the task', '完整任務內容'],
+  history: ['History', '歷程'],
+  cloudId: ['Cloud id', '雲端編號'],
+  copyToNew: ['Copy into a new task', '複製到新任務'],
+  remove: ['Remove', '移除'],
+  removeTitle: ['Remove this task from the list?', '要從清單移除這個任務嗎？'],
+  removeLive: [
+    'This does not stop the cloud task: it may keep running and use quota. Stop it in the browser or the terminal.',
+    '這不會停止雲端任務，它可能繼續執行並使用額度。請到瀏覽器或終端機停止它。'
+  ],
+  removeBody: ['Only the entry and the files on this computer are deleted.', '只會刪除這台電腦上的紀錄與檔案。'],
+  removeConfirm: ['Remove from the list', '從清單移除'],
+  terminalGone: ['The terminal is no longer there.', '終端機已不存在。'],
+  resumed: ['The conversation is opening in a new terminal.', '正在新的終端機開啟這段對話。'],
+  sawNothing: ['Nothing new.', '沒有新的變化。']
+} satisfies Record<string, Both>
+
+export type UiKey = keyof typeof UI
+
+export function ui(lang: Lang, key: UiKey): string {
+  return pick(lang, UI[key])
+}
+
+/** Texts with numbers in them. */
+export const counted = {
+  live: (lang: Lang, live: number, max: number): string => pick(lang, [`${live} of ${max} running`, `執行中 ${live} / ${max}`]),
+  turn: (lang: Lang, n: number): string => pick(lang, [`Turn ${n}`, `第 ${n} 輪`]),
+  replyOfTurn: (lang: Lang, n: number): string => pick(lang, [`Reply to turn ${n}`, `第 ${n} 輪的回覆`]),
+  hidden: (lang: Lang, n: number): string =>
+    pick(lang, [
+      `${n} on SSH hosts or in WSL ${n === 1 ? 'is' : 'are'} not listed: tasks start on this computer.`,
+      `另有 ${n} 個位於 SSH 主機或 WSL，未列出：任務只能從這台電腦啟動。`
+    ]),
+  characters: (lang: Lang, n: number): string => pick(lang, [`${n} of 8000 characters`, `${n} / 8000 字元`])
+}
+
+/** Status bar item, command answer and notifications: drawn by the worker. */
+export const worker = {
+  bar: (lang: Lang, live: number, waiting: number): string =>
+    waiting > 0 ? pick(lang, [`Cloud ${live} · ${waiting} needs you`, `雲端 ${live} · ${waiting} 個需要你`]) : pick(lang, [`Cloud ${live}`, `雲端 ${live}`]),
+  summary: (lang: Lang, live: number, waiting: number, queued: number): string =>
+    pick(lang, [
+      `Cloud Tasks: ${live} running, ${waiting} of them need you, ${queued} queued. The list is in the Cloud Tasks panel.`,
+      `雲端任務：執行中 ${live} 個，其中 ${waiting} 個需要你處理，排隊 ${queued} 個。清單在「Cloud Tasks」面板。`
+    ]),
+  notice: (lang: Lang, provider: ProviderId, status: 'done' | 'failed' | 'needs_input'): string =>
+    `Cloud Tasks · ${SERVICE_NAMES[provider]}: ${statusText(lang, status)}`
 }

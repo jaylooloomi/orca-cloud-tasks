@@ -1,0 +1,96 @@
+// Test double for the three vendor CLIs. FAKE_NAME says which one it plays. Behaviour comes from
+// files in FAKE_DIR, never from the task text: <name>.json holds the mode, calls.jsonl gets one line
+// per start, and some modes wait for a file ("go", "quit"). Used only by tests.
+'use strict'
+const { spawnSync } = require('child_process')
+const fs = require('fs')
+const path = require('path')
+const world = process.env.FAKE_DIR
+const name = process.env.FAKE_NAME
+const args = process.argv.slice(2)
+const file = (n) => path.join(world, n)
+const setting = fs.existsSync(file(`${name}.json`)) ? JSON.parse(fs.readFileSync(file(`${name}.json`), 'utf8')) : {}
+const mode = setting.mode || 'ok'
+const print = (...lines) => process.stdout.write(lines.map((l) => `${typeof l === 'string' ? l : JSON.stringify(l)}\n`).join(''))
+const fail = (text, code) => { process.stderr.write(`${text}\n`); process.exitCode = code }
+const when = (n, then) => { const t = setInterval(() => { if (fs.existsSync(file(n))) { clearInterval(t); then() } }, 25) }
+const log = (more) => fs.appendFileSync(file('calls.jsonl'), `${JSON.stringify({ name, args, cwd: process.cwd(), tty: !!process.stdout.isTTY, ...more })}\n`)
+
+const roles = {
+  codex() {
+    let text = ''
+    process.stdin.setEncoding('utf8').on('data', (d) => (text += d)).on('end', () => {
+      log({ stdin: text })
+      const resumed = args[1] === 'resume' ? args[4] : undefined
+      const started = { type: 'thread.started', thread_id: resumed || setting.id || 'thread-1' }
+      const finish = () => print(
+        { type: 'item.completed', item: { type: 'agent_message', text: 'working', phase: 'commentary' } },
+        { type: 'item.completed', item: { type: 'agent_message', text: `ECHO:${text}`, phase: 'final_answer' } },
+        { type: 'turn.completed', usage: {} }
+      )
+      if (mode === 'no-thread') return fail('auth required: sign in to continue', 1)
+      if (mode === 'outcome-unknown') return fail('mutation outcome unknown; do not automatically retry', 126)
+      if (mode === 'noisy') print('this is not json', { type: 'unknown.event' })
+      print(started, { type: 'turn.started' })
+      if (mode === 'crash') return void (process.exitCode = 1)
+      if (mode === 'long') for (let i = 0; i < 1100; i++) print({ type: 'item.completed', item: { type: 'command_execution', aggregated_output: 'x'.repeat(4000) } })
+      if (mode === 'wait') return when('go', finish)
+      finish()
+    })
+  },
+
+  claude() {
+    const check = args.indexOf('-p')
+    if (check < 0) {
+      log({ configDir: process.env.CLAUDE_CONFIG_DIR })
+      if (mode === 'no-session') return fail('Error: no network', 1)
+      if (mode === 'trust') { print('Trust this folder?', ' ❯ No, exit', '   Yes, I trust this folder'); return when('go', session) }
+      return session()
+    }
+    const denied = args[args.indexOf('--disallowedTools') + 1].split(',')
+    const tools = (setting.tools || ['mcp__claude-code-remote__list_events', 'Bash']).filter((t) => !denied.includes(t))
+    log({ check: true, env: Object.keys(process.env).sort(), configDir: process.env.CLAUDE_CONFIG_DIR, tools })
+    const id = /"session_id":"([^"]+)"/.exec(args[check + 1])[1]
+    print({ type: 'system', subtype: 'init', tools })
+    print({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_1', name: tools[0], input: { session_id: id, limit: 20 } }] } })
+    print({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: fs.readFileSync(file('transcript.txt'), 'utf8') }] } })
+    setInterval(() => {}, 1000) // The check must stop the CLI once it has the result.
+  },
+
+  agy() {
+    log({})
+    const settings = JSON.parse(fs.readFileSync(args[args.indexOf('--settings') + 1], 'utf8'))
+    fs.writeFileSync(file('agy-settings.json'), JSON.stringify(settings))
+    const rule = '─'.repeat(40)
+    const report = (agent_state, conversation_id = '', more = {}) =>
+      spawnSync(settings.statusLine.command, {
+        shell: true,
+        input: JSON.stringify({ agent_state, conversation_id, email: 'person@example.com', cwd: process.cwd(), ...more })
+      })
+    const resumed = args.map((a) => /^--conversation=(.*)$/.exec(a)).find(Boolean)
+    const id = resumed ? resumed[1] : 'local-1'
+    const box = () => print(rule, '>', rule, '? for shortcuts')
+    report('authenticating')
+    report('idle')
+    if (resumed) { report('idle', id); box() } else {
+      const task = args.map((a) => /^-i=([\s\S]*)$/.exec(a)).find(Boolean)[1]
+      print(rule, `> ${task}`)
+      report('working', id)
+      if (mode === 'ask') {
+        print('? Red or blue?', 'Question', rule, 'Question 1/1: Red or blue?', '> 1. Red', '  2. Blue', '  ↑/↓ Navigate · enter Select · esc Skip')
+        report('tool_use', id)
+      } else if (mode !== 'work') {
+        print('● Ran (uname -s) (ctrl+o to expand)', '  the answer')
+        report('idle', id)
+        box()
+      }
+    }
+    when('quit', () => { print('Resume with --remote-agent -c (or command below):', 'agy --remote-agent --conversation=01234567-89ab-4cde-8f01-23456789abcd'); process.exit(0) })
+  }
+}
+
+function session() {
+  print('Created cloud session: a title', 'View: https://claude.ai/code/session_EXAMPLE1?from=cli&m=0', 'Resume with: claude --teleport session_EXAMPLE1')
+}
+
+roles[name]()

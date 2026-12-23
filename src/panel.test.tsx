@@ -1,0 +1,224 @@
+// The panel, drawn by Orca's own test kit against stand-in answers of the worker.
+import { afterEach, assert, describe, hostError, mockHost, mount, test, type MockHost, type MockRequests, type TestPanel } from 'orca/testing'
+import { MAX_REPLY_CHARS, PROVIDERS, REASONS, STATUSES } from './core/types'
+import type { Reason } from './core/state'
+import type { TaskDetail, TaskSummary } from './core/view'
+import { reasonText, statusText } from './i18n'
+import * as panelModule from './panel'
+import type { PanelState } from './protocol'
+
+const task = (over: Partial<TaskSummary> = {}): TaskSummary => ({
+  id: 't1', provider: 'codex', title: 'Fix the login test', status: 'pending', queued: false, workspaceName: 'demo / here',
+  createdAt: 1, updatedAt: 1, turns: 1, can: { check: false, followUp: false, open: false }, ...over
+})
+const draft = (over: Partial<TaskSummary> = {}): TaskSummary => task({ turns: 0, ...over })
+const state = (tasks: TaskSummary[] = [], over: Partial<PanelState> = {}): PanelState => ({
+  tasks, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, ...over
+})
+const PLACES = { workspaces: [{ id: 'here', name: 'demo / here', detail: '/work/demo' }], focusedId: 'here', hidden: 0 }
+
+let panel: TestPanel | undefined
+afterEach(async () => {
+  const drawn = panel
+  panel = undefined
+  assert.deepEqual([drawn?.errors ?? [], drawn?.warnings ?? [], drawn?.refusals ?? []], [[], [], []])
+  await drawn?.unmount()
+})
+async function show(shown: PanelState, requests: MockRequests = {}, locale = 'en-US', persisted?: Record<string, unknown>) {
+  const host = mockHost({ requests: { 'tasks.list': shown, 'workspaces.list': PLACES, ...requests }, results: { 'shell.openExternal': { opened: true } } })
+  panel = await mount(panelModule, { host, locale, ...(persisted ? { persisted: { plugin: persisted } } : {}) })
+  return { panel, host }
+}
+const asked = (host: MockHost, name: string): unknown[] =>
+  (host.callsOf('plugin.request') as Array<{ name: string; input?: unknown; data?: unknown }>).filter((c) => c.name === name).map((c) => c.input ?? c.data)
+/** Looks at everything that is drawn, titles and labels included. */
+const says = (p: TestPanel, text: string): boolean => JSON.stringify(p.tree()).includes(JSON.stringify(text).slice(1, -1))
+const button = (name: string) => ({ type: 'Button', text: name })
+
+describe('a new task', () => {
+  test('is only a draft until it is confirmed', async () => {
+    const { panel, host } = await show(state(), { 'tasks.create': { ok: true, id: 't1' } })
+    assert.ok(says(panel, 'Nothing is sent before you confirm.'))
+    assert.equal(panel.find(button('Review'))!.disabled, true, 'without a text')
+    await panel.type({ label: 'Task' }, 'Fix the login test')
+    await panel.select({ label: 'Service' }, 'antigravity')
+    await panel.press(button('Review'))
+    const [sent] = asked(host, 'tasks.create') as Array<{ provider: string; prompt: string; workspaceId: string; key: string }>
+    assert.deepEqual([sent!.provider, sent!.prompt, sent!.workspaceId], ['antigravity', 'Fix the login test', 'here'])
+    assert.equal(panel.valueOf({ label: 'Task' }), '')
+    assert.deepEqual(asked(host, 'tasks.confirm'), [])
+  })
+
+  test('keeps its text and its key when it could not be created', async () => {
+    let fail = true
+    const { panel, host } = await show(state(), { 'tasks.create': () => (fail ? { ok: false, code: 'storage_failed' } : { ok: true, id: 't1' }) })
+    await panel.type({ label: 'Task' }, 'x')
+    await panel.press(button('Review'))
+    assert.ok(says(panel, 'Orca could not save this, so nothing was started.'))
+    assert.equal(panel.valueOf({ label: 'Task' }), 'x')
+    fail = false
+    await panel.press(button('Review'))
+    await panel.type({ label: 'Task' }, 'another')
+    await panel.press(button('Review'))
+    const keys = asked(host, 'tasks.create').map((i) => (i as { key: string }).key)
+    assert.equal(keys[0], keys[1], 'the same task')
+    assert.notEqual(keys[1], keys[2], 'a new task')
+  })
+
+  test('needs a workspace on this computer and a service that is turned on', async () => {
+    const { panel } = await show(state(), { 'workspaces.list': { workspaces: [], focusedId: null, hidden: 2 } })
+    assert.ok(says(panel, 'Open a workspace on this computer first.') && says(panel, '2 on SSH hosts or in WSL are not listed'))
+    await panel.type({ label: 'Task' }, 'x')
+    assert.equal(panel.find(button('Review'))!.disabled, true)
+    const off = await show(state([], { enabled: { codex: false, claude: false, antigravity: false } }))
+    assert.ok(says(off.panel, 'All services are turned off in the plugin settings.'))
+    const some = await show(state([], { enabled: { codex: false, claude: true, antigravity: false } }))
+    assert.equal(some.panel.valueOf({ label: 'Service' }), 'claude')
+  })
+})
+
+describe('before a task is sent', () => {
+  const readOnly = 'None: the task is read-only'
+  for (const [name, shown, over, texts, not] of [
+    ['Codex without an environment', { provider: 'codex' }, {}, [readOnly, 'it cannot change files'], ['env_1']],
+    ['Codex with one', { provider: 'codex' }, { environment: { state: 'set', id: 'env_1' } }, ['env_1'], [readOnly]],
+    ['Codex with a wrong one', { provider: 'codex' }, { environment: { state: 'invalid' } }, ['The id in the settings is not valid'], [readOnly]],
+    ['Claude', { provider: 'claude' }, {}, ['the session works on a copy of it', 'each check uses a little more quota'], [readOnly]],
+    ['Claude without checks', { provider: 'claude' }, { autoCheck: false }, ['Only when you press "Check now"'], []],
+    ['Antigravity', { provider: 'antigravity' }, {}, ['does not get the files of this workspace', 'run commands without asking'], [readOnly]]
+  ] as const) {
+    test(`${name}: the panel says what it gets and what it may do`, async () => {
+      const { panel, host } = await show(state([draft(shown)], over as Partial<PanelState>), { 'tasks.confirm': { ok: true } })
+      for (const text of [...texts, 'demo / here', 'Uses the quota of your own account.']) assert.ok(says(panel, text), text)
+      for (const text of not) assert.ok(!says(panel, text), `not: ${text}`)
+      await panel.press(button('Confirm and send'))
+      assert.deepEqual(asked(host, 'tasks.confirm'), [{ id: 't1' }])
+    })
+  }
+
+  test('one press is one request, and other buttons wait for it', async () => {
+    let answer: ((v: { ok: true }) => void) | undefined
+    const { panel, host } = await show(state([draft()]), { 'tasks.confirm': () => new Promise((r) => (answer = r)) })
+    const pressed = panel.press(button('Confirm and send'))
+    await new Promise((r) => setTimeout(r, 20))
+    assert.equal(panel.find(button('Confirm and send'))!.disabled, true)
+    assert.equal(panel.find(button('Discard'))!.disabled, true)
+    answer!({ ok: true })
+    await pressed
+    assert.equal(asked(host, 'tasks.confirm').length, 1)
+  })
+})
+
+describe('a task in the list', () => {
+  test('shows every status and every reason in both languages', async () => {
+    for (const [locale, lang] of [['en-US', 'en'], ['zh-TW', 'zh-TW'], ['zh-CN', 'zh-TW'], ['ja', 'en']] as const) {
+      const tasks = REASONS.map((code, i) =>
+        task({
+          id: `t${i}`, provider: PROVIDERS[i % 3]!, status: STATUSES[1 + (i % 6)]!, turns: 1 + (i % 2), reason: { at: 1, status: 'running', code, detail: `detail ${i}` },
+          link: 'https://claude.ai/code/session_EXAMPLE1', checkedAt: 5, nextCheckAt: 6, can: { check: true, followUp: true, open: true }
+        })
+      )
+      const { panel } = await show(state(tasks, { live: 2 }), {}, locale)
+      const drawn = JSON.stringify(panel.tree())
+      for (const code of REASONS) assert.ok(drawn.includes(JSON.stringify(reasonText(lang, code))), `${lang} ${code}`)
+      for (const status of STATUSES.slice(1)) assert.ok(drawn.includes(statusText(lang, status)), `${lang} ${status}`)
+      assert.deepEqual([panel.errors, panel.warnings], [[], []])
+    }
+  })
+
+  test('opens its page in the browser, and never another kind of address', async () => {
+    const good = await show(state([task({ status: 'running', link: 'https://claude.ai/code/session_EXAMPLE1' })]))
+    await good.panel.press(button('Open in browser'))
+    assert.deepEqual(good.host.callsOf('shell.openExternal'), [{ url: 'https://claude.ai/code/session_EXAMPLE1' }])
+    const bad = await show(state([task({ status: 'running', link: 'file:///etc/passwd' })]))
+    await bad.panel.press(button('Open in browser'))
+    assert.deepEqual(bad.host.callsOf('shell.openExternal'), [])
+  })
+
+  test('is checked by hand, and says so when nothing changed', async () => {
+    let seen: Reason | null = null
+    const { panel } = await show(state([task({ provider: 'claude', status: 'unknown', can: { check: true, followUp: false, open: false } })]), { 'tasks.check': () => ({ ok: true, seen }) })
+    await panel.press(button('Check now'))
+    assert.ok(says(panel, 'Nothing new.'))
+    seen = { code: 'claude_unreadable', detail: 'signed out' }
+    await panel.press(button('Check now'))
+    assert.ok(says(panel, 'The session could not be read.') && says(panel, 'signed out'))
+  })
+
+  test('shows its terminal, or says that it is gone', async () => {
+    for (const [result, text] of [['nothing', 'The terminal is no longer there.'], ['resumed', 'opening in a new terminal']] as const) {
+      const { panel } = await show(state([task({ provider: 'antigravity', status: 'done', can: { check: true, followUp: false, open: true } })]), { 'tasks.open': { ok: true, result } })
+      await panel.press(button('Open terminal'))
+      assert.ok(says(panel, text), text)
+    }
+  })
+
+  test('takes a follow-up', async () => {
+    const { panel, host } = await show(state([task({ status: 'done', can: { check: true, followUp: true, open: false } })]), { 'tasks.followUp': { ok: true } })
+    await panel.press(button('Follow up'))
+    assert.ok(says(panel, 'Starts a new turn and uses quota.'))
+    await panel.type({ label: 'Follow-up' }, 'and now?')
+    await panel.press(button('Send'))
+    assert.deepEqual(asked(host, 'tasks.followUp'), [{ id: 't1', text: 'and now?' }])
+    assert.equal(panel.find({ label: 'Follow-up' }), null)
+  })
+
+  test('is removed after a warning that its cloud task may go on', async () => {
+    for (const [status, warns] of [['running', true], ['unknown', true], ['done', false]] as const) {
+      const { panel, host } = await show(state([task({ status })]), { 'tasks.forget': { ok: true } })
+      await panel.press(button('Remove'))
+      assert.equal(says(panel, 'This does not stop the cloud task'), warns, status)
+      assert.deepEqual(asked(host, 'tasks.forget'), [])
+      await panel.press(button('Remove from the list'))
+      assert.deepEqual(asked(host, 'tasks.forget'), [{ id: 't1' }])
+    }
+    const { panel, host } = await show(state([draft()]), { 'tasks.forget': { ok: true } })
+    await panel.press(button('Discard'))
+    assert.equal(asked(host, 'tasks.forget').length, 1, 'a draft goes at once')
+  })
+
+  test('shows the reply, the full text and the history, also when they are long', async () => {
+    const reply = `<b>not html</b> [link](https://example.com)\n${'x'.repeat(MAX_REPLY_CHARS)}`
+    const long: TaskDetail = {
+      ...task({ status: 'failed', turns: 2 }), prompt: 'the full text of the task', workspacePath: '/work/demo', cloudId: 'thread-1', reply, replyTurn: 1,
+      history: [{ at: 1, status: 'starting', code: 'confirmed' }, { at: 2, status: 'failed', code: 'codex_turn_failed' }]
+    }
+    const { panel } = await show(state([task({ status: 'failed', turns: 2 })]), { 'tasks.get': { task: long } })
+    await panel.press(button('Details'))
+    assert.ok(says(panel, 'Reply to turn 1') && says(panel, 'thread-1') && says(panel, '/work/demo') && says(panel, reasonText('en', 'confirmed')))
+    assert.equal(panel.findAll({ type: 'CodeView' })[0]!.props.code, reply, 'as plain text')
+    assert.deepEqual([panel.findAll({ type: 'Markdown' }), panel.findAll({ type: 'Link' })], [[], []])
+    await panel.press(button('Copy into a new task'))
+    assert.equal(panel.valueOf({ label: 'Task' }), 'the full text of the task')
+  })
+})
+
+describe('the panel', () => {
+  test('says when it could not load, and tries again', async () => {
+    let broken = true
+    const { panel } = await show(state(), { 'tasks.list': () => { if (broken) throw hostError('unavailable'); return state([task({ status: 'done' })]) } })
+    assert.ok(says(panel, 'The tasks could not be loaded.'))
+    broken = false
+    await panel.press(button('Try again'))
+    assert.ok(says(panel, 'Fix the login test'))
+  })
+
+  test('follows the worker, and tells it the language', async () => {
+    let tasks: TaskSummary[] = []
+    const { panel, host } = await show(state(), { 'tasks.list': () => state(tasks) }, 'zh-TW')
+    assert.ok(says(panel, '還沒有任務'))
+    assert.deepEqual(asked(host, 'tasks.list')[0], { locale: 'zh-TW' })
+    tasks = [task({ status: 'running' })]
+    await panel.post('tasks.changed', { live: 1 })
+    assert.ok(says(panel, 'Fix the login test') && says(panel, '執行中'))
+  })
+
+  test('keeps a text that was not sent when it is closed', async () => {
+    const first = await show(state())
+    await first.panel.type({ label: 'Task' }, 'half a tho')
+    const saved = first.panel.persisted.plugin
+    await first.panel.unmount()
+    const { panel } = await show(state(), {}, 'en-US', saved)
+    assert.equal(panel.valueOf({ label: 'Task' }), 'half a tho')
+  })
+})

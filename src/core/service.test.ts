@@ -1,201 +1,403 @@
-// TaskService rules with a fake provider: queueing, dedupe, restart, notifications, input checks.
+// The rules of the TaskService, with a fake provider: queueing, double presses, restarts, settings.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { Observation, Provider } from './provider'
-import { TaskService, ServiceError } from './service'
+import { FakeProvider, memoryKv, WORKSPACE } from './fakes'
+import { LaunchError } from './provider'
+import { INVALID_ENVIRONMENT, ServiceError, TaskService, type Options, type ServiceErrorCode } from './service'
 import { TaskStore, type KeyValue } from './store'
-import type { TaskRecord } from './types'
+import type { ProviderId } from './types'
 
-function memoryKv(): KeyValue {
-  const data = new Map<string, unknown>()
-  return {
-    async get(k) {
-      return data.get(k)
-    },
-    async set(k, v) {
-      data.set(k, JSON.parse(JSON.stringify(v)))
-    }
-  }
-}
-
-class FakeProvider implements Provider {
-  constructor(readonly id: 'claude' | 'codex' = 'claude') {}
-  readonly supportsFollowUp = false
-  launched: string[] = []
-  failLaunch: string | undefined
-  observation: Observation | undefined
-  prepare(task: TaskRecord, turn: number): Partial<TaskRecord> {
-    return { terminalId: `term-${task.id}-${turn}` }
-  }
-  async launch(task: TaskRecord): Promise<Partial<TaskRecord>> {
-    if (this.failLaunch) throw new Error(this.failLaunch)
-    this.launched.push(task.id)
-    return {}
-  }
-  async observe(): Promise<Observation | undefined> {
-    return this.observation
-  }
-}
-
-function build(maxLive = 2, kv: KeyValue = memoryKv()) {
-  let clock = 1000
+async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv()) {
+  const clock = { now: 1_000_000 }
+  /** Files on this computer: `locked` ones are in use and cannot be deleted. */
+  const files = { deleted: [] as string[], locked: new Set<string>() }
   let seq = 0
-  const provider = new FakeProvider()
-  const notified: Array<[string, string]> = []
+  const options: Options = { maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, ...over }
+  const providers = { codex: new FakeProvider('codex'), claude: new FakeProvider('claude'), antigravity: new FakeProvider('antigravity') }
+  providers.codex.supportsFollowUp = true
+  const notified: string[] = []
   const store = new TaskStore(kv)
+  await store.load()
   const service = new TaskService({
     store,
-    providers: { claude: provider },
-    maxLive: () => maxLive,
-    now: () => (clock += 1),
+    providers,
+    options: () => options,
+    now: () => (clock.now += 1),
     newId: () => `id-${++seq}`,
-    notify: (t, status) => notified.push([t.id, status])
+    notify: (t, status) => notified.push(`${t.id} ${status}`),
+    removeFiles: (id) => !files.locked.has(id) && files.deleted.push(id) > 0
   })
-  return { service, provider, store, notified }
+  const add = (key: string, provider: ProviderId = 'claude', prompt = 'do it') =>
+    service.create({ provider, prompt, idempotencyKey: key, workspace: WORKSPACE })
+  return { service, store, options, clock, files, notified, add, ...providers }
 }
 
-const input = (key: string, prompt = 'do it') => ({
-  provider: 'claude' as const,
-  prompt,
-  idempotencyKey: key,
-  workspaceId: 'ws-1'
-})
+const refusedWith = (code: ServiceErrorCode) => (err: unknown) => err instanceof ServiceError && err.code === code
 
-describe('TaskService', () => {
-  it('a repeated create with the same key returns the same task', async () => {
-    const { service } = build()
-    const a = await service.create(input('same'))
-    const b = await service.create(input('same'))
+describe('creating a task', () => {
+  it('stores a draft and starts nothing', async () => {
+    const { service, add, claude } = await build()
+    const t = await add('a', 'claude', '  do it  ')
+    assert.deepEqual([t.status, t.queued, t.prompt, t.turns], ['pending', false, 'do it', 0])
+    await service.tick()
+    assert.deepEqual(claude.launched, [])
+  })
+
+  it('finds the same task for the same key', async () => {
+    const { service, add } = await build()
+    const [a, b] = await Promise.all([add('same'), add('same')])
     assert.equal(a.id, b.id)
     assert.equal(service.list().length, 1)
   })
 
-  it('refuses empty, oversized and unknown input before storing anything', async () => {
-    const { service } = build()
-    await assert.rejects(service.create(input('e', '   ')), (e: ServiceError) => e.code === 'invalid_input')
-    await assert.rejects(service.create(input('long', 'x'.repeat(8001))), (e: ServiceError) => e.code === 'invalid_input')
-    await assert.rejects(service.create({ ...input('ws'), workspaceId: undefined }), (e: ServiceError) => e.code === 'invalid_input')
+  it('refuses what cannot be sent before storing anything', async () => {
+    const { service, options, add } = await build()
+    await assert.rejects(add('e', 'claude', '   '), refusedWith('prompt_size'))
+    await assert.rejects(add('s', 'claude', 'session_01ABC'), refusedWith('prompt_is_session'))
+    await assert.rejects(add('c', 'antigravity', '/exit'), refusedWith('prompt_is_command'))
+    await assert.rejects(add('p', 'nobody' as ProviderId), refusedWith('unknown_service'))
+    await assert.rejects(service.create({ provider: 'claude', prompt: 'x', idempotencyKey: 'w', workspace: undefined }), refusedWith('no_workspace'))
+    options.enabled.claude = false
+    await assert.rejects(add('d'), refusedWith('service_disabled'))
     assert.equal(service.list().length, 0)
   })
+})
 
-  it('Codex needs an existing folder', async () => {
-    const provider = new FakeProvider('codex')
-    const service = new TaskService({
-      store: new TaskStore(memoryKv()),
-      providers: { codex: provider },
-      maxLive: () => 2,
-      folderExists: (p) => p === '/exists'
-    })
-    await assert.rejects(
-      service.create({ provider: 'codex', prompt: 'x', idempotencyKey: 'c', cwd: '/nope' }),
-      (e: ServiceError) => e.code === 'invalid_input'
-    )
-    const ok = await service.create({ provider: 'codex', prompt: 'x', idempotencyKey: 'c2', cwd: '/exists' })
-    assert.equal(ok.status, 'pending')
-  })
-
-  it('a provider that is not registered is reported as unavailable', async () => {
-    const { service } = build()
-    await assert.rejects(
-      service.create({ provider: 'codex', prompt: 'x', idempotencyKey: 'n', cwd: '/' }),
-      (e: ServiceError) => e.code === 'provider_unavailable'
-    )
-  })
-
-  it('a double press of Confirm starts the task once', async () => {
-    const { service, provider } = build()
-    const t = await service.create(input('dbl'))
+describe('confirming', () => {
+  it('starts once for a double press', async () => {
+    const { service, add, claude } = await build()
+    const t = await add('a')
     await Promise.all([service.confirm(t.id), service.confirm(t.id)])
-    assert.deepEqual(provider.launched, [t.id])
+    await service.confirm(t.id)
+    assert.deepEqual(claude.launched, [t.id])
     assert.equal(service.get(t.id)!.status, 'starting')
+    assert.equal(service.get(t.id)!.terminalId, `term-${t.id}`)
   })
 
-  it('tasks over the limit wait in the queue and start when a slot frees up', async () => {
-    const { service, provider } = build(1)
-    const a = await service.create(input('a'))
-    const b = await service.create(input('b'))
-    await service.confirm(a.id)
-    await service.confirm(b.id)
-    assert.equal(service.get(b.id)!.status, 'pending')
-    assert.equal(service.get(b.id)!.queued, true)
-    provider.observation = { status: 'done', source: 'test', detail: 'finished' }
+  it('queues over the limit and starts the next one when a slot is free', async () => {
+    const { service, add, claude, options } = await build({ maxLive: 1 })
+    const [a, b, c] = [await add('a'), await add('b'), await add('c')]
+    for (const t of [a, b, c]) await service.confirm(t.id)
+    assert.deepEqual(claude.launched, [a.id])
+    assert.deepEqual([b, c].map((t) => service.get(t.id)!.queued), [true, true])
+    claude.seen = { status: 'done', code: 'claude_turn_ended' }
     await service.observe(a.id)
-    assert.equal(service.get(a.id)!.status, 'done')
-    assert.equal(service.get(b.id)!.status, 'starting', 'the queued task started')
-    assert.deepEqual(provider.launched, [a.id, b.id])
+    assert.deepEqual(claude.launched, [a.id, b.id])
+    assert.equal(options.maxLive, 1)
   })
 
-  it('a launch that throws before anything started is failed, with the message', async () => {
-    const { service, provider } = build()
-    provider.failLaunch = 'binary not found'
-    const t = await service.create(input('bad'))
-    await service.confirm(t.id)
-    assert.equal(service.get(t.id)!.status, 'failed')
-    assert.equal(service.get(t.id)!.error, 'binary not found')
-  })
-
-  it('after a restart, a task that never got a launch is unknown and is not resent', async () => {
+  it('does not start anything that could not be saved', async () => {
     const kv = memoryKv()
-    const before = build(2, kv)
-    const t = await before.service.create(input('restart'))
-    // Simulate a crash after `starting` was saved and before anything was prepared or launched.
-    await before.store.mutate(() => before.store.put({ ...before.service.get(t.id)!, status: 'starting' }))
-    const provider = new FakeProvider()
-    const store2 = new TaskStore(kv)
-    await store2.load()
-    const service = new TaskService({ store: store2, providers: { claude: provider }, maxLive: () => 2 })
-    await service.reconcile()
-    assert.equal(service.get(t.id)!.status, 'unknown')
-    assert.deepEqual(provider.launched, [], 'nothing was launched again')
-  })
-
-  it('notifies once for done, failed and needs_input, not for running', async () => {
-    const { service, provider, notified } = build()
-    const t = await service.create(input('n'))
-    await service.confirm(t.id)
-    provider.observation = { status: 'needs_input', source: 'screen', detail: 'trust prompt' }
-    await service.observe(t.id)
-    provider.observation = { status: 'running', source: 'screen', detail: 'x' }
-    await service.observe(t.id)
-    provider.observation = { status: 'done', source: 'screen', detail: 'y' }
-    await service.observe(t.id)
-    assert.deepEqual(notified, [
-      [t.id, 'needs_input'],
-      [t.id, 'done']
-    ])
-  })
-
-  it('an illegal observation is ignored rather than applied', async () => {
-    const { service, provider } = build()
-    const t = await service.create(input('ill'))
-    provider.observation = { status: 'done', source: 'bogus', detail: 'pending cannot be done' }
-    await service.observe(t.id)
+    const { service, add, claude } = await build({}, kv)
+    const t = await add('a')
+    kv.broken = true
+    await assert.rejects(service.confirm(t.id))
+    assert.deepEqual(claude.launched, [])
     assert.equal(service.get(t.id)!.status, 'pending')
   })
 
-  it('a follow-up is refused for providers without one and for tasks that are not done', async () => {
-    const { service } = build()
-    const t = await service.create(input('fu'))
-    await service.confirm(t.id)
-    await assert.rejects(service.followUp(t.id, 'more'), (e: ServiceError) => e.code === 'not_supported')
+  it('does not start Codex read-only because of a typing error in the environment id', async () => {
+    const { service, add, codex, options } = await build({ environment: INVALID_ENVIRONMENT })
+    const t = await add('a', 'codex')
+    await assert.rejects(service.confirm(t.id), refusedWith('bad_environment'))
+    assert.deepEqual(codex.launched, [])
+    options.environment = 'env_1'
+    assert.equal((await service.confirm(t.id)).environment, 'env_1')
   })
 
-  it('forget removes the local record and says whether it was still live', async () => {
-    const { service } = build()
-    const t = await service.create(input('f'))
+  it('puts a queued task back to a draft when its service was turned off', async () => {
+    const { service, add, options, claude } = await build({ maxLive: 1 })
+    const [a, b] = [await add('a'), await add('b')]
+    await service.confirm(a.id)
+    await service.confirm(b.id)
+    options.enabled.claude = false
+    claude.seen = { status: 'done', code: 'claude_turn_ended' }
+    await service.observe(a.id)
+    assert.deepEqual([service.get(b.id)!.status, service.get(b.id)!.queued], ['pending', false])
+    assert.deepEqual(claude.launched, [a.id])
+  })
+})
+
+describe('a start that fails', () => {
+  it('is failed when nothing was handed over', async () => {
+    const { service, add, claude, notified } = await build()
+    claude.failLaunch = new LaunchError({ code: 'node_missing' })
+    const t = await add('a')
     await service.confirm(t.id)
-    const result = await service.forget(t.id)
-    assert.deepEqual(result, { removed: true, wasLive: true })
-    assert.equal(service.get(t.id), undefined)
+    assert.equal(service.get(t.id)!.status, 'failed')
+    assert.equal(service.get(t.id)!.evidence.at(-1)!.code, 'node_missing')
+    assert.deepEqual(notified, [`${t.id} failed`])
   })
 
-  it('observation patches are saved even without a status change', async () => {
-    const { service, provider } = build()
-    const t = await service.create(input('p'))
+  it('is unknown when that is not certain', async () => {
+    const { service, add, claude } = await build()
+    claude.failLaunch = new Error('timed out')
+    claude.unsent = false
+    const t = await add('a')
     await service.confirm(t.id)
-    provider.observation = { status: 'starting', source: 'screen', detail: 'link seen', patch: { link: 'https://example.invalid/x' } }
+    assert.equal(service.get(t.id)!.status, 'unknown')
+    assert.equal(service.get(t.id)!.evidence.at(-1)!.code, 'launch_unclear')
+  })
+})
+
+describe('observing', () => {
+  it('notifies once for each status that needs attention', async () => {
+    const { service, add, claude, notified } = await build()
+    const t = await add('a')
+    await service.confirm(t.id)
+    for (const seen of [
+      { status: 'needs_input', code: 'terminal_asks' },
+      { status: 'needs_input', code: 'terminal_asks' },
+      { status: 'running', code: 'claude_created' },
+      { status: 'done', code: 'claude_turn_ended' }
+    ] as const) {
+      claude.seen = seen
+      await service.observe(t.id)
+    }
+    assert.deepEqual(notified, [`${t.id} needs_input`, `${t.id} done`])
+  })
+
+  it('ignores what the state machine does not allow, and a provider that throws', async () => {
+    const { service, add, claude } = await build()
+    const t = await add('a')
+    claude.seen = { status: 'done', code: 'claude_turn_ended' }
     await service.observe(t.id)
-    assert.equal(service.get(t.id)!.link, 'https://example.invalid/x')
+    assert.equal(service.get(t.id)!.status, 'pending')
+    await service.confirm(t.id)
+    claude.observe = async () => { throw new Error('unreadable') }
+    await service.observe(t.id)
     assert.equal(service.get(t.id)!.status, 'starting')
+  })
+
+  it('saves new fields and new reasons without a change of status, and nothing when all is equal', async () => {
+    const kv = memoryKv()
+    const { service, add, claude } = await build({}, kv)
+    const t = await add('a')
+    await service.confirm(t.id)
+    claude.seen = { status: 'running', code: 'claude_created', patch: { link: 'https://example.invalid/x' } }
+    await service.observe(t.id)
+    claude.seen = { status: 'running', code: 'claude_working', patch: { lastReply: 'half' } }
+    await service.observe(t.id)
+    const seen = service.get(t.id)!
+    assert.deepEqual([seen.link, seen.lastReply, seen.replyTurn, seen.evidence.at(-1)!.code], ['https://example.invalid/x', 'half', 1, 'claude_working'])
+    const writes = kv.copies.length
+    await service.observe(t.id)
+    assert.equal(kv.copies.length, writes)
+  })
+
+  it('keeps an id or address that comes with a status it refuses, and nothing else of it', async () => {
+    const { service, add, claude, notified } = await build()
+    const t = await add('a')
+    await service.confirm(t.id)
+    claude.seen = { status: 'done', code: 'claude_turn_ended', patch: { lastReply: 'one' } }
+    await service.observe(t.id)
+    claude.seen = { status: 'unknown', code: 'agy_closed', patch: { cloudId: 'late-id', link: 'https://example.invalid/late', lastReply: 'other' } }
+    await service.observe(t.id)
+    const seen = service.get(t.id)!
+    assert.deepEqual([seen.status, seen.evidence.at(-1)!.code, seen.lastReply], ['done', 'claude_turn_ended', 'one'])
+    assert.deepEqual([seen.cloudId, seen.link], ['late-id', 'https://example.invalid/late'])
+    assert.equal(notified.length, 1)
+  })
+
+  it('looks at live tasks each time, at unknown ones now and then for a day, at finished ones only while they can change', async () => {
+    const { service, add, claude, clock } = await build()
+    const t = await add('a')
+    await service.confirm(t.id)
+    const looks = async () => {
+      const before = claude.manual.length
+      await service.tick()
+      return claude.manual.length - before
+    }
+    assert.equal(await looks(), 1)
+    claude.seen = { status: 'unknown', code: 'cli_no_session' }
+    assert.equal(await looks(), 1)
+    assert.equal(await looks(), 0)
+    clock.now += 61_000
+    assert.equal(await looks(), 1)
+    clock.now += 25 * 60 * 60_000
+    assert.equal(await looks(), 0)
+    claude.seen = { status: 'done', code: 'claude_turn_ended' }
+    await service.check(t.id)
+    assert.equal(claude.manual.at(-1), true)
+    assert.equal(await looks(), 0)
+    claude.watch = true
+    assert.equal(await looks(), 1)
+  })
+
+  it('answers a check by hand with what was seen, also when it changes nothing', async () => {
+    const { service, add, claude } = await build()
+    const t = await add('a')
+    assert.equal((await service.check(t.id)).seen, undefined, 'a draft')
+    await service.confirm(t.id)
+    claude.seen = { status: 'done', code: 'claude_turn_ended' }
+    await service.check(t.id)
+    claude.seen = { status: 'unknown', code: 'claude_unreadable', detail: 'signed out' }
+    const { task, seen } = await service.check(t.id)
+    assert.equal(task.status, 'done', 'a finished turn stays finished')
+    assert.deepEqual(seen, { code: 'claude_unreadable', detail: 'signed out' })
+  })
+})
+
+describe('follow-ups', () => {
+  const finished = async (over: Partial<Options> = {}) => {
+    const all = await build(over)
+    const t = await all.add('a', 'codex', 'first')
+    await all.service.confirm(t.id)
+    all.codex.seen = { status: 'done', code: 'codex_done', patch: { cloudId: 'abc', lastReply: 'one' } }
+    await all.service.observe(t.id)
+    all.codex.seen = undefined
+    return { ...all, id: t.id }
+  }
+
+  it('start one new turn and keep the reply of the turn before it, marked as such', async () => {
+    const { service, codex, id } = await finished()
+    const results = await Promise.allSettled([service.followUp(id, 'second'), service.followUp(id, 'second')])
+    assert.deepEqual(results.map((r) => r.status), ['fulfilled', 'rejected'], 'a double press')
+    const t = service.get(id)!
+    assert.deepEqual([t.status, t.turns, t.lastReply, t.replyTurn, t.cloudId], ['starting', 2, 'one', 1, 'abc'])
+    assert.deepEqual(codex.sent, ['first', 'second'])
+  })
+
+  it('are refused without support, before the end, and over the limit', async () => {
+    const { service, add, claude, id, options } = await finished()
+    const c = await add('c')
+    await service.confirm(c.id)
+    await assert.rejects(service.followUp(c.id, 'x'), refusedWith('not_supported'))
+    options.maxLive = 1
+    await assert.rejects(service.followUp(id, 'x'), refusedWith('busy'))
+    options.maxLive = 2
+    await assert.rejects(service.followUp(id, '  '), refusedWith('prompt_size'))
+    await service.followUp(id, 'x')
+    await assert.rejects(service.followUp(id, 'x'), refusedWith('not_done'))
+    assert.equal(claude.launched.length, 1)
+  })
+
+  it('leave the finished turn alone when they could not be sent', async () => {
+    const { service, codex, id } = await finished()
+    codex.failLaunch = new LaunchError({ code: 'node_missing' })
+    const t = await service.followUp(id, 'second')
+    assert.deepEqual([t.status, t.evidence.at(-1)!.code, t.lastReply, t.replyTurn], ['done', 'follow_up_not_sent', 'one', 1])
+  })
+
+  it('are not finished by a look that started before them', async () => {
+    const { service, codex, id } = await finished()
+    let answer: (() => void) | undefined
+    codex.observe = () => new Promise((r) => { answer = () => r({ status: 'done', code: 'codex_done', patch: { lastReply: 'one' } }) })
+    const look = service.observe(id)
+    await service.followUp(id, 'second')
+    answer!()
+    await look
+    assert.deepEqual([service.get(id)!.status, service.get(id)!.turns], ['starting', 2])
+  })
+})
+
+describe('after a restart', () => {
+  it('a turn that was being started is unknown and never sent again, at every moment of the start', async () => {
+    const kv = memoryKv()
+    const first = await build({}, kv)
+    const t = await first.add('a', 'codex', 'first')
+    await first.service.confirm(t.id)
+    first.codex.seen = { status: 'done', code: 'codex_done', patch: { cloudId: 'abc', lastReply: 'one' } }
+    await first.service.observe(t.id)
+    await first.service.followUp(t.id, 'second')
+    const seen: string[] = []
+    for (const copy of kv.copies) {
+      const again = await build({}, memoryKv(copy))
+      const before = again.service.get(t.id)!
+      await again.service.reconcile()
+      const after = again.service.get(t.id)!
+      seen.push(`${before.status}/${before.turns} -> ${after.status}`)
+      assert.deepEqual(again.codex.launched, [], `sent again from ${before.status}`)
+      if (before.status === 'starting') assert.equal(after.status, 'unknown')
+      if (after.status === 'done') assert.equal(after.replyTurn, after.turns, 'only a turn with its own reply is finished')
+    }
+    assert.deepEqual([...new Set(seen)], ['pending/0 -> pending', 'starting/1 -> unknown', 'done/1 -> done', 'starting/2 -> unknown'])
+  })
+
+  it('says whether the text had been handed over', async () => {
+    for (const [unsent, code] of [[true, 'restart_unsent'], [false, 'restart_unconfirmed']] as const) {
+      const kv = memoryKv()
+      const first = await build({}, kv)
+      await first.service.confirm((await first.add('a')).id)
+      const again = await build({}, memoryKv(kv.data))
+      again.claude.unsent = unsent
+      await again.service.reconcile()
+      assert.equal(again.service.list()[0]!.evidence.at(-1)!.code, code)
+    }
+  })
+
+  it('finds a turn again whose launcher did run, and starts what was only queued', async () => {
+    const kv = memoryKv()
+    const first = await build({ maxLive: 1 }, kv)
+    const [a, b] = [await first.add('a'), await first.add('b')]
+    await first.service.confirm(a.id)
+    await first.service.confirm(b.id)
+    const again = await build({ maxLive: 1 }, memoryKv(kv.data))
+    again.claude.unsent = false
+    again.claude.seen = { status: 'running', code: 'claude_created' }
+    await again.service.reconcile()
+    assert.equal(again.service.get(a.id)!.status, 'running')
+    assert.deepEqual(again.claude.launched, [], 'the slot is taken again')
+    again.claude.seen = { status: 'done', code: 'claude_turn_ended' }
+    await again.service.observe(a.id)
+    assert.deepEqual(again.claude.launched, [b.id])
+  })
+})
+
+describe('removing', () => {
+  it('forgets the task and its files, and lets the next one start', async () => {
+    const { service, add, claude, files } = await build({ maxLive: 1 })
+    const [a, b] = [await add('a'), await add('b')]
+    await service.confirm(a.id)
+    await service.confirm(b.id)
+    await service.forget(a.id)
+    await service.forget(a.id)
+    assert.equal(service.get(a.id), undefined)
+    assert.deepEqual(files.deleted, [a.id])
+    assert.deepEqual(claude.launched, [a.id, b.id])
+  })
+
+  it('deletes files that were in use later, also after a restart, and then keeps no trace', async () => {
+    const kv = memoryKv()
+    const first = await build({}, kv)
+    const t = await first.add('a')
+    first.files.locked.add(t.id)
+    await first.service.forget(t.id)
+    await first.service.cleanUp(0)
+    assert.deepEqual(first.files.deleted, [])
+    const again = await build({}, memoryKv(kv.data))
+    assert.deepEqual(again.service.list(), [])
+    await again.service.cleanUp(0)
+    await again.service.cleanUp(0)
+    assert.deepEqual(again.files.deleted, [t.id])
+    assert.equal((await build({}, kv)).store.removed().length, 1)
+  })
+
+  it('never deletes files of a task it does not know', async () => {
+    const { service, files } = await build()
+    await service.cleanUp(Number.MAX_SAFE_INTEGER)
+    await service.forget('of-another-copy-of-the-plugin')
+    assert.deepEqual(files.deleted, [])
+  })
+
+  it('releases the files of tasks that ended long ago and keeps their entries', async () => {
+    const { service, add, claude, clock, files } = await build()
+    const [a, b] = [await add('a'), await add('b')]
+    await service.confirm(a.id)
+    await service.confirm(b.id)
+    claude.seen = { status: 'done', code: 'claude_turn_ended' }
+    await service.observe(a.id)
+    await service.cleanUp(clock.now - 1000)
+    assert.deepEqual(files.deleted, [], 'too new')
+    clock.now += 1000
+    files.locked.add(a.id)
+    await service.cleanUp(clock.now)
+    assert.ok(service.get(a.id)!.runDir, 'in use')
+    files.locked.clear()
+    await service.cleanUp(clock.now)
+    await service.cleanUp(clock.now)
+    assert.deepEqual(files.deleted, [a.id], 'the live one keeps its files')
+    assert.equal(service.get(a.id)!.runDir, undefined)
+    assert.equal(service.get(a.id)!.status, 'done')
   })
 })

@@ -14,11 +14,69 @@ export const STATUSES = [
 ] as const
 export type TaskStatus = (typeof STATUSES)[number]
 
-/** Why a status changed: which signal or text the decision was based on. */
+/** Why a status was set. Every code has a text in both languages (src/i18n.ts). */
+export const REASONS = [
+  // The person and the queue
+  'created',
+  'confirmed',
+  'slot_free',
+  'follow_up',
+  // Starting: nothing was sent
+  'node_missing',
+  'cli_missing',
+  'cli_shim',
+  'cli_start_failed',
+  'folder_missing',
+  'unsafe_path',
+  'launch_failed',
+  'launcher_silent',
+  'follow_up_not_sent',
+  // Starting: not known whether it was sent
+  'launch_unclear',
+  'restart_unconfirmed',
+  'restart_unsent',
+  // The CLI in the terminal
+  'terminal_asks',
+  'cli_no_session',
+  // Codex
+  'codex_running',
+  'codex_done',
+  'codex_failed',
+  'codex_turn_failed',
+  'codex_outcome_unknown',
+  'codex_ended_early',
+  'codex_other_task',
+  // Claude
+  'claude_created',
+  'claude_working',
+  'claude_question',
+  'claude_turn_ended',
+  'claude_stopped',
+  'claude_unreadable',
+  'claude_checks_off',
+  'claude_checks_over',
+  // Antigravity
+  'agy_working',
+  'agy_question',
+  'agy_turn_ended',
+  'agy_error',
+  'agy_closed'
+] as const
+export type ReasonCode = (typeof REASONS)[number]
+
 export interface Evidence {
   at: number
-  source: string
-  detail: string
+  status: TaskStatus
+  code: ReasonCode
+  /** Raw text that came with it (a CLI message, a question). Untrusted; shown as plain text. */
+  detail?: string
+}
+
+export interface TaskWorkspace {
+  id: string
+  name: string
+  /** Folder on this computer. */
+  path: string
 }
 
 export interface TaskRecord {
@@ -26,33 +84,56 @@ export interface TaskRecord {
   provider: ProviderId
   prompt: string
   createdAt: number
+  /** Last status change. */
   updatedAt: number
   status: TaskStatus
   /** Confirmed by the person but waiting for a free slot. */
   queued: boolean
-  /** Dedupes a double press or a repeated MCP call (reserved for phase 5). */
+  /** Dedupes a double press. */
   idempotencyKey: string
-  /** Codex: the folder the cloud task is started from. */
-  cwd?: string
-  /** Terminal providers: the workspace the terminal opens in. */
-  workspaceId?: string
-  /** Vendor identifier: Codex thread id, Claude session id, Antigravity conversation id. */
+  workspace: TaskWorkspace
+  /** Turns started so far: 1 for the task, +1 per follow-up. */
+  turns: number
+  /** When the latest turn was started. */
+  startedAt?: number
+  /** Folder of the latest turn: its launcher, what the launcher recorded, and the output. */
+  runDir?: string
+  /** Codex: cloud environment the task was started with. Without one the cloud workspace is read-only. */
+  environment?: string
+  /** Vendor id: Codex thread, Claude session, or the Antigravity conversation that can be resumed. */
   cloudId?: string
-  /** Page on the vendor site, https only. */
+  /** Page on the vendor's site, https only. */
   link?: string
   terminalId?: string
-  /** Codex: process id of the running turn; cleared when it ends. */
-  pid?: number
-  /** Codex: JSONL file of the latest turn. */
-  outputFile?: string
-  /** Codex: number of turns submitted (1 for a start, +1 per follow-up). */
-  turns: number
+  /** Claude: transcript checks made for this turn, and when the next automatic one is due. */
+  checks?: { count: number; failures: number; lastAt?: number; nextAt?: number }
   lastReply?: string
+  /** The turn lastReply belongs to; lower than `turns` while a follow-up has no reply yet. */
+  replyTurn?: number
   error?: string
-  /** Most recent transitions, newest last, capped. */
+  /** Most recent reasons, newest last, capped. */
   evidence: Evidence[]
 }
 
 export const MAX_PROMPT_CHARS = 8000
 export const MAX_REPLY_CHARS = 20000
+export const MAX_DETAIL_CHARS = 500
 export const MAX_EVIDENCE = 20
+
+/** Shortens untrusted text before it is stored or shown. Never cuts a character in half. */
+export function clip(text: string, max: number): string {
+  if (text.length <= max) return text
+  const cut = text.slice(0, max)
+  return `${/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut}…`
+}
+
+/** Without undefined fields. Orca refuses to store a value that has one. */
+export function plain<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+/** Index of the last item that passes, or -1. (Orca's typings stop at ES2022, before findLastIndex.) */
+export function lastIndex<T>(list: readonly T[], test: (item: T) => boolean): number {
+  for (let i = list.length - 1; i >= 0; i--) if (test(list[i]!)) return i
+  return -1
+}

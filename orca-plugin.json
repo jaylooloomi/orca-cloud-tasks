@@ -3,37 +3,26 @@
   "id": "cloud-tasks",
   "name": "Cloud Tasks",
   "version": "0.1.0",
-  "description": "Unofficial. Send tasks to the Claude, Codex and Antigravity cloud from Orca and follow them in one panel.",
+  "description": "Unofficial. Send tasks to the Codex, Claude and Antigravity cloud agents from Orca and follow them in one panel.",
   "license": "MIT",
   "author": {
     "name": "jaylooloomi"
   },
   "repository": "https://github.com/jaylooloomi/orca-cloud-tasks",
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.259"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
   "main": "src/worker.ts",
   "capabilities": [
-    {
-      "kind": "storage:own"
-    },
-    {
-      "kind": "settings:own"
-    },
-    {
-      "kind": "workspace:read"
-    },
-    {
-      "kind": "terminal:send"
-    },
-    {
-      "kind": "terminal:read"
-    },
-    {
-      "kind": "notifications:show"
-    }
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "terminal:send" },
+    { "kind": "terminal:read" },
+    { "kind": "notifications:show" }
   ],
   "contributes": {
     "panels": [
@@ -43,6 +32,21 @@
         "icon": "cloud",
         "entry": "src/panel.tsx",
         "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "cloud-tasks.status",
+        "title": "Cloud Tasks: Show Status"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "tasks",
+        "text": "Cloud 0",
+        "icon": "cloud",
+        "tooltip": "Cloud Tasks",
+        "command": "cloud-tasks.status"
       }
     ],
     "settings": [
@@ -56,10 +60,53 @@
         "maximum": 4
       },
       {
-        "key": "notifications",
-        "title": "Notify when a task finishes, fails or needs you",
+        "key": "codexEnabled",
+        "title": "Offer Codex",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "codexEnvironment",
+        "title": "Codex environment id",
+        "description": "Id of a cloud environment that you created at Codex. Without one, Codex tasks are read-only: they can answer but cannot change files.",
+        "type": "string",
+        "default": "",
+        "maxLength": 128,
+        "placeholder": "Empty: read-only"
+      },
+      {
+        "key": "claudeEnabled",
+        "title": "Offer Claude",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "claudeAutoCheck",
+        "title": "Check Claude sessions automatically",
+        "description": "Each check starts the Claude CLI once with a small model and uses a little of your quota: first after 1 minute, then with growing gaps up to 10 minutes, at most 24 times per task. When off, press \"Check now\".",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "antigravityEnabled",
+        "title": "Offer Antigravity",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notifications",
+        "title": "Notify when a turn finishes, fails or needs you",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "retentionDays",
+        "title": "Keep local task files for (days)",
+        "description": "Output and launch files in the .orca-cloud-tasks folder of your home folder are deleted this many days after a task ended. The list keeps its entry.",
+        "type": "integer",
+        "default": 7,
+        "minimum": 1,
+        "maximum": 90
       }
     ]
   }
