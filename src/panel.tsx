@@ -152,7 +152,12 @@ async function openTerminal(id: string): Promise<void> {
 
 async function sendFollowUp({ id, turns }: TaskSummary): Promise<void> {
   set(sent, { id, turns })
-  await act(`follow:${id}`, () => plugin.request('tasks.followUp', { id, text: read(followUp), after: turns }))
+  await act(`follow:${id}`, async () => {
+    const answer = await plugin.request('tasks.followUp', { id, text: read(followUp), after: turns })
+    // Refused, so a new turn is not this one, and the text stays.
+    if (!answer.ok && answer.code !== 'launch_unsaved' && answer.code !== 'internal') set(sent, null)
+    return answer
+  })
 }
 
 /** `warned`: the person has read that the task may keep running. */

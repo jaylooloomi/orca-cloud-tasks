@@ -227,24 +227,49 @@ describe('a task in the list', () => {
     assert.equal(panel.find({ label: 'Follow-up' }), null)
   })
 
-  test('does not offer the text of a follow-up again whose answer was lost, once its turn is there', async () => {
-    let turns = 1
-    const { panel, host } = await show(state(), {
-      'tasks.list': () => state([task({ status: 'done', turns, can: { check: true, followUp: true, open: false } })]),
-      'tasks.followUp': () => { throw hostError('timeout') }
-    })
-    await panel.press(button('Follow up'))
-    await panel.type({ label: 'Follow-up' }, 'and now?')
-    await panel.press(button('Send'))
-    assert.equal(panel.valueOf({ label: 'Follow-up' }), 'and now?', 'not known yet')
-    turns = 2
-    await panel.post('tasks.changed', { live: 0 })
-    assert.equal(panel.find({ label: 'Follow-up' }), null)
-    await panel.press(button('Follow up'))
-    assert.equal(panel.valueOf({ label: 'Follow-up' }), '')
-    await panel.type({ label: 'Follow-up' }, 'another')
-    await panel.press(button('Send'))
-    assert.deepEqual(asked(host, 'tasks.followUp').at(-1), { id: 't1', text: 'another', after: 2 })
+  test('does not offer the text of a follow-up again that may have been sent, once its turn is there', async () => {
+    for (const code of ['timeout', 'launch_unsaved', 'internal'] as const) {
+      let turns = 1
+      const { panel, host } = await show(state(), {
+        'tasks.list': () => state([task({ status: 'done', turns, can: { check: true, followUp: true, open: false } })]),
+        'tasks.followUp': () => {
+          if (code === 'timeout') throw hostError('timeout')
+          return { ok: false, code }
+        }
+      })
+      await panel.press(button('Follow up'))
+      await panel.type({ label: 'Follow-up' }, 'and now?')
+      await panel.press(button('Send'))
+      assert.equal(panel.valueOf({ label: 'Follow-up' }), 'and now?', 'not known yet')
+      turns = 2
+      await panel.post('tasks.changed', { live: 0 })
+      assert.equal(panel.find({ label: 'Follow-up' }), null, code)
+      await panel.press(button('Follow up'))
+      assert.equal(panel.valueOf({ label: 'Follow-up' }), '')
+      await panel.type({ label: 'Follow-up' }, 'another')
+      await panel.press(button('Send'))
+      assert.deepEqual(asked(host, 'tasks.followUp').at(-1), { id: 't1', text: 'another', after: 2 })
+    }
+  })
+
+  test('keeps the text of a follow-up that was refused, also when another window has sent one', async () => {
+    for (const [code, when] of [['turn_changed', 'before'], ['busy', 'after'], ['storage_failed', 'after']] as const) {
+      let turns = 1
+      const { panel, host } = await show(state(), {
+        'tasks.list': () => state([task({ status: 'done', turns, can: { check: true, followUp: true, open: false } })]),
+        'tasks.followUp': () => {
+          if (when === 'before') turns = 2
+          return { ok: false, code }
+        }
+      })
+      await panel.press(button('Follow up'))
+      await panel.type({ label: 'Follow-up' }, 'and now?')
+      await panel.press(button('Send'))
+      turns = 2
+      await panel.post('tasks.changed', { live: 0 })
+      assert.equal(panel.valueOf({ label: 'Follow-up' }), 'and now?', code)
+      assert.equal(asked(host, 'tasks.followUp').length, 1)
+    }
   })
 
   test('says why a follow-up was not sent, and offers its text again', async () => {

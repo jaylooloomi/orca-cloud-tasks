@@ -28,7 +28,7 @@ const LIST = tasks(
   { id: 'running', provider: 'codex', status: 'running', turns: 1, prompt: 'Add tests for the date parser.', environment: 'env_example', evidence: why('running', 'codex_running') },
   {
     id: 'asks', provider: 'claude', status: 'needs_input', turns: 1, prompt: 'Update the changelog for the next release.', cloudId: 'session_EXAMPLE1',
-    link: 'https://claude.ai/code/session_EXAMPLE1', checks: { count: 3, failures: 0, lastAt: NOW - 2 * MINUTE, nextAt: NOW + 600 * MINUTE },
+    link: 'https://claude.ai/code/session_EXAMPLE1', checks: { count: 3, failures: 0, lastAt: NOW - 2 * MINUTE, nextAt: NOW + 8 * MINUTE },
     evidence: why('needs_input', 'claude_question', 'Which version number should I use?')
   },
   {
