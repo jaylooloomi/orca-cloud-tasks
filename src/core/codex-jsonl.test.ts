@@ -91,6 +91,10 @@ describe('decideCodex', () => {
     assert.equal(status(''), 'unknown', 'the launcher is gone')
     assert.equal(status('', { exit: { code: null } }), 'unknown', 'ended by a signal')
     assert.equal(status('', { exit: { code: 0 } }), 'unknown', 'a clean exit without anything')
+    assert.equal(status('', { exit: { code: 1 } }), 'unknown', 'ended without a word, as when it was killed')
+    assert.equal(status('', { exit: { code: 0xc000013a }, stderr: 'a warning' }), 'unknown', 'its console was closed (Windows)')
+    assert.equal(status('', { exit: { code: 143 }, stderr: 'Terminated' }), 'unknown', 'a signal, as a shell reports it')
+    assert.equal(status('', { exit: { code: 101 }, stderr: "thread 'main' panicked at src/main.rs" }), 'unknown', 'crashed')
     assert.equal(status('', { exit: { code: 1 }, knownId: 'abc' }), 'unknown', 'a follow-up without a trace')
   })
 

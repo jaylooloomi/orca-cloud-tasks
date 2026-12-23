@@ -82,11 +82,35 @@ function resolveCli(name) {
   return shim ? { reason: 'cli_shim', detail: shim } : { reason: 'cli_missing' }
 }
 
+// Tests and probes name the one folder that CLIs may come from, so that they cannot start a real one.
+function isAllowed(clis, program) {
+  if (clis === 'installed') return true
+  const inside = path.relative(fs.realpathSync(clis.within), fs.realpathSync(program))
+  return inside !== '' && !inside.startsWith('..') && !path.isAbsolute(inside)
+}
+
 function refuse(reason, detail, text) {
   drop()
   note('refused', { reason, detail })
   say(text + ' Nothing was sent.')
   process.exit(4)
+}
+
+function notStarted(what, err) {
+  drop()
+  note('spawn_error', { code: String(err.code) })
+  say('could not start ' + what + ' (' + err.code + ').')
+  process.exit(127)
+}
+
+// For Codex, which has no terminal: starts this script again on its own, and ends. The plugin cannot do
+// that itself, because "node" on PATH can be a version manager's program that starts Node through
+// cmd.exe. Detached, that one shows a window for as long as the task runs, and closing it ends the
+// task (seen with Volta). This process is Node itself.
+function detach() {
+  const next = spawn(process.execPath, [__filename], { cwd: __dirname, detached: true, stdio: 'ignore', windowsHide: true })
+  next.on('error', (err) => notStarted('Node', err))
+  next.unref()
 }
 
 function main() {
@@ -103,23 +127,27 @@ function main() {
   }
   const cli = resolveCli(spec.cli)
   // With the text on stdin every argument is a constant or a checked id, so a shell is safe.
-  const viaShell = cli.reason === 'cli_shim' && spec.prompt === 'stdin' && spec.args.every((a) => /^[A-Za-z0-9._-]+$/.test(a))
+  const viaShell = cli.reason === 'cli_shim' && spec.prompt === 'stdin' && !/["%]/.test(cli.detail) && spec.args.every((a) => /^[A-Za-z0-9._-]+$/.test(a))
   if (cli.reason === 'cli_missing') refuse('cli_missing', spec.cli, 'the "' + spec.cli + '" command was not found on PATH.')
   if (cli.reason === 'cli_shim' && !viaShell) {
     refuse('cli_shim', cli.detail, cli.detail + ' passes its arguments through a command shell, which is not safe for task text. Install the CLI with its own installer.')
   }
+  const program = cli.detail || cli.args[0] || cli.command
+  if (!isAllowed(spec.clis, program)) refuse('launch_failed', program + ' is not in the folder that CLIs may be started from', program + ' may not be started here.')
   if (!is('isDirectory', spec.cwd)) refuse('folder_missing', spec.cwd, 'the folder ' + spec.cwd + ' does not exist.')
 
   // If this cannot be recorded, it throws, and nothing is sent.
-  note('launcher', { pid: process.pid, command: cli.command, args: cli.args, configDir: process.env.CLAUDE_CONFIG_DIR })
+  note('launcher', { pid: process.pid, command: cli.command || cli.detail, args: cli.args, configDir: process.env.CLAUDE_CONFIG_DIR })
   fs.writeFileSync(file('alive'), '', { mode: 0o600 })
   setInterval(() => { try { const now = new Date(); fs.utimesSync(file('alive'), now, now) } catch {} }, 10000).unref()
 
   let child
   if (spec.prompt === 'stdin') {
     const stdio = [fs.openSync(file('prompt.txt'), 'r'), fs.openSync(file('out.jsonl'), 'a', 0o600), fs.openSync(file('err.txt'), 'a', 0o600)]
+    // cmd.exe looks for a command in the current folder first, and that is a project: what lies there must
+    // not run. So the shim gets its full path, and whatever the shim starts is not looked for there.
     child = viaShell
-      ? spawn([spec.cli, ...spec.args].join(' '), { cwd: spec.cwd, stdio, shell: true, windowsHide: true })
+      ? spawn(['"' + cli.detail + '"', ...spec.args].join(' '), { cwd: spec.cwd, stdio, shell: true, windowsHide: true, env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } })
       : spawn(cli.command, [...cli.args, ...spec.args], { cwd: spec.cwd, stdio, windowsHide: true })
   } else {
     const args = [...cli.args, ...spec.args]
@@ -129,12 +157,7 @@ function main() {
     child = spawn(cli.command, args, { cwd: spec.cwd, stdio: 'inherit' })
   }
   child.on('spawn', () => note('spawned', { pid: child.pid }))
-  child.on('error', (err) => {
-    drop()
-    note('spawn_error', { code: String(err.code) })
-    say('could not start ' + spec.cli + ' (' + err.code + ').')
-    process.exit(127)
-  })
+  child.on('error', (err) => notStarted(spec.cli, err))
   child.on('exit', (code, signal) => {
     drop()
     note('exit', { code, signal })
@@ -148,7 +171,7 @@ function main() {
   })
 }
 
-try { main() } catch (err) {
+try { process.argv[2] === 'detach' ? detach() : main() } catch (err) {
   drop()
   try { note('spawn_error', { code: String(err && err.code || 'error') }) } catch {}
   say('could not start the task (' + (err && err.code || err) + ').')

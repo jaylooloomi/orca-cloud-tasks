@@ -1,5 +1,5 @@
 // Helpers for the provider tests: a home folder, a PATH with fake CLIs, and Orca's terminals.
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import {
   chmodSync,
   copyFileSync,
@@ -7,7 +7,6 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -23,21 +22,25 @@ import type { TerminalPort } from '../terminal'
 const FAKE_CLI = fileURLToPath(new URL('./fake-cli.cjs', import.meta.url))
 export const WINDOWS = process.platform === 'win32'
 
-const cleanups: Array<() => void> = []
-after(() => {
-  for (const clean of cleanups.reverse()) {
+/** Everything a test process creates is in here, and it is the only place that CLIs may be started from. */
+const ROOT = realpathSync(mkdtempSync(join(tmpdir(), 'cts-')))
+export const TEST_CLIS = { within: ROOT }
+
+const terminals: FakeTerminals[] = []
+after(async () => {
+  for (const t of terminals) t.endAll()
+  // Windows keeps the folder of a process for a moment after its end.
+  for (let i = 0; i < 30 && existsSync(ROOT); i++) {
     try {
-      clean()
+      rmSync(ROOT, { recursive: true, force: true })
     } catch {
-      // Windows may still hold a file of a process that just ended; the folder is in the temp folder.
+      await new Promise((r) => setTimeout(r, 100))
     }
   }
 })
 
-export function tempDir(name = 'cts-'): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), name)))
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
-  return dir
+export function tempDir(name = 'dir-'): string {
+  return mkdtempSync(join(ROOT, name))
 }
 
 let nodeDir: string | undefined
@@ -45,7 +48,7 @@ let nodeDir: string | undefined
 /** A folder with Node and nothing else. The folder of the real one can also hold real vendor CLIs. */
 function nodeOnly(): string {
   if (nodeDir) return nodeDir
-  nodeDir = tempDir('cts-node-')
+  nodeDir = tempDir('node-')
   const node = join(nodeDir, WINDOWS ? 'node.exe' : 'node')
   if (!WINDOWS) symlinkSync(process.execPath, node)
   else {
@@ -56,14 +59,6 @@ function nodeOnly(): string {
     }
   }
   return nodeDir
-}
-
-/** A test must never be able to start a real CLI: that could send a task and use quota. */
-function assertNoRealCli(dirs: readonly string[]): void {
-  for (const dir of dirs) {
-    const found = existsSync(dir) ? readdirSync(dir).find((n) => /^(claude|codex|agy|volta)(\.|$)/i.test(n)) : undefined
-    if (found) throw new Error(`a real CLI is reachable in this test: ${join(dir, found)}`)
-  }
 }
 
 export interface Call {
@@ -89,6 +84,19 @@ export interface World {
   calls(name?: string): Call[]
 }
 
+/** Windows has this compiler on board. */
+const CSC = join(process.env.SystemRoot ?? '', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
+export const CAN_COMPILE = WINDOWS && existsSync(CSC)
+
+/** A folder whose node.exe starts the real Node through cmd.exe, as a version manager may do. */
+export function nodeShim(): string {
+  const dir = tempDir('shim-')
+  const source = fileURLToPath(new URL('./node-shim.cs', import.meta.url))
+  const r = spawnSync(CSC, ['/nologo', `/out:${join(dir, 'node.exe')}`, source], { encoding: 'utf8', windowsHide: true })
+  if (r.status !== 0) throw new Error(`could not compile node-shim.cs: ${r.stdout}${r.stderr}`)
+  return dir
+}
+
 /** The npm shim, as cmd-shim writes it. */
 export function npmShim(target: string): string {
   return [
@@ -98,15 +106,22 @@ export function npmShim(target: string): string {
   ].join('\r\n')
 }
 
+/** Makes a fake CLI one that only a shell can start: a .cmd file that hands over to another command, as Volta's do. */
+export function forwarded(w: World, name: string): void {
+  writeFileSync(join(w.bin, `${name}.cmd`), '@echo off\r\nforward run %~n0 %*\r\n')
+  writeFileSync(join(w.bin, 'forward.cmd'), `@"${process.execPath}" "%~dp0node_modules\\%2\\cli.js" %3 %4 %5 %6 %7 %8 %9\r\n`)
+}
+
 export function world(clis: readonly string[] = ['codex', 'claude', 'agy']): World {
-  const dir = tempDir('cts-world-')
+  const dir = tempDir('world-')
   const bin = join(dir, 'bin')
   mkdirSync(bin)
   const others = [nodeOnly(), ...(WINDOWS ? [join(process.env.SystemRoot!, 'System32')] : ['/usr/bin', '/bin'])]
-  assertNoRealCli(others)
   const path = [bin, ...others].join(delimiter)
   const env: NodeJS.ProcessEnv = { FAKE_DIR: dir, CLAUDE_CONFIG_DIR: join(dir, 'claude-profile'), EXTRA_SECRET: 'must not be passed on' }
-  for (const [k, v] of Object.entries(process.env)) if (!/^(path|claude.*|fake_.*)$/i.test(k)) env[k] = v
+  // Not passed on: NoDefaultCurrentDirectoryInExePath, which some coding agents set. It hides what
+  // cmd.exe does everywhere else.
+  for (const [k, v] of Object.entries(process.env)) if (!/^(path|claude.*|fake_.*|nodefault.*)$/i.test(k)) env[k] = v
   env.PATH = path
   const w: World = {
     dir,
@@ -148,7 +163,11 @@ export class FakeTerminals implements TerminalPort {
   silent = false
 
   constructor(private readonly env: NodeJS.ProcessEnv) {
-    cleanups.push(() => this.opened.forEach((_, i) => this.end(i, 'SIGKILL')))
+    terminals.push(this)
+  }
+
+  endAll(): void {
+    this.opened.forEach((_, i) => this.end(i, 'SIGKILL'))
   }
 
   async create(input: { workspaceId: string; title: string; command: string }): Promise<string> {

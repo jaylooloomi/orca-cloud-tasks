@@ -15,7 +15,7 @@ export interface Racer {
 }
 
 const { side, base, threads, arrived } = workerData as Racer
-const runs = new RunFolders(base)
+const runs = new RunFolders(base, { within: base })
 /** What the launcher does to take the text, word for word. */
 const line = /try \{ (fs\..*?) \} catch \{\s+say\('this task was already/.exec(RUN_SCRIPT)![1]!
 const take = new Function('fs', 'file', line) as (f: typeof fs, file: (name: string) => string) => void

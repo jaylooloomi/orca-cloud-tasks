@@ -93,9 +93,15 @@ export interface CodexFacts {
 }
 
 /**
+ * It gave up by itself. A crash (101, a Rust panic) or a kill (128 and more: a signal, or a Windows
+ * code such as 0xC000013A when its console is closed) says nothing about what was already sent.
+ */
+const gaveUp = (code: number | null | undefined): boolean => typeof code === 'number' && code > 0 && code < 128 && code !== 101
+
+/**
  * Turns the facts into a status; undefined when nothing new is known.
  * A turn is done only with turn.completed AND a cloud id. A run that ended without completion is
- * never done: it is unknown, or failed when the CLI ended by itself before a cloud task existed.
+ * never done: it is unknown, or failed when the CLI gave up before a cloud task existed and said why.
  */
 export function decideCodex(facts: CodexFacts): Observation | undefined {
   const { parsed, alive, exit, knownId } = facts
@@ -123,9 +129,9 @@ export function decideCodex(facts: CodexFacts): Observation | undefined {
   if (/outcome unknown/i.test(stderr)) {
     return { status: 'unknown', code: 'codex_outcome_unknown', detail: error, patch: { ...patch, error } }
   }
-  if (id === undefined && exit && exit.code !== null && exit.code !== 0) {
-    const detail = error ?? `exit ${exit.code}`
-    return { status: 'failed', code: 'codex_failed', detail, patch: { error: detail } }
+  if (id === undefined && error !== undefined && gaveUp(exit?.code)) {
+    return { status: 'failed', code: 'codex_failed', detail: error, patch: { error } }
   }
-  return { status: 'unknown', code: 'codex_ended_early', detail: error, patch: { ...patch, error } }
+  const detail = error ?? (exit?.code ? `exit code ${exit.code}` : undefined)
+  return { status: 'unknown', code: 'codex_ended_early', detail, patch: { ...patch, error: detail } }
 }

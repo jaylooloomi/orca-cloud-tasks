@@ -31,6 +31,8 @@ const roles = {
       // As the real one does in a folder that it does not trust, for a new task and for a follow-up.
       if (!args.includes('--skip-git-repo-check')) return fail('Error: Not inside a trusted directory and --skip-git-repo-check was not specified.', 126)
       if (mode === 'no-thread') return fail('auth required: sign in to continue', 1)
+      if (mode === 'killed') process.exit(0xc000013a) // What Windows reports after its console was closed.
+      if (mode === 'window') spawnSync(process.env.WINDOW_PROBE, ['--window'])
       if (mode === 'outcome-unknown') return fail('mutation outcome unknown; do not automatically retry', 126)
       if (mode === 'noisy') print('this is not json', { type: 'unknown.event' })
       print(started, { type: 'turn.started' })
@@ -61,9 +63,9 @@ const roles = {
   },
 
   agy() {
-    log({})
     const settings = JSON.parse(fs.readFileSync(args[args.indexOf('--settings') + 1], 'utf8'))
     fs.writeFileSync(file('agy-settings.json'), JSON.stringify(settings))
+    log({}) // Last: a test may read the settings as soon as it sees this line.
     const rule = '─'.repeat(40)
     const report = (agent_state, conversation_id = '', more = {}) =>
       spawnSync(settings.statusLine.command, {

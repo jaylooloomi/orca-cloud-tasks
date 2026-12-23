@@ -20,6 +20,7 @@ import { isAbsolute, join } from 'node:path'
 import type { AgyState } from '../core/agy-state'
 import { LaunchError } from '../core/provider'
 import { REASONS, type ReasonCode } from '../core/types'
+import { checkSource, type CliSource } from './clis'
 import { RUN_SCRIPT } from './scripts'
 
 /** What run.cjs starts. `args` never hold task text. */
@@ -60,7 +61,11 @@ export class RunFolders {
   /** An empty folder: Antigravity and the Claude check start here, never in a project. */
   readonly neutral: string
 
-  constructor(readonly base: string) {
+  constructor(
+    readonly base: string,
+    private readonly clis: CliSource
+  ) {
+    checkSource(clis)
     this.runs = join(base, 'runs')
     this.neutral = join(base, 'empty')
   }
@@ -83,7 +88,7 @@ export class RunFolders {
     const write = (name: string, text: string): void =>
       writeFileSync(join(dir, name), text, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
     write('run.cjs', RUN_SCRIPT)
-    write('run.json', JSON.stringify(spec))
+    write('run.json', JSON.stringify({ ...spec, clis: this.clis }))
     for (const [name, text] of Object.entries(files)) write(name, text)
     if (prompt !== undefined) write('prompt.txt', prompt)
     return join(dir, 'run.cjs')

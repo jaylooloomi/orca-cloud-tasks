@@ -1,7 +1,12 @@
-// L2: `npm run smoke -- --provider codex|claude|antigravity [--follow-up] [--environment <id>]`
+// L2: `npm run smoke -- --live --provider codex|claude|antigravity [--follow-up] [--environment <id>]`
 //
 // Sends one small real task through the plugin's own code and waits for its end. It USES QUOTA: one
 // cloud task per run, one more turn with --follow-up (Codex), and a few small checks for Claude.
+// `--task <cloud id> --answer <its last 12 characters>` instead goes on with a Codex task of an earlier
+// run and sends only the follow-up.
+//
+// Nothing else in this repository may start installed CLIs, and this does so only with --live. With
+// CLOUD_TASKS_CLIS_WITHIN=<folder> it is a dry run that can start stand-ins from that folder only.
 //
 // It passes when the task has a cloud id, reached `done`, and the reply holds "Linux" and the first 12
 // characters of the SHA-256 of a random value from this run. The task text holds the value but not
@@ -22,22 +27,34 @@ import { TaskStore } from '../src/core/store.ts'
 import { PROVIDERS } from '../src/core/types.ts'
 import { AntigravityProvider } from '../src/providers/antigravity.ts'
 import { ClaudeProvider } from '../src/providers/claude.ts'
+import { ClaudeChecks } from '../src/providers/claude-check.ts'
+import { cliSource } from '../src/providers/clis.ts'
 import { CodexProvider } from '../src/providers/codex.ts'
 import { readRun, RunFolders } from '../src/providers/runs.ts'
 import { orca, OrcaTerminals } from './orca-terminals.mjs'
 
 const { values } = parseArgs({
-  options: { provider: { type: 'string' }, 'follow-up': { type: 'boolean', default: false }, environment: { type: 'string' } }
+  options: {
+    live: { type: 'boolean', default: false },
+    provider: { type: 'string' },
+    'follow-up': { type: 'boolean', default: false },
+    environment: { type: 'string' },
+    task: { type: 'string' },
+    answer: { type: 'string' }
+  }
 })
 const provider = values.provider
+const clis = cliSource()
 const DEADLINE_MS = 15 * 60_000
 const started = Date.now()
-const say = (text) => console.log(`${String(Math.round((Date.now() - started) / 1000)).padStart(4)} s  ${text}`)
+/** No full ids: this output gets copied into public files. */
+const masked = (text) => text.replace(/\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f-]{18,}/gi, '$1…')
+const say = (text) => console.log(`${String(Math.round((Date.now() - started) / 1000)).padStart(4)} s  ${masked(text)}`)
 const short = (id) => (id ? `${id.slice(0, id.startsWith('session_') ? 12 : 8)}…` : 'none')
 const git = (...args) => spawnSync('git', args, { encoding: 'utf8' }).stdout.trim()
 
 function finish(status, code, text) {
-  console.log(`L2 ${provider ?? '-'}: ${status} (${text})`)
+  console.log(`${clis === 'installed' ? 'L2' : 'DRY RUN'} ${provider ?? '-'}: ${status} (${masked(text)})`)
   process.exitCode = code
 }
 
@@ -53,6 +70,10 @@ function question(more = '') {
 
 async function main() {
   if (!PROVIDERS.includes(provider)) return finish('SKIPPED', 2, `use --provider ${PROVIDERS.join('|')}`)
+  if (clis === 'installed' && !values.live) return finish('SKIPPED', 2, 'this starts the real CLI and uses quota: add --live')
+  if (values.task !== undefined && (provider !== 'codex' || !/^[0-9a-f]{12}$/.test(values.answer ?? ''))) {
+    return finish('SKIPPED', 2, '--task needs --provider codex and --answer <the 12 characters that it answered>')
+  }
   if (provider !== 'codex' && !(await orca('status').then(() => true, () => false))) {
     return finish('SKIPPED', 2, 'needs a running Orca for the terminal')
   }
@@ -64,19 +85,26 @@ async function main() {
   mkdirSync(project, { recursive: true })
   if (readdirSync(project).length > 0) return finish('FAIL', 1, `${project} is not empty`)
   const base = mkdtempSync(join(tmpdir(), 'cloud-tasks-smoke-run-'))
-  const runs = new RunFolders(base)
+  const runs = new RunFolders(base, clis)
   const port = new OrcaTerminals()
+  const workspace = { id: 'smoke', name: 'smoke', path: project }
   const saved = new Map()
+  if (values.task !== undefined) {
+    const done = { provider, prompt: 'sent by an earlier run', status: 'done', queued: false, turns: 1, replyTurn: 1, evidence: [] }
+    saved.set('task.earlier', { id: 'earlier', idempotencyKey: 'earlier', ...done, createdAt: started, updatedAt: started, workspace, cloudId: values.task })
+  }
+  const store = new TaskStore({
+    get: async (k) => saved.get(k) ?? null,
+    set: async (k, v) => void saved.set(k, v),
+    delete: async (k) => void saved.delete(k),
+    keys: async () => [...saved.keys()]
+  })
+  await store.load()
   const service = new TaskService({
-    store: new TaskStore({
-      get: async (k) => saved.get(k) ?? null,
-      set: async (k, v) => void saved.set(k, v),
-      delete: async (k) => void saved.delete(k),
-      keys: async () => [...saved.keys()]
-    }),
+    store,
     providers: {
       codex: new CodexProvider({ runs }),
-      claude: new ClaudeProvider({ runs, port, autoCheck: () => true }),
+      claude: new ClaudeProvider({ runs, port, autoCheck: () => true, check: new ClaudeChecks(clis).run }),
       antigravity: new AntigravityProvider({ runs, port })
     },
     options: () => ({ maxLive: 1, enabled: { codex: true, claude: true, antigravity: true }, environment: values.environment })
@@ -106,21 +134,28 @@ async function main() {
   }
 
   try {
-    const first = question()
-    if (first.text.includes(first.answer)) throw new Error('the task text holds its own answer')
-    const { id } = await service.create({ provider, prompt: first.text, idempotencyKey: first.answer, workspace: { id: 'smoke', name: 'smoke', path: project } })
-    await service.confirm(id)
-    let task = await until('the first turn', id, (t) => t.status === 'done')
-    expect(task, first.answer)
-    const proved = ['new task']
+    const proved = []
+    let id = 'earlier'
+    let answer = values.answer
+    let task = service.get(id)
+    if (!task) {
+      const first = question()
+      if (first.text.includes(first.answer)) throw new Error('the task text holds its own answer')
+      ;({ id } = await service.create({ provider, prompt: first.text, idempotencyKey: first.answer, workspace }))
+      await service.confirm(id)
+      task = await until('the first turn', id, (t) => t.status === 'done')
+      expect(task, first.answer)
+      answer = first.answer
+      proved.push('new task')
+    }
 
-    if (values['follow-up']) {
+    if (values['follow-up'] || values.task !== undefined) {
       const second = question(' On a last line, repeat the 12 characters that you sent in your previous reply.')
-      if (second.text.includes(first.answer)) throw new Error('the follow-up holds the first answer')
+      if (second.text.includes(answer)) throw new Error('the follow-up holds the answer before it')
       await service.followUp(id, second.text)
       const next = await until('the follow-up', id, (t) => t.status === 'done' && t.turns === 2)
       if (next.replyTurn !== 2 || next.cloudId !== task.cloudId) throw new Error('the follow-up did not stay in the same cloud task')
-      expect(next, second.answer, first.answer)
+      expect(next, second.answer, answer)
       task = next
       proved.push('follow-up')
     }

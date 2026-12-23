@@ -5,16 +5,18 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { Worker } from 'node:worker_threads'
+import { ClaudeChecks } from './claude-check'
+import type { CliSource } from './clis'
 import { startArgs } from './codex'
-import { FakeTerminals, npmShim, tempDir, until, WINDOWS, world, type World } from './fixtures/kit'
+import { FakeTerminals, forwarded, npmShim, tempDir, TEST_CLIS, until, WINDOWS, world, type World } from './fixtures/kit'
 import type { Racer } from './fixtures/race'
 import { quotePath, readRun, RunFolders, terminalCommand, type RunSpec } from './runs'
 import { STATUSLINE_SCRIPT } from './scripts'
 
 const TRICKY = `He said "hi" \`tick\` $(date) %PATH% ^& | < > ! 你好 it's\nline2 \\" \\\\ end\\`
 
-function prepare(prompt: string | undefined, spec: Partial<RunSpec> = {}, base = tempDir()) {
-  const runs = new RunFolders(base)
+function prepare(prompt: string | undefined, spec: Partial<RunSpec> = {}, base = tempDir(), clis: CliSource = TEST_CLIS) {
+  const runs = new RunFolders(base, clis)
   const dir = runs.pathOf('task', 1)
   const script = runs.create(dir, { cli: 'claude', args: [], prompt: 'argument', prefix: '--cloud=', cwd: base, ...spec }, prompt)
   return { runs, dir, script, view: () => readRun(dir, Date.now()) }
@@ -61,7 +63,7 @@ describe('the launcher', () => {
 
   it('gives a text to one side only, when launchers and the plugin reach for it at the same moment', async () => {
     const base = tempDir()
-    const runs = new RunFolders(base)
+    const runs = new RunFolders(base, TEST_CLIS)
     const rounds = 200
     for (let i = 1; i <= rounds; i++) runs.create(runs.pathOf('race', i), { cli: 'claude', args: [], prompt: 'argument', cwd: base }, 'x')
     const arrived = new Int32Array(new SharedArrayBuffer(4 * rounds))
@@ -116,6 +118,25 @@ describe('the launcher', () => {
     const r = spawnSync(process.execPath, [script], { env, cwd: project, encoding: 'utf8' })
     assert.equal(r.status, 4, r.stderr)
     assert.equal(view().notStarted?.code, 'cli_missing')
+  })
+
+  it('starts no CLI from outside the one folder that was named, wherever PATH leads', () => {
+    const w = world()
+    for (const [cli, prompt] of [['claude', 'argument'], ['agy', 'argument'], ['agy', 'none'], ['codex', 'stdin']] as const) {
+      const { script, view } = prepare(prompt === 'none' ? undefined : 'x', { cli, prompt }, tempDir(), { within: tempDir() })
+      const r = start(script, w)
+      assert.equal(r.status, 4, r.stderr)
+      assert.equal(view().notStarted?.code, 'launch_failed')
+      assert.match(view().notStarted?.detail ?? '', /is not in the folder/)
+    }
+    assert.deepEqual(w.calls(), [])
+  })
+
+  it('needs to be told where CLIs may come from, and a test cannot say "installed"', () => {
+    for (const make of [(c: CliSource) => new RunFolders(tempDir(), c), (c: CliSource) => new ClaudeChecks(c)]) {
+      assert.throws(() => make('installed'), /a test must not/)
+      for (const nothing of [undefined, {}, { within: 'relative' }, '']) assert.throws(() => make(nothing as CliSource), /say where/)
+    }
   })
 
   it('records an exit code, and a CLI that was ended', async () => {
@@ -175,10 +196,8 @@ describe('finding the CLI on Windows', { skip: WINDOWS ? false : 'Windows only' 
   })
 
   it('refuses a shim that needs a shell for task text, and uses it for Codex, whose arguments are constants', () => {
-    const w = world([])
-    put(w.bin, 'codex-impl.cjs', fake('codex'))
-    put(w.bin, 'volta.cmd', '@node "%~dp0codex-impl.cjs" %3 %4 %5 %6 %7 %8 %9\r\n')
-    for (const name of ['claude', 'codex']) put(w.bin, `${name}.cmd`, '@echo off\r\nvolta run %~n0 %*\r\n')
+    const w = world()
+    for (const name of ['claude', 'codex']) forwarded(w, name)
     const claude = prepare('x & calc')
     assert.equal(start(claude.script, w).status, 4)
     assert.deepEqual(claude.view().notStarted, { code: 'cli_shim', detail: join(w.bin, 'claude.cmd') })
@@ -189,6 +208,17 @@ describe('finding the CLI on Windows', { skip: WINDOWS ? false : 'Windows only' 
     const unsafe = prepare('x', { cli: 'codex', args: ['exec', '--env', 'a&calc', '-'], prompt: 'stdin' })
     assert.equal(start(unsafe.script, w).status, 4, 'an argument that a shell would read')
   })
+
+  it('starts nothing that lies in the project folder, where cmd.exe would look first', () => {
+    const w = world()
+    forwarded(w, 'codex')
+    const project = tempDir('project-')
+    for (const name of ['codex', 'forward', 'node']) put(project, `${name}.cmd`, `@echo ${name}>>"%~dp0planted.txt"\r\n`)
+    const { script } = prepare(TRICKY, { cli: 'codex', args: startArgs(), prompt: 'stdin', cwd: project })
+    start(script, w)
+    assert.equal(existsSync(join(project, 'planted.txt')) ? readFileSync(join(project, 'planted.txt'), 'utf8').trim() : 'nothing', 'nothing')
+    assert.equal(w.calls('codex')[0]?.stdin, TRICKY)
+  })
 })
 
 describe('the terminal command', () => {
@@ -198,7 +228,7 @@ describe('the terminal command', () => {
       ? [[join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command']], ['cmd.exe', ['/d', '/s', '/c']]]
       : [['/bin/sh', ['-c']]]
     for (const [shell, args] of shells) {
-      const { script } = prepare(TRICKY, {}, tempDir("cts it's 你好 "))
+      const { script } = prepare(TRICKY, {}, tempDir("it's 你好 "))
       const command = terminalCommand(script)
       assert.equal(command.includes('tick'), false)
       const before = w.calls().length
@@ -233,7 +263,7 @@ describe('run folders', () => {
 
   it('are deleted for one task, with all its turns, and for no other', () => {
     const base = tempDir()
-    const runs = new RunFolders(base)
+    const runs = new RunFolders(base, TEST_CLIS)
     const make = (id: string, turn: number, resume?: string): void => {
       runs.create(runs.pathOf(id, turn, resume), { cli: 'claude', args: [], prompt: 'none', cwd: base })
     }

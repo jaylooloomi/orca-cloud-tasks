@@ -4,6 +4,7 @@
 import { spawn } from 'node:child_process'
 import { isAbsolute } from 'node:path'
 import { checkArgs, createCheckReader, type CheckOutcome } from '../core/claude-stream'
+import { assertAllowed, checkSource, type CliSource } from './clis'
 
 export interface ClaudeCli {
   command: string
@@ -33,6 +34,10 @@ export class ClaudeChecks {
   private stopped = false
   private readonly running = new Set<(outcome: CheckOutcome) => void>()
 
+  constructor(private readonly clis: CliSource) {
+    checkSource(clis)
+  }
+
   /** One check, repeated once when the CLI offered tools that are not on the deny list yet. */
   readonly run: ClaudeCheck = async (cli, sessionId, cwd) => {
     const first = await this.once(cli, sessionId, cwd, [])
@@ -48,8 +53,9 @@ export class ClaudeChecks {
     for (const finish of this.running) finish({ kind: 'stopped' })
   }
 
-  private once(cli: ClaudeCli, sessionId: string, cwd: string, alsoDeny: readonly string[]): Promise<CheckOutcome> {
-    if (this.stopped) return Promise.resolve({ kind: 'stopped' })
+  private async once(cli: ClaudeCli, sessionId: string, cwd: string, alsoDeny: readonly string[]): Promise<CheckOutcome> {
+    if (this.stopped) return { kind: 'stopped' }
+    assertAllowed(this.clis, cli.args[0] ?? cli.command)
     return runCli(cli, sessionId, cwd, alsoDeny, this.running)
   }
 }

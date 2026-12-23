@@ -55,16 +55,11 @@ export class CodexProvider implements Provider {
     const args = task.cloudId ? resumeArgs(task.cloudId) : startArgs(task.environment)
     const dir = task.runDir!
     const script = runs.create(dir, { cli: 'codex', args, prompt: 'stdin', cwd: task.workspace.path }, prompt)
-    // Detached: on Windows a normal child is killed together with its parent (measured), and Orca may
-    // stop this worker at any time. The launcher opens its files itself, because a detached Codex with
-    // handed-over files printed nothing (measured). It starts in its own folder, never in a project.
-    const child = spawn(this.options.node ?? 'node', [script], {
-      cwd: dir,
-      env,
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true
-    })
+    // "detach": the launcher goes on in a process of its own, because Orca may stop this worker at any
+    // time and Windows kills a child together with its parent (measured). It opens its files itself: a
+    // detached Codex with handed-over files printed nothing (measured). It starts in its own folder,
+    // never in a project.
+    const child = spawn(this.options.node ?? 'node', [script, 'detach'], { cwd: dir, env, stdio: 'ignore', windowsHide: true })
     await new Promise<void>((resolve, reject) => {
       child.once('spawn', resolve)
       child.once('error', (err: NodeJS.ErrnoException) =>

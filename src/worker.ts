@@ -14,6 +14,7 @@ import type { Answer, WorkspaceRow } from './protocol'
 import { AntigravityProvider } from './providers/antigravity'
 import { ClaudeProvider } from './providers/claude'
 import { ClaudeChecks } from './providers/claude-check'
+import { cliSource } from './providers/clis'
 import { CodexProvider } from './providers/codex'
 import { RunFolders } from './providers/runs'
 import type { TerminalPort } from './providers/terminal'
@@ -59,8 +60,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
   const autoCheck = async (): Promise<boolean> => (await orca.settings.get('claudeAutoCheck')) !== false
   let lang: Lang = 'en'
-  const runs = new RunFolders(join(homedir(), '.orca-cloud-tasks'))
-  const claudeChecks = new ClaudeChecks()
+  const clis = cliSource()
+  const runs = new RunFolders(join(homedir(), '.orca-cloud-tasks'), clis)
+  const claudeChecks = new ClaudeChecks(clis)
 
   const service = new TaskService({
     store,

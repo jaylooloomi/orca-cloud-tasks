@@ -1,16 +1,17 @@
 // The worker as Orca runs it (`orca plugin test`): Orca's mock host, the real providers, fake CLIs.
-// The home folder and PATH are replaced first, so no test can reach your own files or a real CLI.
+// The home folder is replaced first, and CLIs may come from the test folder only, so no test can reach
+// your own files or a real CLI.
 import { afterEach, assert, describe, hostError, mockHost, mountWorker, test, type MockHost, type MockHostOptions, type TestWorker } from 'orca/testing'
 import type { TaskDetail } from './core/view'
 import { record } from './core/fakes'
 import type { ProviderId, TaskRecord } from './core/types'
-import { FakeTerminals, tempDir, until, world } from './providers/fixtures/kit'
+import { FakeTerminals, tempDir, TEST_CLIS, until, world } from './providers/fixtures/kit'
 import * as main from './worker'
 
 const w = world()
-const home = tempDir('cts-home-')
-const project = tempDir('cts-project-')
-Object.assign(process.env, { PATH: w.env.PATH, FAKE_DIR: w.dir, CLAUDE_CONFIG_DIR: w.env.CLAUDE_CONFIG_DIR, HOME: home, USERPROFILE: home })
+const home = tempDir('home-')
+const project = tempDir('project-')
+Object.assign(process.env, { CLOUD_TASKS_CLIS_WITHIN: TEST_CLIS.within, PATH: w.env.PATH, FAKE_DIR: w.dir, CLAUDE_CONFIG_DIR: w.env.CLAUDE_CONFIG_DIR, HOME: home, USERPROFILE: home })
 const terminals = new FakeTerminals(w.env)
 
 const place = (id: string, path: string, hostId: string | null = null) => ({ id, kind: 'worktree', name: id, project: 'demo', path, branch: 'main', hostId })
@@ -61,6 +62,15 @@ describe('the worker', () => {
     })
     assert.equal(bar(host).text, 'Cloud 0')
     assert.deepEqual(worker.logs, [])
+  })
+
+  test('does not start in a test that names no folder for the CLIs', async () => {
+    delete process.env.CLOUD_TASKS_CLIS_WITHIN
+    try {
+      await assert.rejects(start(), /a test must not/)
+    } finally {
+      process.env.CLOUD_TASKS_CLIS_WITHIN = TEST_CLIS.within
+    }
   })
 
   test('offers workspaces on this computer only', async () => {

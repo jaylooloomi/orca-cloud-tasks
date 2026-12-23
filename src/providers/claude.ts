@@ -6,7 +6,7 @@ import { LaunchError, type Observation, type OpenResult, type Provider } from '.
 import { delayAfter, MAX_CHECKS, MAX_FAILURES } from '../core/schedule'
 import { asksPerson, claudeSession, lastWords } from '../core/screen'
 import type { TaskRecord } from '../core/types'
-import { ClaudeChecks, type ClaudeCheck } from './claude-check'
+import type { ClaudeCheck } from './claude-check'
 import { isFolder, readRun, type RunFolders } from './runs'
 import { openTerminal, screenOf, type TerminalPort } from './terminal'
 import { neverPickedUp } from './waiting'
@@ -16,7 +16,7 @@ export interface ClaudeOptions {
   port: TerminalPort
   /** The person's setting: check finished or not without being asked. Each check uses some quota. */
   autoCheck: () => boolean | Promise<boolean>
-  check?: ClaudeCheck
+  check: ClaudeCheck
   platform?: NodeJS.Platform
   now?: () => number
 }
@@ -29,12 +29,10 @@ export class ClaudeProvider implements Provider {
   /** `--cloud=<session id>` answers "not enabled for your account", so there is no second turn. */
   readonly supportsFollowUp = false
   private readonly now: () => number
-  private readonly check: ClaudeCheck
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly options: ClaudeOptions) {
     this.now = options.now ?? Date.now
-    this.check = options.check ?? new ClaudeChecks().run
   }
 
   prepare(task: TaskRecord, turn: number): Partial<TaskRecord> {
@@ -127,7 +125,7 @@ export class ClaudeProvider implements Provider {
     if (!cli) return unreadable('it is not known which Claude CLI started this task')
     const cwd = this.options.runs.ensureNeutral()
     // One at a time: every check starts a whole CLI.
-    const turn = this.queue.then(() => this.check(cli, sessionId, cwd))
+    const turn = this.queue.then(() => this.options.check(cli, sessionId, cwd))
     this.queue = turn.catch(() => undefined)
     const outcome = await turn
     if (outcome.kind === 'stopped') return undefined

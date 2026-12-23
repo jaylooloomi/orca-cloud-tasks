@@ -13,8 +13,9 @@ import type { ProviderId, TaskRecord, TaskStatus } from '../core/types'
 import { AntigravityProvider } from './antigravity'
 import { ClaudeProvider } from './claude'
 import { checkEnv, ClaudeChecks, type ClaudeCheck } from './claude-check'
+import type { CliSource } from './clis'
 import { CodexProvider, resumeArgs, startArgs } from './codex'
-import { FakeTerminals, tempDir, until, world, type World } from './fixtures/kit'
+import { CAN_COMPILE, FakeTerminals, forwarded, nodeShim, tempDir, TEST_CLIS, until, WINDOWS, world, type World } from './fixtures/kit'
 import { RunFolders } from './runs'
 
 const at = '2026-12-23 15:26 UTC'
@@ -25,6 +26,7 @@ const WORKING = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls Bash ${a
 const MINUTE = 60_000
 
 interface Setup {
+  clis?: CliSource
   w?: World
   kv?: MemoryKv
   base?: string
@@ -36,16 +38,16 @@ interface Setup {
 
 async function setup(over: Setup = {}) {
   const w = over.w ?? world()
-  const base = over.base ?? tempDir('cts-home-')
+  const base = over.base ?? tempDir('home-')
   const terminals = over.terminals ?? new FakeTerminals(w.env)
   const kv = over.kv ?? memoryKv()
   const clock = { ahead: 0 }
   const now = () => Date.now() + clock.ahead
   const auto = { on: over.autoCheck ?? true }
-  const runs = new RunFolders(base)
+  const runs = new RunFolders(base, over.clis ?? TEST_CLIS)
   const providers: Record<ProviderId, Provider> = {
     codex: new CodexProvider({ runs, env: w.env, now }),
-    claude: new ClaudeProvider({ runs, port: terminals, autoCheck: () => auto.on, now, ...(over.check ? { check: over.check } : {}) }),
+    claude: new ClaudeProvider({ runs, port: terminals, autoCheck: () => auto.on, now, check: over.check ?? new ClaudeChecks(TEST_CLIS).run }),
     antigravity: new AntigravityProvider({ runs, port: terminals, now })
   }
   const store = new TaskStore(kv)
@@ -56,7 +58,7 @@ async function setup(over: Setup = {}) {
     now,
     options: () => ({ maxLive: 4, enabled: { codex: true, claude: true, antigravity: true }, ...over.options })
   })
-  const workspace = { id: 'ws-1', name: 'demo', path: tempDir('cts-project-') }
+  const workspace = { id: 'ws-1', name: 'demo', path: tempDir('project-') }
   const send = async (provider: ProviderId, prompt: string): Promise<string> => {
     const t = await service.create({ provider, prompt, idempotencyKey: `${provider}-${prompt}`, workspace })
     await service.confirm(t.id)
@@ -114,6 +116,7 @@ describe('codex', () => {
   for (const [mode, status, code] of [
     ['noisy', 'done', 'codex_done'],
     ['no-thread', 'failed', 'codex_failed'],
+    ['killed', 'unknown', 'codex_ended_early'],
     ['outcome-unknown', 'unknown', 'codex_outcome_unknown'],
     ['crash', 'unknown', 'codex_ended_early']
   ] as const) {
@@ -132,25 +135,67 @@ describe('codex', () => {
     const id = await s.send('codex', 'x')
     await s.reach(id, 'failed')
     assert.equal(last(s.task(id)).code, 'cli_missing')
-    const runs = new RunFolders(s.base)
+    const runs = new RunFolders(s.base, TEST_CLIS)
     const provider = new CodexProvider({ runs, env: s.w.env, node: join(s.base, 'no-node') })
     const t = { ...s.task(id), runDir: runs.pathOf(id, 9) }
     await assert.rejects(provider.launch(t, 'x'), (err: { reason?: { code: string } }) => err.reason?.code === 'node_missing')
     assert.equal(provider.withdraw(t), true)
   })
 
+  it('runs to the end when only a shell can start Codex', { skip: !WINDOWS && 'Windows only' }, async () => {
+    const s = await setup()
+    forwarded(s.w, 'codex')
+    const id = await s.send('codex', 'x & calc')
+    await s.reach(id, 'done')
+    await s.service.followUp(id, 'y')
+    await s.reach(id, 'done', 2)
+    assert.deepEqual([s.task(id).cloudId, s.task(id).lastReply], ['thread-1', 'ECHO:y'])
+  })
+
+  describe('with the "node" of a version manager, which starts Node through cmd.exe', { skip: WINDOWS ? !CAN_COMPILE && 'no C# compiler here' : 'Windows only' }, () => {
+    const managed = (w: World, more: NodeJS.ProcessEnv = {}): string => {
+      const shim = nodeShim()
+      const log = join(w.dir, 'windows.txt')
+      Object.assign(w.env, { PATH: [w.bin, shim, join(process.env.SystemRoot!, 'System32')].join(';'), REAL_NODE: process.execPath, WINDOW_PROBE: join(shim, 'node.exe'), WINDOW_LOG: log, ...more })
+      return log
+    }
+
+    it('opens no window', async () => {
+      for (const how of ['started by Node', 'started by a shell']) {
+        const w = world(['codex'])
+        const log = managed(w)
+        w.set('codex', { mode: 'window' })
+        if (how === 'started by a shell') forwarded(w, 'codex')
+        const s = await setup({ w })
+        await s.reach(await s.send('codex', 'x'), 'done')
+        assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), ['hidden', 'hidden'], `the start, and Codex ${how}`)
+      }
+    })
+
+    it('refuses the CLI that it puts in front of PATH, which once started real tasks', async () => {
+      const w = world(['codex'])
+      const other = world(['codex'])
+      managed(w, { PATH_FIRST: other.bin })
+      const s = await setup({ w, clis: { within: w.dir } })
+      const id = await s.send('codex', 'x')
+      await s.reach(id, 'failed')
+      assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail?.startsWith(other.bin)], ['launch_failed', true])
+      assert.deepEqual([...w.calls(), ...other.calls()], [])
+    })
+  })
+
   it('goes on when the worker is killed, and a new worker finds the result', async () => {
     // A second process plays the worker. It is killed as soon as Codex has started.
     const w = world(['codex'])
     w.set('codex', { mode: 'wait' })
-    const base = tempDir('cts-home-')
-    const project = tempDir('cts-project-')
+    const base = tempDir('home-')
+    const project = tempDir('project-')
     const src = (file: string): string => JSON.stringify(pathToFileURL(join(fileURLToPath(new URL('.', import.meta.url)), file)).href)
     const program = join(tempDir(), 'worker.mts')
     writeFileSync(program, `
       const { CodexProvider } = await import(${src('codex.ts')})
       const { RunFolders } = await import(${src('runs.ts')})
-      const runs = new RunFolders(${JSON.stringify(base)})
+      const runs = new RunFolders(${JSON.stringify(base)}, ${JSON.stringify(TEST_CLIS)})
       const p = new CodexProvider({ runs })
       await p.launch({ id: 'job', runDir: runs.pathOf('job', 1), workspace: { path: ${JSON.stringify(project)} } }, 'hello')
       setInterval(() => {}, 1000)`)
@@ -330,7 +375,7 @@ describe('claude', () => {
 })
 
 describe('the Claude check with a CLI', () => {
-  const runClaudeCheck = new ClaudeChecks().run
+  const runClaudeCheck = new ClaudeChecks(TEST_CLIS).run
   const cli = (w: World) => ({ command: process.execPath, args: [join(w.dir, 'claude.cjs')] })
   const prepared = (setting: Record<string, unknown>, text = FINISHED): World => {
     const w = world([])
@@ -369,13 +414,19 @@ describe('the Claude check with a CLI', () => {
 
   it('ends with the worker, and starts no other CLI after that', async () => {
     const w = prepared({ mode: 'hang' })
-    const checks = new ClaudeChecks()
+    const checks = new ClaudeChecks(TEST_CLIS)
     const check = checks.run(cli(w), 'session_A1', w.dir)
     await until(() => w.calls().length === 1, 'the CLI')
     checks.stop()
     assert.deepEqual(await check, { kind: 'stopped' })
     assert.deepEqual(await checks.run(cli(w), 'session_A1', w.dir), { kind: 'stopped' })
     assert.equal(w.calls().length, 1)
+  })
+
+  it('starts no CLI from outside the one folder that was named', async () => {
+    const w = prepared({})
+    await assert.rejects(new ClaudeChecks({ within: tempDir() }).run(cli(w), 'session_A1', w.dir), /is not in the folder/)
+    assert.deepEqual(w.calls(), [])
   })
 
   it('passes on only a short list of variables', () => {
@@ -507,7 +558,7 @@ describe('a crash at any moment', () => {
       for (const copy of s.kv.copies) {
         const saved = copy.get(`task.${id}`) as TaskRecord
         // As if the crash had come before the launcher took the text: same record, new folder.
-        const base = tempDir('cts-home-')
+        const base = tempDir('home-')
         const again = await setup({ w: s.w, base, kv: memoryKv([[`task.${id}`, { ...saved, ...(saved.runDir ? { runDir: join(base, 'runs', `${id}-1`) } : {}) }]]) })
         await again.service.reconcile()
         assert.equal(again.terminals.opened.length, 0)
