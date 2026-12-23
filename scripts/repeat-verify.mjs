@@ -1,6 +1,7 @@
 // `npm run verify:repeat [times]`: runs L1 several times on one commit and prints what a record needs:
 // the commit, whether it is pushed and unchanged, and the real exit code of every run. (A pipe such as
-// `npm run verify | tail` reports the exit code of `tail`.) Exit code 0 only if all of it is fine.
+// `npm run verify | tail` reports the exit code of `tail`.) A run in which something was skipped is not a
+// pass. Exit code 0 only if all of it is fine.
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
@@ -15,9 +16,10 @@ let passed = 0
 for (let i = 1; i <= times; i++) {
   const started = Date.now()
   const { status, signal, stdout } = spawnSync(process.execPath, [fileURLToPath(new URL('./verify.mjs', import.meta.url))], { encoding: 'utf8' })
-  if (status === 0) passed += 1
+  const result = stdout.trim().split(/\r?\n/).at(-1)
+  if (status === 0 && result.startsWith('RESULT: PASS')) passed += 1
   else console.log(stdout)
-  console.log(`run ${i}: exit code ${status ?? signal}, ${Math.round((Date.now() - started) / 1000)} s, ${stdout.trim().split(/\r?\n/).at(-1)}`)
+  console.log(`run ${i}: exit code ${status ?? signal}, ${Math.round((Date.now() - started) / 1000)} s, ${result}`)
 }
 const after = state()
 const same = after.commit === before.commit && after.changes === before.changes

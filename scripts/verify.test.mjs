@@ -31,13 +31,13 @@ if (process.argv[2] === 'test') process.exitCode = spawnSync(test, { shell: true
 `
 const PASSES = `it('runs', () => {})`
 
-async function verify({ tests = PASSES, orcaTests = PASSES, files = 'tests/*.test.mjs', orca = true, env = {}, limit = [] } = {}) {
+async function verify({ tests = PASSES, orcaTests = PASSES, files = 'tests/*.test.mjs', orca = true, env = {}, command = ['verify.mjs'] } = {}) {
   const dir = mkdtempSync(join(ROOT, 'repo-'))
   const put = (name, text) => {
     mkdirSync(dirname(join(dir, name)), { recursive: true })
     writeFileSync(join(dir, name), text)
   }
-  for (const name of ['verify.mjs', 'check-permissions.mjs', 'scan-secrets.mjs']) cpSync(join(REPOSITORY, 'scripts', name), join(dir, 'scripts', name))
+  for (const name of ['verify.mjs', 'repeat-verify.mjs', 'check-permissions.mjs', 'scan-secrets.mjs']) cpSync(join(REPOSITORY, 'scripts', name), join(dir, 'scripts', name))
   put('package.json', JSON.stringify({ type: 'module', scripts: { test: 'node --test --test-timeout=1500 --test-force-exit --test-reporter=spec ' + files } }))
   put('orca-plugin.json', '{}')
   put('src/worker.ts', '')
@@ -59,7 +59,7 @@ async function verify({ tests = PASSES, orcaTests = PASSES, files = 'tests/*.tes
   for (const name of Object.keys(given)) if (/^(path|node_test_context|node_options|cloud_tasks_.*)$/i.test(name)) delete given[name]
   given.PATH = [bin, ...(WINDOWS ? [dirname(git), join(process.env.SystemRoot, 'System32')] : [])].join(delimiter)
 
-  const child = spawn(process.execPath, ['scripts/verify.mjs', ...limit], { cwd: dir, env: given, stdio: ['ignore', 'pipe', 'inherit'] })
+  const child = spawn(process.execPath, ['scripts/' + command[0], ...command.slice(1)], { cwd: dir, env: given, stdio: ['ignore', 'pipe', 'inherit'] })
   let output = ''
   child.stdout.setEncoding('utf8').on('data', (d) => (output += d))
   const code = await new Promise((resolve) => child.on('close', resolve))
@@ -133,7 +133,7 @@ describe('npm run verify', { concurrency: true }, () => {
   })
 
   it('ends a check that does not end, with everything that it has started', async () => {
-    const endless = await verify({ orcaTests: HANGS, limit: ['8'] })
+    const endless = await verify({ orcaTests: HANGS, command: ['verify.mjs', '8'] })
     assert.equal(endless.code, 1)
     assert.match(endless.output, /^FAIL +orca plugin test .*\n +not finished after 8 s$/m)
     assert.equal(left(endless), false)
@@ -147,6 +147,14 @@ describe('npm run verify', { concurrency: true }, () => {
     const todo = await verify({ orcaTests: `it('later', { todo: true }, () => { throw new Error('no') })` })
     assert.deepEqual([todo.code, todo.last], [1, 'RESULT: FAIL (orca plugin test)'], todo.output)
   })
+})
+
+it('npm run verify:repeat does not count a run in which something was skipped as passed', async () => {
+  const [full, partly] = await Promise.all([true, false].map((orca) => verify({ orca, command: ['repeat-verify.mjs', '1'] })))
+  assert.match(full.last, /^1 of 1 runs passed; /, full.output)
+  assert.match(partly.last, /^0 of 1 runs passed; /, partly.output)
+  // Neither is a record: this repository was never pushed.
+  assert.deepEqual([full.code, partly.code], [1, 1])
 })
 
 it('the tests of this repository have a time limit, and the ones of this script are among them', () => {
