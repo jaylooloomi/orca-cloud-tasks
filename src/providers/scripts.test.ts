@@ -4,7 +4,9 @@ import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
+import { Worker } from 'node:worker_threads'
 import { FakeTerminals, npmShim, tempDir, until, WINDOWS, world, type World } from './fixtures/kit'
+import type { Racer } from './fixtures/race'
 import { quotePath, readRun, RunFolders, terminalCommand, type RunSpec } from './runs'
 import { STATUSLINE_SCRIPT } from './scripts'
 
@@ -27,7 +29,7 @@ describe('the launcher', () => {
       const r = start(script, w)
       assert.equal(r.status, 0, r.stderr)
       assert.deepEqual(w.calls().at(-1)!.args, [`--cloud=${prompt}`])
-      assert.deepEqual(readdirSync(dir).sort(), ['alive', 'events.jsonl', 'run.cjs', 'run.json'], 'the text is gone')
+      assert.deepEqual(readdirSync(dir).sort(), ['alive', 'events.jsonl', 'run.cjs', 'run.json', 'taken'], 'the text is gone')
       if (prompt.length > 10) assert.equal(readFileSync(join(dir, 'events.jsonl'), 'utf8').includes(prompt), false)
       assert.equal(view().exit?.code, 0)
     }
@@ -56,12 +58,34 @@ describe('the launcher', () => {
     assert.equal(view().exit?.code, 0, 'the record of the first run is unchanged')
   })
 
+  it('gives a text to one side only, when launchers and the plugin reach for it at the same moment', async () => {
+    const base = tempDir()
+    const runs = new RunFolders(base)
+    const rounds = 200
+    for (let i = 1; i <= rounds; i++) runs.create(runs.pathOf('race', i), { cli: 'claude', args: [], prompt: 'argument', cwd: base }, 'x')
+    const arrived = new Int32Array(new SharedArrayBuffer(4 * rounds))
+    const sides = ['launcher', 'launcher', 'plugin', 'plugin'] as const
+    const won = await Promise.all(
+      sides.map((side) => new Promise<number[]>((resolve, reject) => {
+        const workerData: Racer = { side, base, threads: sides.length, arrived }
+        new Worker(new URL('./fixtures/race.ts', import.meta.url), { workerData }).once('message', resolve).once('error', reject)
+      }))
+    )
+    const wrong = Array.from({ length: rounds }, (_, round) => {
+      const started = won.filter((rounds, i) => sides[i] === 'launcher' && rounds.includes(round)).length
+      // Both threads of the plugin may say so: a text that was taken back stays taken back.
+      const takenBack = won.some((rounds, i) => sides[i] === 'plugin' && rounds.includes(round))
+      return started + (takenBack ? 1 : 0)
+    }).filter((winners) => winners !== 1)
+    assert.deepEqual(wrong, [])
+  })
+
   it('sends nothing after the text was taken back', () => {
     const w = world()
     const { runs, script, dir } = prepare('x')
     assert.equal(runs.withdraw(dir), true)
     assert.equal(start(script, w).status, 3)
-    assert.equal(runs.withdraw(dir), false, 'only once')
+    assert.equal(runs.withdraw(dir), true, 'it stays taken back, also when the plugin asks again after a crash')
     assert.deepEqual(w.calls(), [])
   })
 
@@ -76,7 +100,7 @@ describe('the launcher', () => {
     const missing = prepare('x')
     assert.equal(start(missing.script, w).status, 4)
     assert.equal(missing.view().notStarted?.code, 'cli_missing')
-    assert.equal(existsSync(join(missing.dir, 'prompt.claimed')), false)
+    assert.equal(existsSync(join(missing.dir, 'prompt.txt')), false)
     const nowhere = prepare('x', { cwd: join(tempDir(), 'gone') })
     assert.equal(start(nowhere.script, world()).status, 4)
     assert.equal(nowhere.view().notStarted?.code, 'folder_missing')

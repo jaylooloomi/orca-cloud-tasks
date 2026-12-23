@@ -12,7 +12,7 @@ export const LAUNCH_DEADLINE_MS = 90_000
  */
 export function neverPickedUp(task: TaskRecord, run: RunView, now: number, withdraw: () => boolean): Observation | undefined {
   if (task.status !== 'starting' || now - (task.startedAt ?? task.updatedAt) < LAUNCH_DEADLINE_MS) return undefined
-  return run.waiting && withdraw()
+  return run.hasText && withdraw()
     ? { status: 'failed', code: 'launcher_silent' }
     : { status: 'unknown', code: 'launch_unclear' }
 }

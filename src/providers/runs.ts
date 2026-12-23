@@ -9,8 +9,8 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
+  readFileSync,
   readSync,
-  renameSync,
   rmSync,
   statSync,
   unlinkSync,
@@ -33,8 +33,8 @@ export interface RunSpec {
 }
 
 export interface RunView {
-  /** The launcher has not taken the text yet. */
-  waiting: boolean
+  /** The task text is still in the folder. Only withdraw() can tell whether somebody has taken it. */
+  hasText: boolean
   launcher?: { command: string; args: string[]; configDir?: string }
   /** The launcher ended before the CLI started. The text did not leave this computer. */
   notStarted?: { code: ReasonCode; detail?: string }
@@ -53,6 +53,7 @@ const TURN = /^-\d{1,4}(-r[a-z0-9]{1,16})?$/
 const STALE_MS = 5 * 60_000
 const MAX_EVENTS_BYTES = 1024 * 1024
 const PRIVATE_DIR = { recursive: true, mode: 0o700 } as const
+const WITHDRAWN = 'withdrawn'
 
 export class RunFolders {
   readonly runs: string
@@ -89,18 +90,24 @@ export class RunFolders {
   }
 
   /**
-   * Takes the text back. The launcher takes it with the same rename, so only one side can win: true
-   * proves that no CLI got the text and none will.
+   * Takes the text back. Whoever creates the file `taken` has the text, the launcher or the plugin,
+   * and only one can create it: true proves that no CLI got the text and none will.
    */
   withdraw(dir: string | undefined): boolean {
     if (dir === undefined) return false
+    const taken = join(dir, 'taken')
     try {
-      renameSync(join(dir, 'prompt.txt'), join(dir, 'prompt.withdrawn'))
+      writeFileSync(taken, WITHDRAWN, { mode: 0o600, flag: 'wx' })
     } catch {
       // No folder means that it was never created, so there was nothing to take either.
-      return !existsSync(dir)
+      if (!existsSync(dir)) return true
+      try {
+        return readFileSync(taken, 'utf8') === WITHDRAWN
+      } catch {
+        return false
+      }
     }
-    unlinkQuietly(join(dir, 'prompt.withdrawn'))
+    unlinkQuietly(join(dir, 'prompt.txt'))
     return true
   }
 
@@ -131,9 +138,9 @@ export class RunFolders {
 
 /** Reads what the launcher and the status recorder wrote. A line that is cut short is skipped. */
 export function readRun(dir: string | undefined, now: number): RunView {
-  const view: RunView = { waiting: false, alive: false, states: [] }
+  const view: RunView = { hasText: false, alive: false, states: [] }
   if (dir === undefined) return view
-  view.waiting = existsSync(join(dir, 'prompt.txt'))
+  view.hasText = existsSync(join(dir, 'prompt.txt'))
   const { head, tail } = readEnds(join(dir, 'events.jsonl'), MAX_EVENTS_BYTES / 4, MAX_EVENTS_BYTES)
   let pid: number | undefined
   for (const line of `${head}\n${tail}`.split('\n')) {

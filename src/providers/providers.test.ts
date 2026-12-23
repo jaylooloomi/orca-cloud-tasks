@@ -490,7 +490,7 @@ describe('a terminal that does not do its part', () => {
     // The launcher takes the text before the plugin can take it back.
     s.providers.claude.withdraw = (t) => {
       const until = Date.now() + 10_000
-      while (existsSync(join(t.runDir!, 'prompt.txt')) && Date.now() < until);
+      while (!existsSync(join(t.runDir!, 'taken')) && Date.now() < until);
       return taken(t)
     }
     const id = await s.send('claude', 'x')

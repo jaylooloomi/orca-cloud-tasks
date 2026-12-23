@@ -20,7 +20,7 @@ const file = (name) => path.join(__dirname, name)
 const say = (text) => process.stderr.write('Cloud Tasks: ' + text + '\n')
 const note = (type, data) =>
   fs.appendFileSync(file('events.jsonl'), JSON.stringify({ t: Date.now(), type, ...data }) + '\n', { mode: 0o600 })
-const drop = () => { try { fs.unlinkSync(file('prompt.claimed')) } catch {} }
+const drop = () => { try { fs.unlinkSync(file('prompt.txt')) } catch {} }
 
 function is(kind, p) {
   try { return fs.statSync(p)[kind]() } catch { return false }
@@ -93,13 +93,13 @@ function main() {
   const spec = JSON.parse(fs.readFileSync(file('run.json'), 'utf8'))
   let prompt
   if (spec.prompt !== 'none') {
-    // This rename can succeed only once. If the command runs again, or the plugin has withdrawn the
-    // task, there is no prompt any more and nothing is sent.
-    try { fs.renameSync(file('prompt.txt'), file('prompt.claimed')) } catch {
+    // This file can be created only once: by the first run of this command, or by the plugin when it
+    // takes the text back. A rename would not do: on Windows several can succeed at the same moment.
+    try { fs.writeFileSync(file('taken'), 'launcher', { flag: 'wx', mode: 0o600 }) } catch {
       say('this task was already started or withdrawn. Nothing was sent.')
       process.exit(3)
     }
-    prompt = fs.readFileSync(file('prompt.claimed'), 'utf8')
+    prompt = fs.readFileSync(file('prompt.txt'), 'utf8')
   }
   const cli = resolveCli(spec.cli)
   // With the text on stdin every argument is a constant or a checked id, so a shell is safe.
@@ -117,7 +117,7 @@ function main() {
 
   let child
   if (spec.prompt === 'stdin') {
-    const stdio = [fs.openSync(file('prompt.claimed'), 'r'), fs.openSync(file('out.jsonl'), 'a', 0o600), fs.openSync(file('err.txt'), 'a', 0o600)]
+    const stdio = [fs.openSync(file('prompt.txt'), 'r'), fs.openSync(file('out.jsonl'), 'a', 0o600), fs.openSync(file('err.txt'), 'a', 0o600)]
     child = viaShell
       ? spawn([spec.cli, ...spec.args].join(' '), { cwd: spec.cwd, stdio, shell: true, windowsHide: true })
       : spawn(cli.command, [...cli.args, ...spec.args], { cwd: spec.cwd, stdio, windowsHide: true })
