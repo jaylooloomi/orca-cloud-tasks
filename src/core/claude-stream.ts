@@ -51,6 +51,8 @@ export type CheckOutcome =
   /** Tools besides ours were offered; the check can be repeated with these denied too. */
   | { kind: 'extra_tools'; names: string[] }
   | { kind: 'refused'; why: string }
+  /** The worker ended during the check. That says nothing about the session. */
+  | { kind: 'stopped' }
 
 /** Feed it the output line by line; it answers as soon as the check is decided. */
 export function createCheckReader(sessionId: string): (line: string) => CheckOutcome | undefined {

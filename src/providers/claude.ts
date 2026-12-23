@@ -6,7 +6,7 @@ import { LaunchError, type Observation, type OpenResult, type Provider } from '.
 import { delayAfter, MAX_CHECKS, MAX_FAILURES } from '../core/schedule'
 import { asksPerson, claudeSession, lastWords } from '../core/screen'
 import type { TaskRecord } from '../core/types'
-import { runClaudeCheck, type ClaudeCheck } from './claude-check'
+import { ClaudeChecks, type ClaudeCheck } from './claude-check'
 import { isFolder, readRun, type RunFolders } from './runs'
 import { openTerminal, screenOf, type TerminalPort } from './terminal'
 import { neverPickedUp } from './waiting'
@@ -34,7 +34,7 @@ export class ClaudeProvider implements Provider {
 
   constructor(private readonly options: ClaudeOptions) {
     this.now = options.now ?? Date.now
-    this.check = options.check ?? runClaudeCheck
+    this.check = options.check ?? new ClaudeChecks().run
   }
 
   prepare(task: TaskRecord, turn: number): Partial<TaskRecord> {
@@ -100,6 +100,7 @@ export class ClaudeProvider implements Provider {
       if (checks.nextAt === undefined || checks.nextAt > this.now()) return undefined
     }
     const reading = await this.read(task, sessionId)
+    if (!reading) return undefined
     const seen = decideClaude(reading)
     const now = this.now()
     // A check by hand starts the automatic ones again after they have stopped.
@@ -118,7 +119,8 @@ export class ClaudeProvider implements Provider {
     return { ...seen, patch }
   }
 
-  private async read(task: TaskRecord, sessionId: string): Promise<ClaudeReading> {
+  /** Undefined when the worker ended during the check. */
+  private async read(task: TaskRecord, sessionId: string): Promise<ClaudeReading | undefined> {
     const unreadable = (why: string): ClaudeReading => ({ state: 'unreadable', why })
     if (!isSessionId(sessionId)) return unreadable('the session id has an unexpected shape')
     const cli = readRun(task.runDir, this.now()).launcher
@@ -128,6 +130,7 @@ export class ClaudeProvider implements Provider {
     const turn = this.queue.then(() => this.check(cli, sessionId, cwd))
     this.queue = turn.catch(() => undefined)
     const outcome = await turn
+    if (outcome.kind === 'stopped') return undefined
     if (outcome.kind === 'transcript') return readTranscript(outcome.text)
     return unreadable(outcome.kind === 'refused' ? outcome.why : 'the CLI offers tools that could not be turned off')
   }

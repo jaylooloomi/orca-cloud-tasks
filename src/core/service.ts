@@ -17,6 +17,7 @@ export type ServiceErrorCode =
   | 'not_supported'
   | 'not_done'
   | 'busy'
+  | 'too_many'
 
 /** Everything the panel can be told: the rules above, or that the worker itself had a problem. */
 export type ErrorCode = ServiceErrorCode | 'storage_failed' | 'internal'
@@ -108,6 +109,7 @@ export class TaskService {
         evidence: [{ at, status: 'pending', code: 'created' }]
       }
       this.deps.store.put(draft)
+      if (this.deps.store.full()) throw new ServiceError('too_many')
       return draft
     })
     this.changed()

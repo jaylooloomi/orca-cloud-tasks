@@ -13,7 +13,7 @@ import { langOf, worker as text, type Lang } from './i18n'
 import type { Answer, WorkspaceRow } from './protocol'
 import { AntigravityProvider } from './providers/antigravity'
 import { ClaudeProvider } from './providers/claude'
-import { stopClaudeChecks } from './providers/claude-check'
+import { ClaudeChecks } from './providers/claude-check'
 import { CodexProvider } from './providers/codex'
 import { RunFolders } from './providers/runs'
 import type { TerminalPort } from './providers/terminal'
@@ -60,12 +60,13 @@ export default function activate(orca: OrcaWorkerApi): void {
   const autoCheck = async (): Promise<boolean> => (await orca.settings.get('claudeAutoCheck')) !== false
   let lang: Lang = 'en'
   const runs = new RunFolders(join(homedir(), '.orca-cloud-tasks'))
+  const claudeChecks = new ClaudeChecks()
 
   const service = new TaskService({
     store,
     providers: {
       codex: new CodexProvider({ runs }),
-      claude: new ClaudeProvider({ runs, port, autoCheck }),
+      claude: new ClaudeProvider({ runs, port, autoCheck, check: claudeChecks.run }),
       antigravity: new AntigravityProvider({ runs, port })
     },
     options,
@@ -133,7 +134,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   stop = () => {
     clearInterval(ticker)
     clearInterval(cleaner)
-    stopClaudeChecks()
+    claudeChecks.stop()
   }
 
   /** Orca passes only its own error codes to a panel, so failures are part of the answer. */

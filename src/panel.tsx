@@ -421,7 +421,7 @@ function Step({ step }: { step: Evidence }) {
   const l = read(lang)
   return (
     <Text size="xs" muted>
-      <RelativeTime at={step.at} />{` · ${statusText(l, step.status)} · ${reasonText(l, step.code)}`}
+      <RelativeTime at={step.at} />{` · ${statusText(l, step.status)} · ${withDetail(reasonText(l, step.code), step.detail)}`}
     </Text>
   )
 }

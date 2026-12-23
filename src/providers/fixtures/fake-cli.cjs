@@ -50,6 +50,7 @@ const roles = {
     const denied = args[args.indexOf('--disallowedTools') + 1].split(',')
     const tools = (setting.tools || ['mcp__claude-code-remote__list_events', 'Bash']).filter((t) => !denied.includes(t))
     log({ check: true, env: Object.keys(process.env).sort(), configDir: process.env.CLAUDE_CONFIG_DIR, tools })
+    if (mode === 'hang') return void setInterval(() => {}, 1000)
     const id = /"session_id":"([^"]+)"/.exec(args[check + 1])[1]
     print({ type: 'system', subtype: 'init', tools })
     print({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_1', name: tools[0], input: { session_id: id, limit: 20 } }] } })

@@ -1,8 +1,10 @@
 // The panel, drawn by Orca's own test kit against stand-in answers of the worker.
 import { afterEach, assert, describe, hostError, mockHost, mount, test, type MockHost, type MockRequests, type TestPanel } from 'orca/testing'
-import { MAX_REPLY_CHARS, PROVIDERS, REASONS, STATUSES } from './core/types'
+import { record } from './core/fakes'
 import type { Reason } from './core/state'
-import type { TaskDetail, TaskSummary } from './core/view'
+import { MAX_STORED_TASKS } from './core/store'
+import { MAX_DETAIL_CHARS, MAX_EVIDENCE, MAX_PROMPT_CHARS, MAX_REPLY_CHARS, PROVIDERS, REASONS, STATUSES } from './core/types'
+import { detailOf, summaryOf, type TaskDetail, type TaskSummary } from './core/view'
 import { reasonText, statusText } from './i18n'
 import * as panelModule from './panel'
 import type { PanelState } from './protocol'
@@ -181,16 +183,32 @@ describe('a task in the list', () => {
     const reply = `<b>not html</b> [link](https://example.com)\n${'x'.repeat(MAX_REPLY_CHARS)}`
     const long: TaskDetail = {
       ...task({ status: 'failed', turns: 2 }), prompt: 'the full text of the task', workspacePath: '/work/demo', cloudId: 'thread-1', reply, replyTurn: 1,
-      history: [{ at: 1, status: 'starting', code: 'confirmed' }, { at: 2, status: 'failed', code: 'codex_turn_failed' }]
+      history: [{ at: 1, status: 'starting', code: 'confirmed' }, { at: 2, status: 'failed', code: 'codex_turn_failed', detail: 'all of the message' }]
     }
     const { panel } = await show(state([task({ status: 'failed', turns: 2 })]), { 'tasks.get': { task: long } })
     await panel.press(button('Details'))
     assert.ok(says(panel, 'Reply to turn 1') && says(panel, 'thread-1') && says(panel, '/work/demo') && says(panel, reasonText('en', 'confirmed')))
+    assert.ok(says(panel, 'all of the message'))
     assert.equal(panel.findAll({ type: 'CodeView' })[0]!.props.code, reply, 'as plain text')
     assert.deepEqual([panel.findAll({ type: 'Markdown' }), panel.findAll({ type: 'Link' })], [[], []])
     await panel.press(button('Copy into a new task'))
     assert.equal(panel.valueOf({ label: 'Task' }), 'the full text of the task')
   })
+})
+
+test('the longest list that can be stored is still drawn, with the longest details open', async () => {
+  const long = (i: number) =>
+    record({
+      id: `t${i}`, provider: PROVIDERS[i % 3]!, status: 'needs_input', turns: 2, replyTurn: 1, prompt: '字'.repeat(MAX_PROMPT_CHARS), lastReply: '字'.repeat(MAX_REPLY_CHARS),
+      cloudId: '01234567-89ab-4cde-8f01-23456789abcd', link: `https://example.com/${'x'.repeat(60)}`, runDir: 'x', terminalId: 'x', checks: { count: 1, failures: 0, lastAt: 1, nextAt: 2 },
+      evidence: Array.from({ length: MAX_EVIDENCE }, () => ({ at: 1, status: 'unknown' as const, code: 'codex_outcome_unknown' as const, detail: '字'.repeat(MAX_DETAIL_CHARS) }))
+    })
+  const tasks = Array.from({ length: MAX_STORED_TASKS }, (_, i) => summaryOf(long(i), undefined))
+  const { panel } = await show(state(tasks), { 'tasks.get': { task: detailOf(long(0), undefined) } })
+  await panel.press(panel.findAll(button('Details'))[0]!)
+  assert.equal(panel.findAll({ type: 'Card' }).length, MAX_STORED_TASKS + 1)
+  assert.equal(panel.findAll({ type: 'CodeView' }).length, 2)
+  assert.ok(JSON.stringify(panel.tree()).length > 100_000)
 })
 
 describe('the panel', () => {

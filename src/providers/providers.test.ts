@@ -12,7 +12,7 @@ import { TaskStore } from '../core/store'
 import type { ProviderId, TaskRecord, TaskStatus } from '../core/types'
 import { AntigravityProvider } from './antigravity'
 import { ClaudeProvider } from './claude'
-import { checkEnv, runClaudeCheck, type ClaudeCheck } from './claude-check'
+import { checkEnv, ClaudeChecks, type ClaudeCheck } from './claude-check'
 import { CodexProvider, resumeArgs, startArgs } from './codex'
 import { FakeTerminals, tempDir, until, world, type World } from './fixtures/kit'
 import { RunFolders } from './runs'
@@ -308,6 +308,16 @@ describe('claude', () => {
     assert.equal(s.task(id).status, 'unknown')
   })
 
+  it('does not count a check that ended with the worker', async () => {
+    const s = await setup({ check: async () => ({ kind: 'stopped' }) })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    const before = s.task(id)
+    s.clock.ahead += 2 * MINUTE
+    await s.service.tick()
+    assert.deepEqual(s.task(id), before)
+  })
+
   it('finds a session again that the person continued in the browser', async () => {
     const s = await setup({ check: scripted(FINISHED, WORKING, FINISHED).check })
     const id = await s.send('claude', 'x')
@@ -320,6 +330,7 @@ describe('claude', () => {
 })
 
 describe('the Claude check with a CLI', () => {
+  const runClaudeCheck = new ClaudeChecks().run
   const cli = (w: World) => ({ command: process.execPath, args: [join(w.dir, 'claude.cjs')] })
   const prepared = (setting: Record<string, unknown>, text = FINISHED): World => {
     const w = world([])
@@ -354,6 +365,17 @@ describe('the Claude check with a CLI', () => {
     assert.equal((await runClaudeCheck({ command: 'claude', args: [] }, 'session_A1', '.')).kind, 'refused')
     await assert.rejects(async () => runClaudeCheck({ command: process.execPath, args: [] }, '--help', '.'))
     assert.equal((await runClaudeCheck({ command: join(tempDir(), 'none'), args: [] }, 'session_A1', '.')).kind, 'refused')
+  })
+
+  it('ends with the worker, and starts no other CLI after that', async () => {
+    const w = prepared({ mode: 'hang' })
+    const checks = new ClaudeChecks()
+    const check = checks.run(cli(w), 'session_A1', w.dir)
+    await until(() => w.calls().length === 1, 'the CLI')
+    checks.stop()
+    assert.deepEqual(await check, { kind: 'stopped' })
+    assert.deepEqual(await checks.run(cli(w), 'session_A1', w.dir), { kind: 'stopped' })
+    assert.equal(w.calls().length, 1)
   })
 
   it('passes on only a short list of variables', () => {

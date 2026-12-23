@@ -5,7 +5,7 @@ import { memoryKv, record } from './fakes'
 import { clampMaxLive, liveCount, nextQueued } from './scheduler'
 import { canTransition, IllegalTransition, transition } from './state'
 import { MAX_STORED_TASKS, StorageError, TaskStore } from './store'
-import { clip, STATUSES } from './types'
+import { clip, MAX_PROMPT_CHARS, MAX_REPLY_CHARS, STATUSES } from './types'
 
 describe('state machine', () => {
   it('allows the documented path', () => {
@@ -107,6 +107,31 @@ describe('TaskStore', () => {
     assert.equal(store.list().length, MAX_STORED_TASKS)
     assert.deepEqual([store.get('live')?.id, store.get('draft')?.id, store.get('d0'), store.get('d1')], ['live', 'draft', undefined, undefined])
     assert.deepEqual(store.removed(), ['d0', 'd1'], 'their files are still to be deleted')
+  })
+
+  it('keeps room for the newest results, however long they are', async () => {
+    const store = new TaskStore(memoryKv())
+    const long = { prompt: '字'.repeat(MAX_PROMPT_CHARS), lastReply: '字'.repeat(MAX_REPLY_CHARS), status: 'done' } as const
+    await store.mutate(() => store.put(record({ id: 'oldest', createdAt: 0, status: 'unknown' })))
+    for (let i = 1; i <= MAX_STORED_TASKS; i++) await store.mutate(() => store.put(record({ id: `d${i}`, createdAt: i, ...long })))
+    assert.ok(store.list().length >= 40, String(store.list().length))
+    assert.equal(store.list()[0]!.id, `d${MAX_STORED_TASKS}`)
+    assert.equal(store.get('oldest'), undefined)
+    // The result that has just come in stays, also when its task is the oldest one.
+    const [next, last] = store.list().slice(-2)
+    await store.mutate(() => store.put({ ...last!, evidence: [{ at: 1, status: 'done', code: 'codex_done', detail: 'x'.repeat(100_000) }] }))
+    assert.deepEqual([store.get(last!.id)?.id, store.get(next!.id)], [last!.id, undefined])
+  })
+
+  it('says when only open tasks are left and there are too many of them', async () => {
+    const store = new TaskStore(memoryKv())
+    await store.mutate(() => { for (let i = 0; i < MAX_STORED_TASKS; i++) store.put(record({ id: `t${i}`, createdAt: i })) })
+    assert.equal(store.full(), false)
+    await assert.rejects(store.mutate(() => {
+      store.put(record({ id: 'more' }))
+      if (store.full()) throw new Error('too many')
+    }), /too many/)
+    assert.equal(store.list().length, MAX_STORED_TASKS)
   })
 })
 

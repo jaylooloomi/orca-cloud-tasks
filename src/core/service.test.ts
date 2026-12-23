@@ -4,7 +4,7 @@ import { describe, it } from 'node:test'
 import { FakeProvider, memoryKv, WORKSPACE } from './fakes'
 import { LaunchError } from './provider'
 import { INVALID_ENVIRONMENT, ServiceError, TaskService, type Options, type ServiceErrorCode } from './service'
-import { TaskStore, type KeyValue } from './store'
+import { MAX_STORED_TASKS, TaskStore, type KeyValue } from './store'
 import type { ProviderId } from './types'
 
 async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv()) {
@@ -61,6 +61,19 @@ describe('creating a task', () => {
     await assert.rejects(add('d'), refusedWith('service_disabled'))
     assert.equal(service.list().length, 0)
   })
+})
+
+it('refuses another draft when the list is full of open tasks, and makes room by dropping finished ones', async () => {
+  const { service, add, claude } = await build()
+  const first = await add('first')
+  await service.confirm(first.id)
+  for (let i = 1; i < MAX_STORED_TASKS; i++) await add(`k${i}`)
+  await assert.rejects(add('one more'), refusedWith('too_many'))
+  assert.equal(service.list().length, MAX_STORED_TASKS)
+  claude.seen = { status: 'done', code: 'claude_turn_ended' }
+  await service.observe(first.id)
+  await add('one more')
+  assert.equal(service.get(first.id), undefined)
 })
 
 describe('confirming', () => {

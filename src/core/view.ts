@@ -1,8 +1,9 @@
-// What the panel gets to see of a task. Long texts stay out of the list: a panel answer is limited
-// to 1 MiB and Orca refuses to draw a text of more than 16 KiB.
+// What the panel gets to see of a task. Long texts stay out of the list, because Orca draws at most
+// 512 KiB in one panel; the details of one task have them in full.
 import { clip, type Evidence, type ProviderId, type TaskRecord, type TaskStatus } from './types'
 
 const TITLE_CHARS = 160
+const REASON_CHARS = 200
 
 /** One row of the list. Long texts are cut; `tasks.get` has them in full. */
 export interface TaskSummary {
@@ -36,6 +37,7 @@ export interface TaskDetail extends TaskSummary {
 
 export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): TaskSummary {
   const environment = t.turns === 0 ? draftEnvironment : t.environment
+  const last = t.evidence.at(-1)
   return {
     id: t.id,
     provider: t.provider,
@@ -47,7 +49,7 @@ export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): 
     updatedAt: t.updatedAt,
     turns: t.turns,
     link: t.link,
-    reason: t.evidence.at(-1),
+    reason: last?.detail === undefined ? last : { ...last, detail: clip(last.detail, REASON_CHARS) },
     ...(t.provider === 'codex' && environment ? { environment } : {}),
     checkedAt: t.checks?.lastAt,
     nextCheckAt: t.checks?.nextAt,

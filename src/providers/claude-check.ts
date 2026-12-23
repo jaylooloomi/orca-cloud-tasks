@@ -19,7 +19,7 @@ const MAX_OUTPUT = 4 * 1024 * 1024
 const KEEP = [
   'PATH', 'HOME', 'USER', 'LOGNAME', 'USERNAME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA',
   'TEMP', 'TMP', 'TMPDIR', 'SystemRoot', 'windir', 'ComSpec', 'PATHEXT', 'LANG', 'LC_ALL', 'NODE_EXTRA_CA_CERTS',
-  'SSL_CERT_FILE', 'SSL_CERT_DIR', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'
+  'SSL_CERT_FILE', 'SSL_CERT_DIR', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy'
 ]
 
 export function checkEnv(cli: ClaudeCli, from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -29,23 +29,33 @@ export function checkEnv(cli: ClaudeCli, from: NodeJS.ProcessEnv = process.env):
   return env
 }
 
-/** One check, repeated once when the CLI offered tools that are not on the deny list yet. */
-export const runClaudeCheck: ClaudeCheck = async (cli, sessionId, cwd) => {
-  const first = await once(cli, sessionId, cwd, [])
-  if (first.kind !== 'extra_tools') return first
-  const second = await once(cli, sessionId, cwd, first.names)
-  if (second.kind !== 'extra_tools') return second
-  return { kind: 'refused', why: `the CLI offers tools that could not be turned off: ${second.names.slice(0, 5).join(', ')}` }
+export class ClaudeChecks {
+  private stopped = false
+  private readonly running = new Set<(outcome: CheckOutcome) => void>()
+
+  /** One check, repeated once when the CLI offered tools that are not on the deny list yet. */
+  readonly run: ClaudeCheck = async (cli, sessionId, cwd) => {
+    const first = await this.once(cli, sessionId, cwd, [])
+    if (first.kind !== 'extra_tools') return first
+    const second = await this.once(cli, sessionId, cwd, first.names)
+    if (second.kind !== 'extra_tools') return second
+    return { kind: 'refused', why: `the CLI offers tools that could not be turned off: ${second.names.slice(0, 5).join(', ')}` }
+  }
+
+  /** For when the worker ends: ends the check in progress and starts no more. */
+  stop(): void {
+    this.stopped = true
+    for (const finish of this.running) finish({ kind: 'stopped' })
+  }
+
+  private once(cli: ClaudeCli, sessionId: string, cwd: string, alsoDeny: readonly string[]): Promise<CheckOutcome> {
+    if (this.stopped) return Promise.resolve({ kind: 'stopped' })
+    return runCli(cli, sessionId, cwd, alsoDeny, this.running)
+  }
 }
 
-const running = new Set<() => void>()
-
-/** Stops a check in progress, for when the worker ends. */
-export function stopClaudeChecks(): void {
-  for (const stop of running) stop()
-}
-
-function once(cli: ClaudeCli, sessionId: string, cwd: string, alsoDeny: readonly string[], timeout = TIMEOUT_MS): Promise<CheckOutcome> {
+/** `running` holds what ends this check early while it runs. */
+function runCli(cli: ClaudeCli, sessionId: string, cwd: string, alsoDeny: readonly string[], running: Set<(outcome: CheckOutcome) => void>): Promise<CheckOutcome> {
   if (!isAbsolute(cli.command)) return Promise.resolve({ kind: 'refused', why: 'the Claude CLI is not known' })
   const read = createCheckReader(sessionId)
   const args = [...cli.args, ...checkArgs(sessionId, alsoDeny)]
@@ -59,13 +69,12 @@ function once(cli: ClaudeCli, sessionId: string, cwd: string, alsoDeny: readonly
       if (settled) return
       settled = true
       clearTimeout(timer)
-      running.delete(stop)
+      running.delete(finish)
       child.kill()
       resolve(outcome)
     }
-    const stop = (): void => finish({ kind: 'refused', why: 'the check was stopped' })
-    const timer = setTimeout(() => finish({ kind: 'refused', why: 'the check took too long' }), timeout)
-    running.add(stop)
+    const timer = setTimeout(() => finish({ kind: 'refused', why: 'the check took too long' }), TIMEOUT_MS)
+    running.add(finish)
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
       size += chunk.length
       if (size > MAX_OUTPUT) return finish({ kind: 'refused', why: 'the check printed too much' })

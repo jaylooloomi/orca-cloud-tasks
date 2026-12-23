@@ -13,7 +13,10 @@ export interface KeyValue {
 const PREFIX = 'task.'
 /** Marks a removed task whose files on this computer may still be there. */
 const REMOVED = 'removed.'
-export const MAX_STORED_TASKS = 200
+/** More than this in one panel is over what Orca draws (measured: 100 long ones fit, 150 do not). */
+export const MAX_STORED_TASKS = 100
+/** Orca keeps all values of a plugin in one file and saves nothing more once it would exceed 5 MiB. */
+const MAX_STORED_BYTES = 4 * 1024 * 1024
 
 export function isTaskRecord(value: unknown): value is TaskRecord {
   if (typeof value !== 'object' || value === null) return false
@@ -97,7 +100,14 @@ export class TaskStore {
   put(task: TaskRecord): void {
     this.tasks.set(task.id, task)
     this.touched.add(task.id)
-    this.prune()
+    this.prune(task.id)
+  }
+
+  /** True when there is too much even without the finished tasks: `put` has dropped what it may. */
+  full(): boolean {
+    let bytes = 0
+    for (const task of this.tasks.values()) bytes += sizeOf(task)
+    return this.tasks.size > MAX_STORED_TASKS || bytes > MAX_STORED_BYTES
   }
 
   /** Call only inside mutate(). */
@@ -136,15 +146,21 @@ export class TaskStore {
     }
   }
 
-  private prune(): void {
-    if (this.tasks.size <= MAX_STORED_TASKS) return
-    // Drop the oldest finished records first; never a live, queued or draft one.
-    const finished = this.list()
-      .filter((t) => t.status === 'done' || t.status === 'failed' || t.status === 'unknown')
-      .reverse()
-    for (const t of finished) {
-      if (this.tasks.size <= MAX_STORED_TASKS) break
-      this.remove(t.id)
-    }
+  /** Drops the oldest finished records; never a live, queued or draft one, nor the one just saved. */
+  private prune(keep: string): void {
+    if (!this.full()) return
+    const finished = this.list().filter((t) => t.id !== keep && (t.status === 'done' || t.status === 'failed' || t.status === 'unknown'))
+    while (finished.length > 0 && this.full()) this.remove(finished.pop()!.id)
   }
+}
+
+/** Records are replaced and never changed in place, so each one is measured once. */
+const sizes = new WeakMap<TaskRecord, number>()
+
+function sizeOf(task: TaskRecord): number {
+  const known = sizes.get(task)
+  if (known !== undefined) return known
+  const size = new TextEncoder().encode(JSON.stringify(task, null, 2)).length
+  sizes.set(task, size)
+  return size
 }

@@ -14,8 +14,13 @@ export interface MemoryKv extends KeyValue {
   broken: boolean
 }
 
+/** Orca keeps all values of a plugin in one file and refuses to save beyond these sizes (1.4.320). */
+const VALUE_BYTES = 256 * 1024
+const FILE_BYTES = 5 * 1024 * 1024
+
 export function memoryKv(initial: Iterable<[string, unknown]> = []): MemoryKv {
   const data = new Map(structuredClone([...initial]))
+  const sizes = new Map<string, number>()
   const kv: MemoryKv = {
     data,
     copies: [],
@@ -26,13 +31,18 @@ export function memoryKv(initial: Iterable<[string, unknown]> = []): MemoryKv {
       if (kv.broken) throw new Error('disk full')
       // As strict as Orca, which refuses a value with an undefined field.
       assert.deepEqual(value, JSON.parse(JSON.stringify(value)), 'not plain JSON')
+      const size = Buffer.byteLength(JSON.stringify({ [key]: value }, null, 2))
+      if (size > VALUE_BYTES) throw new Error('value exceeds the limit')
+      if ([...sizes].reduce((sum, [k, n]) => (k === key ? sum : sum + n), size) > FILE_BYTES) throw new Error('storage exceeds the limit')
+      sizes.set(key, size)
       data.set(key, structuredClone(value))
-      kv.copies.push(structuredClone(data))
+      kv.copies.push(new Map(data))
     },
     delete: async (key) => {
       if (kv.broken) throw new Error('disk full')
       data.delete(key)
-      kv.copies.push(structuredClone(data))
+      sizes.delete(key)
+      kv.copies.push(new Map(data))
     }
   }
   return kv

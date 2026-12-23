@@ -128,6 +128,7 @@ const ERROR: Record<ErrorCode, Both> = {
   not_supported: ['This service has no follow-up here. Go on in the browser or the terminal.', '這個服務無法在此續問，請在瀏覽器或終端機繼續。'],
   not_done: ['A follow-up is possible once the turn has finished.', '本輪結束後才能續問。'],
   busy: ['All slots are in use. Wait for a task to finish.', '執行名額已滿，請等其他任務結束。'],
+  too_many: ['The list is full of open tasks. Remove some of them first.', '清單已滿，而且都是尚未結束的任務，請先移除一些。'],
   storage_failed: ['Orca could not save this, so nothing was started.', 'Orca 無法儲存，因此沒有啟動任何任務。'],
   internal: ['Something went wrong in the plugin. Look at its log in Settings.', '外掛發生錯誤，請到設定查看記錄。']
 }
@@ -153,7 +154,6 @@ const UI = {
   review: ['Review', '下一步：確認'],
   beforeSending: ['Before it is sent', '送出前請確認'],
   goesTo: ['Goes to', '送往'],
-  textLabel: ['Text', '內容'],
   quota: ['Cost', '費用'],
   quotaText: ['Uses the quota of your own account.', '使用你自己帳號的額度。'],
   codeAccess: ['Code', '程式碼'],
