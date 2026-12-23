@@ -2,7 +2,8 @@
 // A screen is never evidence that a task is done. It is used for four things: the session address
 // Claude prints, prompts that wait for the person, the id Antigravity prints when it exits, and the
 // reply text to show.
-import { clip, lastIndex, MAX_DETAIL_CHARS, MAX_REPLY_CHARS } from './types'
+import { scrub } from './private'
+import { clip, lastIndex, MAX_REPLY_CHARS } from './types'
 
 /** Rows are cut at the terminal's width, so one printed line can continue on the next rows. */
 function joinFrom(rows: readonly string[], start: number, count = 6): string {
@@ -33,20 +34,19 @@ const ASKS = [
   /\bplease (sign|log) ?in\b|\b(sign|log) ?in (to|first|with) (continue|claude|google|your)\b/i,
   /\bauthentication required\b|\bnot (signed|logged) in\b|\bselect (a )?login method\b/i,
   /\bchoose (a|your) plan\b|\bpayment (required|method)\b|\bsubscription required\b/i,
-  /\bterms of service\b|\baccept the terms\b/i
+  /\bterms of service\b|\baccept the terms\b/i,
+  // The first start of Claude
+  /\bchoose the text style\b/i
 ]
 
-/** A prompt about trust, sign-in, payment or terms. It is shown to the person and never answered. */
+/** A prompt about trust, sign-in, payment, terms or the first start. It is shown to the person and never answered. */
 export function asksPerson(rows: readonly string[]): string | undefined {
-  const row = rows.find((r) => ASKS.some((re) => re.test(r)))
-  return row === undefined ? undefined : clip(row.trim(), MAX_DETAIL_CHARS)
+  return rows.find((r) => ASKS.some((re) => re.test(r)))?.trim()
 }
 
 /** The last row with text, without the shell prompt that follows when a CLI has ended. */
 export function lastWords(rows: readonly string[]): string | undefined {
-  const text = rows.map((r) => r.trim()).filter((r) => r !== '' && !/^PS [^>]*>$|^\S*[$%#>]$/.test(r))
-  const last = text.at(-1)
-  return last === undefined ? undefined : clip(last, MAX_DETAIL_CHARS)
+  return rows.map((r) => r.trim()).filter((r) => r !== '' && !/^PS [^>]*>$|^\S*[$%#>]$/.test(r)).at(-1)
 }
 
 /**
@@ -78,7 +78,7 @@ export function agyQuestion(rows: readonly string[]): { question?: string } | un
   if (!bottom.some((r) => /enter Select · esc Skip/.test(r))) return undefined
   const row = bottom[lastIndex(bottom, (r) => /^\s*Question \d+\/\d+: /.test(r))]
   if (row === undefined) return undefined
-  return { question: clip(row.trim().replace(/^Question \d+\/\d+: /, ''), MAX_DETAIL_CHARS) }
+  return { question: row.trim().replace(/^Question \d+\/\d+: /, '') }
 }
 
 /**
@@ -112,5 +112,5 @@ export function agyReply(rows: readonly string[], prompt: string): string | unde
     .map((r) => r.replace(/^ {2}/, '').trimEnd())
     .join('\n')
     .trim()
-  return text ? clip(text, MAX_REPLY_CHARS) : undefined
+  return text ? clip(scrub(text), MAX_REPLY_CHARS) : undefined
 }

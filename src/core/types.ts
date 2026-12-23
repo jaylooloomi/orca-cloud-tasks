@@ -37,11 +37,12 @@ export const REASONS = [
   'restart_unsent',
   // The CLI in the terminal
   'terminal_asks',
+  'cli_waits',
   'cli_no_session',
   // Codex
   'codex_running',
   'codex_done',
-  'codex_failed',
+  'codex_refused',
   'codex_turn_failed',
   'codex_outcome_unknown',
   'codex_ended_early',
@@ -68,7 +69,7 @@ export interface Evidence {
   at: number
   status: TaskStatus
   code: ReasonCode
-  /** Raw text that came with it (a CLI message, a question). Untrusted; shown as plain text. */
+  /** Text that came with it (a CLI message, a question), without private things. Untrusted; shown as plain text. */
   detail?: string
 }
 
@@ -110,7 +111,6 @@ export interface TaskRecord {
   lastReply?: string
   /** The turn lastReply belongs to; lower than `turns` while a follow-up has no reply yet. */
   replyTurn?: number
-  error?: string
   /** Most recent reasons, newest last, capped. */
   evidence: Evidence[]
 }

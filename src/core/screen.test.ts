@@ -46,8 +46,8 @@ describe('the session that Claude prints', () => {
 
 describe('prompts for the person', () => {
   it('are found by their wording', () => {
-    // The first one is recorded.
-    for (const row of ['Trust this folder?', 'Do you trust the contents of this project?', 'Please sign in to continue', 'Accept the Terms of Service', 'Choose your plan']) {
+    // The first two are recorded.
+    for (const row of ['Trust this folder?', 'Choose the text style that looks best with your terminal', 'Do you trust the contents of this project?', 'Please sign in to continue', 'Accept the Terms of Service', 'Choose your plan']) {
       assert.equal(asksPerson([SHELL, ` ${row}`]), row)
     }
   })
@@ -97,6 +97,12 @@ describe('Antigravity', () => {
     assert.equal(agyReply(ANSWERED, PROMPT), 'You chose Red.')
     assert.equal(agyReply([...HEADER, ...ASKED, '  Short answer', ' ┃ Introducing something new', ...BOX], PROMPT), 'Short answer')
     assert.equal(agyReply([...HEADER, ...ASKED, '  - ● a point', '  ? why', ...BOX], PROMPT), '- ● a point\n? why', 'marks inside the answer')
+  })
+
+  it('shows its answer without private things, and still knows our own text', () => {
+    const asked = 'Write to person@example.com and say hello.'
+    const rows = [...HEADER, `> ${asked}`, '  Sent to person@example.com.', ...BOX]
+    assert.equal(agyReply(rows, asked), 'Sent to <e-mail>.')
   })
 
   it('shows no answer where there is none', () => {

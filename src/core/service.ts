@@ -3,7 +3,7 @@
 import { promptProblem, type PromptProblem } from './prompt'
 import { LaunchError, type Observation, type OpenResult, type Provider } from './provider'
 import { liveCount, nextQueued } from './scheduler'
-import { canTransition, isLive, transition, withReason, type Reason } from './state'
+import { canTransition, isLive, presentable, transition, withReason, type Reason } from './state'
 import type { TaskStore } from './store'
 import { PROVIDERS, type ProviderId, type TaskRecord, type TaskStatus, type TaskWorkspace } from './types'
 
@@ -162,7 +162,7 @@ export class TaskService {
     const t = this.require(id)
     if (t.status === 'pending') return { task: t }
     const seen = await this.observe(id, true)
-    return { task: this.require(id), ...(seen ? { seen: { code: seen.code, detail: seen.detail } } : {}) }
+    return { task: this.require(id), ...(seen ? { seen: presentable(seen) } : {}) }
   }
 
   /** Reads one task from its vendor signal and stores any change. */
@@ -343,8 +343,7 @@ export class TaskService {
       turns: turn,
       startedAt: this.now(),
       terminalId: undefined,
-      checks: undefined,
-      error: undefined
+      checks: undefined
     })
     this.deps.store.put(next)
     return next
@@ -373,7 +372,7 @@ export class TaskService {
           : task.turns > 1
             ? { code: 'follow_up_not_sent', detail: reason.detail ?? reason.code }
             : reason
-        const ended = transition(cur, to, why, this.now(), { error: why.detail })
+        const ended = transition(cur, to, why, this.now())
         this.deps.store.put(ended)
         return ended
       })

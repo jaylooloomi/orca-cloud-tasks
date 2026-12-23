@@ -73,11 +73,36 @@ describe('decideCodex', () => {
     assert.equal(status('', { alive: true, knownId: 'abc' }), undefined, 'a follow-up that has not started yet')
   })
 
-  it('is failed when the CLI ended with an error before there was a cloud task', () => {
-    const seen = decideCodex(facts(line({ type: 'error', message: 'quota exceeded' }), { exit: { code: 1 } }))
-    assert.equal(seen?.status, 'failed')
-    assert.equal(seen?.detail, 'quota exceeded')
-    assert.equal(decideCodex(facts('', { exit: { code: 1 }, stderr: 'auth required\n' }))?.detail, 'auth required')
+  it('is failed when the CLI refused before it sent anything', () => {
+    // The first one was seen live. All of them are in the program of Codex 0.179.0.
+    const refusals = [
+      'Error: Not inside a trusted directory and --skip-git-repo-check was not specified.',
+      'Error: --cloud cannot apply local provider, profile, permission, or worktree options',
+      "error: unexpected argument '--cloud' found\n\nUsage: codex exec [OPTIONS] [PROMPT]",
+      "error: the argument '--env <ENV_ID>' cannot be used with 'resume'",
+      'Error: --env requires a saved environment ID',
+      'Error: Not logged in. Run `codex login` or set CODEX_API_KEY.',
+      'invalid or oversized mutation request; nothing was sent'
+    ]
+    for (const text of refusals) {
+      for (const how of [facts('', { exit: { code: 1 }, stderr: `a warning\n${text}\n` }), facts(line({ type: 'error', message: text }), { exit: { code: 1 } })]) {
+        const seen = decideCodex(how)
+        assert.deepEqual([seen?.status, seen?.code], ['failed', 'codex_refused'], text)
+        assert.ok(seen?.detail?.includes(text.split('\n')[0]!), text)
+      }
+      assert.equal(status('', { exit: { code: 1 }, stderr: text, knownId: 'abc' }), 'failed', 'a follow-up')
+      assert.equal(status(STARTED, { exit: { code: 1 }, stderr: text }), 'unknown', 'after a cloud task was named')
+      assert.equal(status('', { exit: { code: null }, stderr: text }), 'unknown', 'ended by a signal')
+    }
+  })
+
+  it('is unknown when it ended with any other error, because a cloud task may exist', () => {
+    for (const text of ['quota exceeded', 'stream disconnected before completion', 'error sending request', 'request timed out', 'auth required']) {
+      for (const how of [facts('', { exit: { code: 1 }, stderr: text }), facts(line({ type: 'error', message: text }), { exit: { code: 1 } })]) {
+        const seen = decideCodex(how)
+        assert.deepEqual([seen?.status, seen?.code, seen?.detail], ['unknown', 'codex_ended_early', text])
+      }
+    }
   })
 
   it('is failed when Codex reports that the turn failed', () => {

@@ -237,6 +237,18 @@ describe('observing', () => {
     assert.equal(await looks(), 1)
   })
 
+  it('keeps and shows no private things of what a tool printed', async () => {
+    const { service, add, claude } = await build()
+    const seen = await add('a')
+    await service.confirm(seen.id)
+    claude.seen = { status: 'unknown', code: 'cli_no_session', detail: 'no access for person@example.com' }
+    assert.deepEqual((await service.check(seen.id)).seen, { code: 'cli_no_session', detail: 'no access for <e-mail>' })
+    claude.failLaunch = new LaunchError({ code: 'launch_failed', detail: 'person@example.com is signed out' })
+    const failed = await add('b')
+    await service.confirm(failed.id)
+    assert.deepEqual([seen, failed].map((t) => service.get(t.id)!.evidence.at(-1)!.detail), ['no access for <e-mail>', '<e-mail> is signed out'])
+  })
+
   it('answers a check by hand with what was seen, also when it changes nothing', async () => {
     const { service, add, claude } = await build()
     const t = await add('a')

@@ -1,7 +1,7 @@
 // Codex `exec --cloud --json` output. Parsing and the status decision are pure, so they are tested
 // with recorded samples. Everything the cloud returns is untrusted text: stored and shown, never run.
 import type { Observation } from './provider'
-import { clip, MAX_DETAIL_CHARS, MAX_REPLY_CHARS, type TaskRecord } from './types'
+import { clip, MAX_REPLY_CHARS, type TaskRecord } from './types'
 
 export interface CodexParse {
   /** Cloud task id from thread.started, only if it has a safe shape. */
@@ -61,7 +61,7 @@ export function parseCodexJsonl(head: string, tail = ''): CodexParse {
         if (e.type === 'turn.failed') out.failed = true
         const nested = (e.error as { message?: unknown } | null | undefined)?.message
         const message = [e.message, nested].find((m) => typeof m === 'string') as string | undefined
-        out.errors.push(clip(message ?? String(e.type), MAX_DETAIL_CHARS))
+        out.errors.push(message ?? String(e.type))
         break
       }
       case 'item.completed': {
@@ -93,21 +93,27 @@ export interface CodexFacts {
 }
 
 /**
- * It gave up by itself. A crash (101, a Rust panic) or a kill (128 and more: a signal, or a Windows
- * code such as 0xC000013A when its console is closed) says nothing about what was already sent.
+ * What Codex says when it refuses to start, before it sends anything. These texts are in the program of
+ * version 0.179.0. Only they prove that there is no cloud task: any other error, such as a lost
+ * connection, may have come after the request arrived.
  */
-const gaveUp = (code: number | null | undefined): boolean => typeof code === 'number' && code > 0 && code < 128 && code !== 101
+const REFUSALS = [
+  /^(Error: )?(Not inside a trusted directory and --skip-git-repo-check was not specified|Not logged in\. Run `codex login`|Sign in with ChatGPT and reopen Codex to use Cloud|Cloud requires a selected account)/m,
+  /^(Error: )?(--cloud cannot (apply|enforce) |--env requires |Cloud resume uses the thread's saved environment|invalid or oversized mutation request; nothing was sent)/m,
+  // Its argument parser
+  /^error: ((unexpected argument|unrecognized subcommand|invalid value|unexpected value|a value is required for|the argument) '|the following required arguments were not provided)/m
+]
 
 /**
  * Turns the facts into a status; undefined when nothing new is known.
  * A turn is done only with turn.completed AND a cloud id. A run that ended without completion is
- * never done: it is unknown, or failed when the CLI gave up before a cloud task existed and said why.
+ * never done: it is unknown, or failed when Codex refused before it sent anything.
  */
 export function decideCodex(facts: CodexFacts): Observation | undefined {
   const { parsed, alive, exit, knownId } = facts
   const id = knownId ?? parsed.threadId
   const stderr = facts.stderr.trim()
-  const error = parsed.errors.at(-1) ?? (stderr ? clip(stderr, MAX_DETAIL_CHARS) : undefined)
+  const error = parsed.errors.at(-1) ?? (stderr || undefined)
   const patch: Partial<TaskRecord> = {}
   if (knownId === undefined && parsed.threadId !== undefined) patch.cloudId = parsed.threadId
   if (parsed.reply !== undefined) patch.lastReply = parsed.reply
@@ -116,10 +122,10 @@ export function decideCodex(facts: CodexFacts): Observation | undefined {
     return { status: 'unknown', code: 'codex_other_task', detail: `${knownId} / ${parsed.threadId}` }
   }
   if (parsed.completed && id !== undefined) {
-    return { status: 'done', code: 'codex_done', patch: { ...patch, error: undefined } }
+    return { status: 'done', code: 'codex_done', patch }
   }
   if (parsed.failed && id !== undefined) {
-    return { status: 'failed', code: 'codex_turn_failed', detail: error, patch: { ...patch, error } }
+    return { status: 'failed', code: 'codex_turn_failed', detail: error, patch }
   }
   if (alive && !exit) {
     return id !== undefined && parsed.threadId !== undefined
@@ -127,11 +133,11 @@ export function decideCodex(facts: CodexFacts): Observation | undefined {
       : undefined
   }
   if (/outcome unknown/i.test(stderr)) {
-    return { status: 'unknown', code: 'codex_outcome_unknown', detail: error, patch: { ...patch, error } }
+    return { status: 'unknown', code: 'codex_outcome_unknown', detail: error, patch }
   }
-  if (id === undefined && error !== undefined && gaveUp(exit?.code)) {
-    return { status: 'failed', code: 'codex_failed', detail: error, patch: { error } }
+  const refusal = [stderr, ...parsed.errors].find((text) => REFUSALS.some((re) => re.test(text)))
+  if (refusal !== undefined && parsed.threadId === undefined && exit?.code) {
+    return { status: 'failed', code: 'codex_refused', detail: refusal }
   }
-  const detail = error ?? (exit?.code ? `exit code ${exit.code}` : undefined)
-  return { status: 'unknown', code: 'codex_ended_early', detail, patch: { ...patch, error: detail } }
+  return { status: 'unknown', code: 'codex_ended_early', detail: error ?? (exit?.code ? `exit code ${exit.code}` : undefined), patch }
 }

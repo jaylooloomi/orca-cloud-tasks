@@ -1,5 +1,6 @@
 // State machine. Every status change goes through transition(), so an illegal move throws
 // instead of silently marking a task done. See docs/PLAN.md section 4.
+import { scrub } from './private'
 import { clip, MAX_DETAIL_CHARS, MAX_EVIDENCE, type ReasonCode, type TaskRecord, type TaskStatus } from './types'
 
 const NEXT: Record<TaskStatus, readonly TaskStatus[]> = {
@@ -35,14 +36,14 @@ export interface Reason {
   detail?: string
 }
 
+/** A reason as it is kept and shown: a detail is often what a CLI printed. */
+export function presentable({ code, detail }: Reason): Reason {
+  return { code, ...(detail ? { detail: clip(scrub(detail), MAX_DETAIL_CHARS) } : {}) }
+}
+
 /** Adds a reason to the history without changing the status. Returns a new record. */
 export function withReason(task: TaskRecord, status: TaskStatus, reason: Reason, now: number): TaskRecord {
-  const entry = {
-    at: now,
-    status,
-    code: reason.code,
-    ...(reason.detail ? { detail: clip(reason.detail, MAX_DETAIL_CHARS) } : {})
-  }
+  const entry = { at: now, status, ...presentable(reason) }
   return { ...task, evidence: [...task.evidence, entry].slice(-MAX_EVIDENCE) }
 }
 

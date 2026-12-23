@@ -64,21 +64,25 @@ const REASON: Record<ReasonCode, Both> = {
     'Orca 或外掛在命令列工具取得內容前停止了，沒有送出任何內容，也沒有自動重送。'
   ],
   terminal_asks: ['The command-line tool asks for something. Open its terminal and answer there.', '命令列工具需要你回應，請開啟終端機處理。'],
+  cli_waits: [
+    'The command-line tool has shown no cloud task for 90 seconds. It may be waiting for you: open its terminal.',
+    '命令列工具已超過 90 秒沒有顯示雲端任務，可能正在等你操作，請開啟終端機查看。'
+  ],
   cli_no_session: [
     'The command-line tool ended without showing a session. Look at claude.ai/code before you send it again.',
     '命令列工具結束了，但沒有顯示雲端工作階段。再次送出前，請先到 claude.ai/code 確認。'
   ],
   codex_running: ['Codex is working.', 'Codex 正在執行。'],
   codex_done: ['Codex finished this turn.', 'Codex 已完成這一輪。'],
-  codex_failed: ['Codex ended before it created a cloud task.', 'Codex 在建立雲端任務前就結束了。'],
+  codex_refused: ['Codex refused to start this. Nothing was sent.', 'Codex 拒絕啟動，沒有送出任何內容。'],
   codex_turn_failed: ['Codex reported that this turn failed.', 'Codex 回報這一輪失敗。'],
   codex_outcome_unknown: [
     'Codex does not know whether the request went through. It was not sent again. Look at Codex before you send it again.',
     'Codex 無法確定請求是否成功，沒有自動重送。再次送出前，請先到 Codex 確認。'
   ],
   codex_ended_early: [
-    'The local Codex command ended without saying that the turn finished. The cloud task may still be running.',
-    '本機的 Codex 指令結束了，但沒有回報本輪完成。雲端任務可能仍在執行。'
+    'The local Codex command ended without saying that the turn finished. A cloud task may exist and may still be running. It was not sent again. Look at Codex before you send it again.',
+    '本機的 Codex 指令結束了，但沒有回報本輪完成。雲端任務可能已建立，也可能仍在執行，沒有自動重送。再次送出前，請先到 Codex 確認。'
   ],
   codex_other_task: ['Codex answered for a different cloud task than this one.', 'Codex 回覆的是另一個雲端任務。'],
   claude_created: ['The cloud session was created and is checked from time to time.', '雲端工作階段已建立，會定時檢查進度。'],
