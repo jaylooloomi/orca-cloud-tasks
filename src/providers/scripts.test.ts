@@ -103,6 +103,16 @@ describe('the launcher', () => {
     assert.deepEqual([runs.removeTask('task'), existsSync(dir)], [true, false])
   })
 
+  it('and writes nothing outside its own folder, wherever a stored path leads', () => {
+    const { runs } = prepare('x')
+    const elsewhere = join(tempDir(), 'elsewhere')
+    for (const dir of [elsewhere, join(elsewhere, 'task-1'), join(runs.runs, 'task-1', 'deeper')]) {
+      assert.equal(runs.withdraw(dir), false)
+      runs.stop(dir)
+      assert.equal(existsSync(dir), false)
+    }
+  })
+
   it('and does not say so when the folder cannot be made', () => {
     const file = join(tempDir(), 'a file')
     writeFileSync(file, '')
@@ -154,6 +164,14 @@ describe('the launcher', () => {
     const r = spawnSync(process.execPath, [script], { env, cwd: project, encoding: 'utf8' })
     assert.equal(r.status, 4, r.stderr)
     assert.equal(view().notStarted?.code, 'cli_missing')
+  })
+
+  it('gives the CLI no PATH that leads into the project, where it would find a "node" or a "git"', () => {
+    const w = world()
+    const { script } = prepare('x')
+    const PATH = [join('node_modules', '.bin'), '.', w.env.PATH, '', '..'].join(delimiter)
+    assert.equal(start(script, w, { ...w.env, PATH }).status, 0)
+    assert.equal(w.calls()[0]!.path, w.env.PATH)
   })
 
   it('starts no CLI from outside the one folder that was named, wherever PATH leads', () => {

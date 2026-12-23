@@ -36,10 +36,10 @@ function canRun(p) {
   try { fs.accessSync(p, fs.constants.X_OK); return is('isFile', p) } catch { return false }
 }
 
-// Absolute PATH folders only: a program lying in the project folder must never be started.
-function searchPath() {
-  return (process.env.PATH || '').split(path.delimiter).map((d) => d.replace(/^"(.*)"$/, '$1')).filter((d) => path.isAbsolute(d))
-}
+// Absolute PATH folders only: a program lying in the project folder must never be started, not by the CLI
+// either. One from npm begins with "#!/usr/bin/env node".
+const unquoted = (d) => d.replace(/^"(.*)"$/, '$1')
+const PATH = (process.env.PATH || '').split(path.delimiter).filter((d) => path.isAbsolute(unquoted(d)))
 
 function isNodeScript(p) {
   if (/\.[cm]?js$/i.test(p)) return true
@@ -68,7 +68,7 @@ function shimTarget(cmdFile) {
 }
 
 function resolveCli(name) {
-  const dirs = searchPath()
+  const dirs = PATH.map(unquoted)
   if (!WINDOWS) {
     const found = dirs.map((d) => path.join(d, name)).find(canRun)
     return found ? { command: found, args: [] } : { reason: 'cli_missing' }
@@ -163,7 +163,7 @@ function main() {
 
   // cmd.exe looks for a command in the current folder first, and that is a project: what lies there must
   // not run. A CLI, or the shim it is started through, can look for other programs with cmd.exe.
-  const env = { ...process.env, ...spec.env, ...(WINDOWS ? { NoDefaultCurrentDirectoryInExePath: '1' } : { PWD: spec.cwd }) }
+  const env = { ...process.env, ...spec.env, PATH: PATH.join(path.delimiter), ...(WINDOWS ? { NoDefaultCurrentDirectoryInExePath: '1' } : { PWD: spec.cwd }) }
   let child
   if (spec.prompt === 'stdin') {
     const stdio = [fs.openSync(file('prompt.txt'), 'r'), fs.openSync(file('out.jsonl'), 'a', 0o600), fs.openSync(file('err.txt'), 'a', 0o600)]

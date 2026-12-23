@@ -62,6 +62,7 @@ export interface Call {
   cwd: string
   /** The folder as a shell names it for the programs that it starts. */
   pwd?: string
+  path: string
   stdin?: string
   check?: boolean
   env?: string[]

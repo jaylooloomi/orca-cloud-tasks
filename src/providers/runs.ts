@@ -16,7 +16,7 @@ import {
   unlinkSync,
   writeFileSync
 } from 'node:fs'
-import { isAbsolute, join, posix, win32 } from 'node:path'
+import { dirname, isAbsolute, join, posix, win32 } from 'node:path'
 import type { AgyState } from '../core/agy-state'
 import { LaunchError } from '../core/provider'
 import { since } from '../core/schedule'
@@ -104,7 +104,7 @@ export class RunFolders {
    * and only one can create it: true proves that no CLI got the text and none will.
    */
   withdraw(dir: string | undefined): boolean {
-    if (dir === undefined) return false
+    if (!this.isOurs(dir)) return false
     const taken = join(dir, 'taken')
     try {
       // Without the folder there was nothing to take. But a start that Orca is still saving can come yet,
@@ -127,11 +127,17 @@ export class RunFolders {
    * number, and after a restart of the computer that can belong to any program.
    */
   stop(dir: string): void {
+    if (!this.isOurs(dir)) return
     try {
       writeFileSync(join(dir, 'stop'), '', { mode: 0o600 })
     } catch {
       // Without its folder there is no launcher either.
     }
+  }
+
+  /** A path that was stored is only data. Nothing is written outside the folder with the runs. */
+  private isOurs(dir: string | undefined): dir is string {
+    return dir !== undefined && dirname(dir) === this.runs
   }
 
   /**
