@@ -30,7 +30,7 @@ Codex 補充：
 2. 狀態列顯示執行中數量；完成、失敗、需要回覆時通知。
 3. 取得連結、編號、最後回覆；Codex 可續問。
 4. 重開 Orca 或外掛程序重啟後，任務不遺失、不重送。
-5. 給 agent 用的 MCP 工具（見 §5，先確認可行性；做不到就明確移出 v1.0）。
+5. ~~給 agent 用的 MCP 工具~~：**已移出 v1.0**，理由見 §10.1。
 
 **不做**：新增 Orca worker 類型、Run on 選項（擴充點尚未開放）；代為登入；自動合併 PR；自建伺服器；蒐集使用資料。
 
@@ -48,8 +48,8 @@ Codex 補充：
 
 Provider 介面：`detect()`、`start(task)`、`poll(task)`、`followUp?(task, text)`、`openTarget(task)`。每家獨立，一家解析失敗不影響其他家。
 
-- **Codex**：子程序獨立執行，輸出直接寫入外掛資料夾的 JSONL 檔。worker 重啟後重讀檔案即可接回，不必重送。
-- **Claude／Antigravity**：用 `terminal.create` 開終端機、`terminal.read` 讀輸出。純函式解析畫面，樣本存為測試資料。
+- **Codex**：子程序獨立執行，輸出寫入 `~/.orca-cloud-tasks/runs/`（外掛資料夾的路徑沒有文件化，見 §10.2）。worker 重啟後重讀檔案即可接回，不必重送。
+- **Claude／Antigravity**：用 `terminal.create` 開終端機、`terminal.read` 讀輸出。終端機只執行固定命令（見 §10.3），純函式解析畫面，樣本存為測試資料。
 
 ## 4. 狀態
 
@@ -70,6 +70,35 @@ Provider 介面：`detect()`、`start(task)`、`poll(task)`、`followUp?(task, t
 - agent 經由 MCP 送出的任務預設停在 `pending`，由使用者在面板按確認；可在設定關閉。
 - 雲端回覆視為不可信內容，只顯示文字，不執行。
 - 只申請用得到的權限：`workspace:read`、`terminal:send`、`terminal:read`、`workspace:write`（聚焦終端機）、`notifications:show`、`storage:own`、`settings:own`。未使用者在上架前移除。
+
+## 5a. 實作決策（階段 1–5）
+
+依據見 [verification-log.md](verification-log.md)。
+
+1. **任務文字不進命令列。** Codex 經 stdin 傳入；Claude／Antigravity 把任務寫入一次性檔案，由 `launch.cjs` 讀取後以 `spawn` 參數陣列啟動 CLI。Orca 預設的 Windows 終端機是 PowerShell 5.1，已實測會破壞帶引號的參數。
+2. **Windows 上 Codex 不用 detached 子程序**（detached 會遺失 stdio，已實測）。
+3. **完成判定。** Codex：`turn.completed` 且有雲端編號才算 `done`；子程序結束但無完成事件為 `unknown` 或（無雲端編號）`failed`。Claude／Antigravity：v1 永不標示 `done`；畫面出現連結為 `unknown`（附連結），CLI 結束無連結為 `unknown`，執行中無連結為 `running`。
+4. **連結。** Codex 的雲端頁面網址未經驗證，不顯示連結，只顯示編號。Claude 連結為 `https://claude.ai/code/session_…`（已實測）。
+5. **重啟與重送。** 啟動前先存下輸出檔或終端機欄位；重啟後仍無這些欄位的 `starting` 任務標為 `unknown`，絕不重送。
+6. **續問只支援 Codex**，且需任務為 `done`；使用 stdin 傳入續問內容（與 `resume --cloud` 的 stdin 形式未實機驗證）。
+7. **Worker 計時器**只在有執行中任務時啟動（每 15 秒重讀），沒有任務時 worker 可以閒置。
+
+## 10. 範圍與移出的功能
+
+### 10.1 MCP 工具：移出 v1.0（2026-12-23）
+- 清單的 `mcpServers` 欄位只有固定的 `command`／`args`／`env`；文件沒有說明 `command` 或 `args` 相對於外掛資料夾如何解析。
+- 文件沒有說明 MCP 子程序如何取得外掛的 `storage:own`（`orca.storage` 只存在於 worker 內，儲存位置也未文件化）。
+- 因此無法在文件化的行為下，讓 MCP 工具讀寫 worker 的任務紀錄。依規定不繞過 Orca。
+- 重新考慮的條件：Orca 文件化上述兩點中任一點。
+
+### 10.2 儲存位置
+- 外掛資料夾的路徑未文件化；Codex 輸出與終端機啟動檔放在 `~/.orca-cloud-tasks/`（執行時計算，不在儲存庫中）。
+- 任務紀錄本身存於 `orca.storage`（`storage:own`）。
+- 一次性的任務檔在啟動器讀取後即刪除；若啟動器未執行，檔案會留在該資料夾。
+
+### 10.3 終端機命令
+- Claude／Antigravity 的命令為 `node '<launch.cjs>' '<prompt file>' <claude|antigravity>`，只含路徑與固定關鍵字。
+- **需要 Node.js 在 PATH 上。** 這是對使用者的額外要求，README 會說明。
 
 ## 6. 設定
 
