@@ -404,20 +404,37 @@ describe('the status recorder', () => {
     const dir = recorder()
     const r = run(dir, {
       agent_state: 'working', conversation_id: 'c1', email: 'person@example.com', cwd: '/home/<user>/x', conversation_title: 'secret title',
-      tool_confirmation_pending: true, pending_input_count: 2, task_count: 0, subagents: [{ name: 'secret', status: 'running' }], quota: { a: 1 }
+      tool_confirmation_pending: true, pending_input_count: 2, task_count: 1, subagents: [{ name: 'secret', status: 'running' }], quota: { a: 1 }
     })
     assert.equal(r.stdout, '', 'the default status line stays as it is')
     const { t, s, ...row } = JSON.parse(readFileSync(join(dir, 'events.jsonl'), 'utf8')) as Record<string, unknown>
-    assert.deepEqual(row, { type: 'state', state: 'working', conversation: 'c1', confirm: true, pending: 2, agents: ['running'] })
+    assert.deepEqual(row, { type: 'state', state: 'working', conversation: 'c1', confirm: true })
     assert.ok(Number(s) <= Number(t))
   })
 
-  it('writes a line only when something changed, and survives bad data', () => {
+  it('survives bad data, and leaves out repetitions only when the file has become long', () => {
     const dir = recorder()
-    const send = (...states: string[]) => states.forEach((agent_state) => run(dir, { agent_state, conversation_id: 'c1' }))
-    send('working', 'working', 'idle', 'idle', 'working')
+    const states = () => readRun(dir, Date.now()).states.map((r) => r.state)
     run(dir, 'not json')
     run(dir, { agent_state: 'x y\nz' })
-    assert.deepEqual(readRun(dir, Date.now()).states.map((r) => r.state), ['working', 'idle', 'working', 'unnamed'])
+    for (const agent_state of ['idle', 'idle']) run(dir, { agent_state })
+    assert.deepEqual(states(), ['unnamed', 'idle', 'idle'])
+    writeFileSync(join(dir, 'events.jsonl'), `${'x'.repeat(1_000_000)}\n{"t":1,"s":1,"type":"state","state":"idle"}\n`)
+    for (const agent_state of ['idle', 'working', 'working']) run(dir, { agent_state })
+    assert.deepEqual(states(), ['idle', 'working'])
+  })
+
+  it('keeps the newest state when a run before it is slower', async () => {
+    const dir = recorder()
+    const data = (agent_state: string): string => JSON.stringify({ agent_state, conversation_id: 'c1' })
+    run(dir, data('working'))
+    // This one starts now, and gets its data only after the next one has finished.
+    const slow = spawn(process.execPath, [join(dir, 'statusline.cjs')], { stdio: ['pipe', 'ignore', 'ignore'] })
+    await new Promise((r) => setTimeout(r, 300))
+    run(dir, data('working'))
+    slow.stdin.end(data('idle'))
+    await ended(slow)
+    const newest = readRun(dir, Date.now()).states.sort((a, b) => a.s - b.s).at(-1)
+    assert.equal(newest?.state, 'working')
   })
 })

@@ -1,12 +1,13 @@
 // The three providers through the real TaskService and the generated launcher, with fake CLIs.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { memoryKv, type MemoryKv } from '../core/fakes'
 import { scrub } from '../core/private'
+import { AGY_ENDED } from '../core/screen'
 import type { Provider } from '../core/provider'
 import { TaskService, type Options } from '../core/service'
 import { TaskStore } from '../core/store'
@@ -53,10 +54,12 @@ async function setup(over: Setup = {}) {
   }
   const store = new TaskStore(kv)
   await store.load()
+  const notices: string[] = []
   const service = new TaskService({
     store,
     providers,
     now,
+    notify: (t) => notices.push(last(t).code),
     options: () => ({ maxLive: 4, enabled: { codex: true, claude: true, antigravity: true }, ...over.options })
   })
   const workspace = { id: 'ws-1', name: 'demo', path: tempDir('project-') }
@@ -68,7 +71,7 @@ async function setup(over: Setup = {}) {
   const task = (id: string): TaskRecord => service.get(id)!
   const reach = (id: string, status: TaskStatus, turns = 1): Promise<void> =>
     until(async () => (await service.tick(), task(id).status === status && task(id).turns === turns), `${status}, was ${task(id).status} ${JSON.stringify(task(id).evidence.at(-1))}`)
-  return { w, base, terminals, kv, clock, auto, runs, providers, store, service, workspace, send, task, reach }
+  return { w, base, terminals, kv, clock, auto, runs, providers, store, service, workspace, send, task, reach, notices }
 }
 const last = (t: TaskRecord) => t.evidence.at(-1)!
 
@@ -466,8 +469,6 @@ describe('the Claude check with a CLI', () => {
 })
 
 describe('antigravity', () => {
-  const SETTLED = 7000
-
   it('starts in an empty folder of its own, with settings for this session only', async () => {
     const s = await setup()
     const id = await s.send('antigravity', '--x "y"')
@@ -483,22 +484,19 @@ describe('antigravity', () => {
     assert.ok(s.task(id).runDir!.startsWith(s.runs.runs))
   })
 
-  it('has finished its turn after work and a settled idle, and shows the answer', async () => {
+  it('has stopped after its work, shows the answer, and is never called finished', async () => {
     const s = await setup()
     const id = await s.send('antigravity', 'do it')
-    await until(() => s.terminals.opened[0]!.rows.some((r) => r.startsWith('? for')), 'the answer')
-    await s.service.tick()
-    assert.notEqual(s.task(id).status, 'done', 'not settled yet')
-    s.clock.ahead += SETTLED
-    await s.reach(id, 'done')
-    assert.equal(s.task(id).lastReply, 'the answer')
+    await s.reach(id, 'unknown')
+    assert.deepEqual([last(s.task(id)).code, s.task(id).lastReply], ['agy_stopped', 'the answer'])
     assert.equal(s.task(id).cloudId, undefined, 'the id in the status data cannot be resumed')
     assert.equal(readFileSync(join(s.task(id).runDir!, 'events.jsonl'), 'utf8').includes('person@'), false)
 
     s.w.signal('quit')
     await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id printed at the end')
     assert.equal(s.task(id).cloudId, '01234567-89ab-4cde-8f01-23456789abcd')
-    assert.equal(s.task(id).status, 'done')
+    assert.equal(s.task(id).evidence.some((e) => e.status === 'done'), false)
+    assert.deepEqual(s.notices, ['agy_stopped'])
   })
 
   it('needs the person while it asks', async () => {
@@ -534,15 +532,192 @@ describe('antigravity', () => {
     const args = s.w.calls('agy')[1]!.args
     assert.equal(args.at(-1), '--conversation=01234567-89ab-4cde-8f01-23456789abcd')
     assert.equal(args.some((a) => a.startsWith('-i')), false)
-    s.clock.ahead += 60 * MINUTE
+    s.clock.ahead += 30 * MINUTE
     await s.service.tick()
-    assert.equal(s.task(id).status, 'unknown', 'idle after a resume proves nothing')
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'agy_closed'], 'idle after a resume proves nothing')
+  })
+})
+
+describe('antigravity, with a CLI that the test plays', () => {
+  const RULE = '─'.repeat(40)
+  const answered = (asked: string, ...answer: string[]): string[] => [RULE, `> ${asked}`, ...answer.map((r) => `  ${r}`), RULE, '>', RULE, '? for shortcuts']
+  const printed = (id: string): string[] => ['Resume with --remote-agent -c (or command below):', `agy --remote-agent --conversation=${id}`]
+  const A = '01234567-89ab-4cde-8f01-aaaaaaaaaaaa'
+  const B = '01234567-89ab-4cde-8f01-bbbbbbbbbbbb'
+
+  async function played(prompt = 'task A', options: Partial<Options> = {}) {
+    const s = await setup({ options })
+    s.terminals.silent = true
+    const id = await s.send('antigravity', prompt)
+    const event = (type: string, more: object = {}): void =>
+      appendFileSync(join(s.task(id).runDir!, 'events.jsonl'), `${JSON.stringify({ t: Date.now() + s.clock.ahead, type, ...more })}\n`)
+    /** The launcher reports, as when its command runs (again) in the terminal. */
+    const starts = (): void => event('launcher', { pid: process.pid, command: 'agy', args: [] })
+    const says = (state: string, conversation?: string): void => {
+      s.clock.ahead += 1000
+      event('state', { s: Date.now() + s.clock.ahead, state, conversation })
+    }
+    const shows = (...rows: string[]): void => void (s.terminals.opened.at(-1)!.rows = rows)
+    const ends = (): void => event('exit', { code: 0 })
+    /** Two looks: what is there for a moment only does not count. */
+    const now = async (): Promise<string> => {
+      for (let i = 0; i < 2; i++) await s.service.tick()
+      return `${s.task(id).status}/${last(s.task(id)).code}`
+    }
+    starts()
+    return { ...s, id, starts, says, shows, ends, now, t: () => s.task(id) }
+  }
+
+  it('is not finished while its question is open, also when the agent has become idle', async () => {
+    const s = await played()
+    s.says('working', 'c1')
+    s.says('tool_use', 'c1')
+    s.shows('Question', RULE, 'Question 1/1: Red or blue?', '> 1. Red', '  2. Blue', '  ↑/↓ Navigate · enter Select · esc Skip')
+    assert.equal(await s.now(), 'needs_input/agy_question')
+    s.says('idle', 'c1')
+    s.clock.ahead += 10 * MINUTE
+    assert.equal(await s.now(), 'needs_input/agy_question')
+    assert.deepEqual(s.notices, ['agy_question'])
+  })
+
+  it('is not finished after an error or a cancelled turn', async () => {
+    const s = await played()
+    s.says('working', 'c1')
+    s.says('error', 'c1')
+    assert.equal(await s.now(), 'unknown/agy_error')
+    s.says('idle', 'c1')
+    s.clock.ahead += 10 * MINUTE
+    assert.equal(await s.now(), 'unknown/agy_stopped')
+    assert.equal(s.t().evidence.some((e) => e.status === 'done'), false)
+  })
+
+  it('is still running after the short idle between two steps', async () => {
+    const s = await played()
+    s.says('working', 'c1')
+    s.says('idle', 'c1')
+    await s.service.tick()
+    s.says('working', 'c1')
+    assert.equal(await s.now(), 'running/agy_working')
+    assert.deepEqual(s.notices, [])
+  })
+
+  it('needs the person when it asks to sign in during the work, and is not running then in any case', async () => {
+    const s = await played()
+    s.says('working', 'c1')
+    assert.equal(await s.now(), 'running/agy_working')
+    s.says('authenticating')
+    assert.equal(await s.now(), 'unknown/agy_stopped')
+    s.shows('Antigravity CLI', 'Please sign in to continue')
+    assert.equal(await s.now(), 'needs_input/terminal_asks')
+  })
+
+  it('does not take the task text for a question', async () => {
+    const asked = 'fix: Please sign in to continue is shown twice'
+    const s = await played(asked)
+    s.shows(RULE, `> ${asked}`)
+    assert.equal(await s.now(), 'starting/confirmed')
+  })
+
+  it('gives up its slot when no status arrives, and says that somebody must look', async () => {
+    const s = await played('one', { maxLive: 1 })
+    const next = await s.send('antigravity', 'two')
+    assert.equal(s.task(next).queued, true)
+    s.clock.ahead += 2 * MINUTE
+    assert.equal(await s.now(), 'unknown/agy_silent')
+    assert.equal(s.task(next).status, 'starting')
+    assert.deepEqual(s.notices, ['agy_silent'])
+    s.says('working', 'c1')
+    assert.equal(await s.now(), 'running/agy_working', 'it was only late')
+  })
+
+  it('keeps its answer and its id when the person goes to another conversation in the same terminal', async () => {
+    const s = await played()
+    s.says('working', 'c1')
+    s.says('idle', 'c1')
+    s.shows(...answered('task A', 'answer of A'))
+    assert.equal(await s.now(), 'unknown/agy_stopped')
+    s.says('working', 'c2')
+    s.says('idle', 'c2')
+    s.shows(...answered('something else', 'answer of B'))
+    await s.now()
+    assert.equal(s.t().lastReply, 'answer of A')
+    s.shows(...answered('something else', 'answer of B'), ...printed(B), AGY_ENDED)
+    s.ends()
+    await s.now()
+    assert.deepEqual([s.t().lastReply, s.t().cloudId], ['answer of A', undefined])
+  })
+
+  it('never exchanges its id, and takes none from a CLI that the person starts later', async () => {
+    const s = await played()
+    s.says('working', 'c1')
+    s.says('idle', 'c1')
+    const atEnd = [...answered('task A', 'answer of A'), ...printed(A), AGY_ENDED]
+    s.shows(...atEnd)
+    s.ends()
+    await s.now()
+    assert.equal(s.t().cloudId, A)
+    s.shows(...atEnd, ...answered('by hand', 'answer by hand'), ...printed(B))
+    s.clock.ahead += 2 * MINUTE
+    await s.now()
+    assert.deepEqual([s.t().cloudId, s.t().lastReply], [A, 'answer of A'])
+    // Opened again, and left for another conversation there.
+    assert.equal(await s.service.open(s.id), 'resumed')
+    s.starts()
+    s.says('idle', A)
+    s.says('working', B)
+    s.says('idle', B)
+    s.shows(...answered('in B', 'answer of B'), ...printed(B), AGY_ENDED)
+    s.ends()
+    await s.now()
+    assert.deepEqual([s.t().cloudId, s.t().lastReply, s.t().status], [A, 'answer of A', 'unknown'])
+  })
+
+  it('does not count the work before its command was run again in the terminal', async () => {
+    const s = await played()
+    s.says('working', 'c1')
+    s.ends()
+    assert.equal(await s.now(), 'unknown/agy_closed')
+    s.starts()
+    s.says('authenticating')
+    s.says('idle', 'c1')
+    assert.equal(await s.now(), 'unknown/agy_closed')
+  })
+
+  it('takes no id from the words of an answer', async () => {
+    const s = await played()
+    s.says('working', 'c1')
+    s.shows(...answered('task A', ...printed(B)), AGY_ENDED)
+    s.ends()
+    await s.now()
+    assert.equal(s.t().cloudId, undefined)
+  })
+
+  it('does not show the answer before as the newest one', async () => {
+    const s = await played()
+    s.says('working', 'c1')
+    s.says('idle', 'c1')
+    s.shows(...answered('task A', 'first answer'))
+    await s.now()
+    assert.equal(s.t().lastReply, 'first answer')
+    s.says('working', 'c1')
+    s.says('idle', 'c1')
+    s.shows(...Array.from({ length: 396 }, (_, i) => `  row ${i}`), RULE, '>', RULE, '? for shortcuts')
+    await s.now()
+    assert.equal(s.t().lastReply, undefined)
+  })
+
+  it('says why when the CLI ended before anything began, as one without this option does', async () => {
+    const s = await played()
+    s.shows('flags provided but not defined: -remote-agent', AGY_ENDED)
+    s.ends()
+    assert.equal(await s.now(), 'unknown/agy_closed')
+    assert.equal(last(s.t()).detail, 'flags provided but not defined: -remote-agent')
   })
 })
 
 describe('a terminal that does not do its part', () => {
   for (const provider of ['claude', 'antigravity'] as const) {
-    it(`${provider}: a CLI that runs but shows no cloud task is shown to the person`, async () => {
+    it(`${provider}: a CLI that runs but shows no cloud task does not stay "starting"`, async () => {
       const s = await setup()
       s.w.set(provider === 'claude' ? 'claude' : 'agy', { mode: 'silent' })
       const id = await s.send(provider, 'x')
@@ -550,10 +725,11 @@ describe('a terminal that does not do its part', () => {
       await s.service.tick()
       assert.equal(s.task(id).status, 'starting')
       s.clock.ahead += 2 * MINUTE
-      await s.reach(id, 'needs_input')
-      assert.equal(last(s.task(id)).code, 'cli_waits')
+      await s.reach(id, 'unknown')
+      assert.equal(last(s.task(id)).code, provider === 'claude' ? 'cli_waits' : 'agy_silent')
+      assert.deepEqual(s.notices, [last(s.task(id)).code], 'somebody has to look')
       s.w.signal('go')
-      if (provider === 'claude') await s.reach(id, 'running')
+      if (provider === 'claude') await until(async () => (await s.service.check(id), s.task(id).status === 'running'), 'running')
     })
 
     it(`${provider}: a home folder that a shell would interpret is refused before anything is sent`, { skip: !WINDOWS && 'Windows only' }, async () => {

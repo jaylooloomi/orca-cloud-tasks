@@ -32,8 +32,12 @@ const LIST = tasks(
     evidence: why('needs_input', 'claude_question', 'Which version number should I use?')
   },
   {
-    id: 'finished', provider: 'antigravity', status: 'done', turns: 1, prompt: 'Summarize the open questions in the design notes.', lastReply: 'There are three open questions.',
-    replyTurn: 1, cloudId: '01234567-89ab-4cde-8f01-23456789abcd', evidence: why('done', 'agy_turn_ended')
+    id: 'finished', provider: 'codex', status: 'done', turns: 1, prompt: 'Explain the difference between the two date parsers.', lastReply: 'The first one is strict.',
+    replyTurn: 1, cloudId: '01234567-89ab-4cde-8f01-23456789abcd', evidence: why('done', 'codex_done')
+  },
+  {
+    id: 'stopped', provider: 'antigravity', status: 'unknown', turns: 1, prompt: 'Summarize the open questions in the design notes.', lastReply: 'There are three open questions.',
+    replyTurn: 1, cloudId: '01234567-89ab-4cde-8f01-23456789abce', evidence: why('unknown', 'agy_stopped')
   },
   { id: 'failed', provider: 'codex', status: 'failed', turns: 1, prompt: 'Rename the settings module.', evidence: why('failed', 'cli_missing', 'codex') },
   { id: 'unclear', provider: 'claude', status: 'unknown', turns: 1, prompt: 'Check the translations.', evidence: why('unknown', 'cli_no_session', 'Error: no network') }

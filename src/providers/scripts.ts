@@ -162,6 +162,7 @@ function main() {
   child.on('exit', (code, signal) => {
     drop()
     note('exit', { code, signal })
+    if (spec.farewell) fs.writeSync(2, spec.farewell + '\n')
     process.exit(code === null ? 1 : code)
   })
   // Ctrl+C belongs to the CLI, which shares this terminal. A closed terminal is recorded and passed on.
@@ -181,15 +182,14 @@ try { process.argv[2] === 'detach' ? detach() : main() } catch (err) {
 `
 
 export const STATUSLINE_SCRIPT = String.raw`// Written by the Cloud Tasks plugin for Orca (unofficial). Antigravity runs this with its status data on
-// stdin, in this session only. The data also holds your e-mail address and folders: only the fields
-// named here are kept.
+// stdin, in this session only. The data also holds your e-mail address and folders: only the three
+// fields named here are kept.
 'use strict'
 const fs = require('fs')
 const path = require('path')
 const file = path.join(__dirname, 'events.jsonl')
 const started = Math.round(Date.now() - process.uptime() * 1000)
 const word = (v) => (typeof v === 'string' && /^[\w.-]{1,64}$/.test(v) ? v : undefined)
-const count = (v) => (Number.isInteger(v) && v > 0 ? v : undefined)
 
 function lastLine() {
   const fd = fs.openSync(file, 'r')
@@ -207,19 +207,16 @@ process.stdin.on('data', (d) => { if (text.length < 1000000) text += d })
 process.stdin.on('end', () => {
   let p
   try { p = JSON.parse(text) } catch { return }
-  const agents = Array.isArray(p.subagents) ? p.subagents.slice(0, 20).map((a) => word(a && a.status)).filter(Boolean) : []
   const row = {
     type: 'state',
     state: word(p.agent_state) || 'unnamed',
     conversation: word(p.conversation_id),
-    confirm: p.tool_confirmation_pending === true || undefined,
-    pending: count(p.pending_input_count),
-    tasks: count(p.task_count),
-    agents: agents.length ? agents : undefined
+    confirm: p.tool_confirmation_pending === true || undefined
   }
-  // The CLI calls this again and again while nothing changes; only changes are worth a line.
+  // Two of these can run at the same time, and then the last line is not always the newest state. So a
+  // state is written also when the last line says the same, unless the file has become long.
   try {
-    const { t, s, ...last } = JSON.parse(lastLine())
+    const { t, s, ...last } = fs.statSync(file).size > 1000000 ? JSON.parse(lastLine()) : {}
     if (JSON.stringify(last) === JSON.stringify(row)) return
   } catch {}
   try { fs.appendFileSync(file, JSON.stringify({ t: Date.now(), s: started, ...row }) + '\n', { mode: 0o600 }) } catch {}

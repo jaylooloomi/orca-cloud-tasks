@@ -5,7 +5,7 @@ import { LaunchError, type Observation, type OpenResult, type Provider } from '.
 import { liveCount, nextQueued } from './scheduler'
 import { canTransition, isLive, presentable, transition, withReason, type Reason } from './state'
 import type { TaskStore } from './store'
-import { PROVIDERS, type ProviderId, type TaskRecord, type TaskStatus, type TaskWorkspace } from './types'
+import { PROVIDERS, type ProviderId, type ReasonCode, type TaskRecord, type TaskStatus, type TaskWorkspace } from './types'
 
 export type ServiceErrorCode =
   | PromptProblem
@@ -50,7 +50,8 @@ export interface ServiceDeps {
   options: () => Options | Promise<Options>
   now?: () => number
   newId?: () => string
-  notify?: (task: TaskRecord, status: 'done' | 'failed' | 'needs_input') => void
+  /** Tells the person about a task that ended or that nobody but them can go on with. */
+  notify?: (task: TaskRecord) => void
   /** Deletes what a task left on this computer. False when some of it is still in use. */
   removeFiles?: (taskId: string) => boolean
   /** Called after stored changes, so the panel and the status bar can follow. */
@@ -60,6 +61,19 @@ export interface ServiceDeps {
 /** Unknown tasks are looked at again at this pace, for a day. */
 const UNKNOWN_EVERY_MS = 60_000
 const UNKNOWN_FOR_MS = 24 * 60 * 60_000
+
+/** An unknown task is worth a notice when the plugin cannot find out more and somebody has to look. */
+const LOOK_YOURSELF: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
+  'launch_unclear',
+  'cli_waits',
+  'cli_no_session',
+  'codex_ended_early',
+  'codex_outcome_unknown',
+  'claude_checks_over',
+  'agy_stopped',
+  'agy_silent',
+  'agy_error'
+])
 
 export class TaskService {
   private readonly now: () => number
@@ -224,11 +238,9 @@ export class TaskService {
   async tick(): Promise<void> {
     const now = this.now()
     const due = this.list().filter((t) => {
-      if (isLive(t.status)) return true
-      if (t.status === 'unknown') {
-        return now - t.updatedAt < UNKNOWN_FOR_MS && now - (this.lookedAt.get(t.id) ?? 0) >= UNKNOWN_EVERY_MS
-      }
-      return t.status === 'done' && this.deps.providers[t.provider].watchFinished?.(t) === true
+      if (t.status === 'pending') return false
+      if (isLive(t.status) || this.deps.providers[t.provider].watches?.(t)) return true
+      return t.status === 'unknown' && now - t.updatedAt < UNKNOWN_FOR_MS && now - (this.lookedAt.get(t.id) ?? 0) >= UNKNOWN_EVERY_MS
     })
     await Promise.all(due.map((t) => this.observe(t.id)))
   }
@@ -382,9 +394,9 @@ export class TaskService {
   }
 
   private announce(task: TaskRecord): void {
-    if (task.status === 'done' || task.status === 'failed' || task.status === 'needs_input') {
-      this.deps.notify?.(task, task.status)
-    }
+    const { status } = task
+    const look = status === 'unknown' && LOOK_YOURSELF.has(task.evidence.at(-1)!.code)
+    if (look || status === 'done' || status === 'failed' || status === 'needs_input') this.deps.notify?.(task)
   }
 
   private require(id: string): TaskRecord {

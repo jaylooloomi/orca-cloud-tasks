@@ -77,17 +77,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       orca.panels.post('tasks.changed', { live: liveCount(service.list()) })
       showCount()
     },
-    notify: (task, status) => {
+    notify: (task) => {
       background(
         'notification',
-        orca.settings.get('notifications').then((on) =>
-          on === false
-            ? undefined
-            : orca.host.call('notifications.show', {
-                title: text.notice(lang, task.provider, status),
-                body: task.prompt.replace(/\s+/g, ' ').slice(0, 120)
-              })
-        )
+        orca.settings.get('notifications').then((on) => (on === false ? undefined : orca.host.call('notifications.show', text.notice(lang, task))))
       )
     }
   })

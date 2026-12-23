@@ -32,6 +32,8 @@ export interface RunSpec {
   prefix?: string
   /** Added to the environment of the CLI. */
   env?: Record<string, string>
+  /** Printed after the CLI has ended. */
+  farewell?: string
   cwd: string
 }
 
@@ -179,6 +181,7 @@ export function readRun(dir: string | undefined, now: number): RunView {
       // A resumed conversation can be started again from its terminal; the newest start counts.
       view.exit = undefined
       view.notStarted = undefined
+      view.states = []
       view.launcher = {
         command: e.command,
         args: Array.isArray(e.args) ? e.args.filter((a): a is string => typeof a === 'string') : [],

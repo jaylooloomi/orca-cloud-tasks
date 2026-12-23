@@ -5,6 +5,8 @@
 import { scrub } from './private'
 import { clip, lastIndex, MAX_REPLY_CHARS } from './types'
 
+const squeeze = (s: string): string => s.replace(/\s+/g, '')
+
 /** Rows are cut at the terminal's width, so one printed line can continue on the next rows. */
 function joinFrom(rows: readonly string[], start: number, count = 6): string {
   return rows.slice(start, start + count).map((r) => r.trim()).join('')
@@ -39,9 +41,13 @@ const ASKS = [
   /\bchoose the text style\b/i
 ]
 
-/** A prompt about trust, sign-in, payment, terms or the first start. It is shown to the person and never answered. */
-export function asksPerson(rows: readonly string[]): string | undefined {
-  return rows.find((r) => ASKS.some((re) => re.test(r)))?.trim()
+/**
+ * A prompt about trust, sign-in, payment, terms or the first start. It is shown to the person and never
+ * answered. `own` is the task text: a terminal repeats it, and it can hold the same words.
+ */
+export function asksPerson(rows: readonly string[], own: string): string | undefined {
+  const repeats = (row: string): boolean => squeeze(own).includes(squeeze(row.replace(/^\s*>\s/, '')))
+  return rows.find((r) => ASKS.some((re) => re.test(r)) && !repeats(r))?.trim()
 }
 
 /** The last row with text, without the shell prompt that follows when a CLI has ended. */
@@ -49,17 +55,24 @@ export function lastWords(rows: readonly string[]): string | undefined {
   return rows.map((r) => r.trim()).filter((r) => r !== '' && !/^PS [^>]*>$|^\S*[$%#>]$/.test(r)).at(-1)
 }
 
+/** Our launcher prints this after Antigravity has ended. */
+export const AGY_ENDED = 'Cloud Tasks: Antigravity has ended.'
+
+/** The rows before that line. The person can go on in this terminal, and what follows is not ours. */
+export function agyAtEnd(rows: readonly string[]): readonly string[] {
+  return rows.slice(0, Math.max(0, lastIndex(rows, (r) => r.trimEnd() === AGY_ENDED)))
+}
+
 /**
- * The conversation id that Antigravity prints when it exits. Only this id can be resumed: the one in
- * the status data belongs to the local session ("Remote agent conversation ... not found").
+ * The conversation id that Antigravity prints as its last words. Only this id can be resumed: the one in
+ * the status data belongs to the local session ("Remote agent conversation ... not found"). The words
+ * can also be part of an answer, but answers are indented.
  */
-export function agyResumeId(rows: readonly string[]): string | undefined {
-  for (let i = rows.length - 1; i >= 0; i--) {
-    if (!/^\s*agy --remote-agent /.test(rows[i]!)) continue
-    const id = /^agy --remote-agent\s*--conversation=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f-])/.exec(joinFrom(rows, i, 3))?.[1]
-    if (id && rows.slice(Math.max(0, i - 2), i).some((r) => /Resume with/.test(r))) return id
-  }
-  return undefined
+export function agyResumeId(atEnd: readonly string[]): string | undefined {
+  const from = lastIndex(atEnd, (r) => r.startsWith('Resume with '))
+  if (from < 0) return undefined
+  const words = atEnd.slice(from).map((r) => r.trimEnd()).join('')
+  return /^Resume with [^:]*:\s*agy --remote-agent\s*--conversation=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(words)?.[1]
 }
 
 const RULE = /^─{8,}/
@@ -82,17 +95,25 @@ export function agyQuestion(rows: readonly string[]): { question?: string } | un
 }
 
 /**
+ * asksPerson() for Antigravity. Once it has begun, the screen holds its answers too, and they can hold
+ * any words; a real prompt then takes the place of the input box.
+ */
+export function agyAsks(rows: readonly string[], own: string, begun: boolean): string | undefined {
+  return begun && inputBox(rows) >= 0 ? undefined : asksPerson(rows, own)
+}
+
+/**
  * The text of the last answer, for display only. The full conversation stays in the terminal.
- * Undefined when the screen does not look as recorded.
+ * Empty when there is none, or when it starts above the rows that can be read; undefined when the screen
+ * does not look as recorded.
  */
 export function agyReply(rows: readonly string[], prompt: string): string | undefined {
   const box = inputBox(rows)
   if (box < 0) return undefined
   const above = rows.slice(0, box)
   const asked = lastIndex(above, (r) => /^> /.test(r))
-  if (asked < 0) return undefined
+  if (asked < 0) return ''
   // Rows that repeat our own prompt are not an answer; the prompt may wrap over several rows.
-  const squeeze = (s: string): string => s.replace(/\s+/g, '')
   const own = squeeze(prompt)
   let start = asked
   let seen = ''
@@ -112,5 +133,5 @@ export function agyReply(rows: readonly string[], prompt: string): string | unde
     .map((r) => r.replace(/^ {2}/, '').trimEnd())
     .join('\n')
     .trim()
-  return text ? clip(scrub(text), MAX_REPLY_CHARS) : undefined
+  return clip(scrub(text), MAX_REPLY_CHARS)
 }

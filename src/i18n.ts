@@ -2,7 +2,7 @@
 // (zh* is Traditional Chinese) and tells the worker, which cannot read it. Text from a vendor is
 // shown as received. The types make sure that no code lacks a text in either language.
 import type { ErrorCode } from './core/service'
-import type { ProviderId, ReasonCode, TaskStatus } from './core/types'
+import { clip, type ProviderId, type ReasonCode, type TaskRecord, type TaskStatus } from './core/types'
 
 export type Lang = 'en' | 'zh-TW'
 type Both = readonly [en: string, zh: string]
@@ -101,11 +101,12 @@ const REASON: Record<ReasonCode, Both> = {
   ],
   agy_working: ['Antigravity is working.', 'Antigravity 正在執行。'],
   agy_question: ['Antigravity waits for your answer in the terminal.', 'Antigravity 正在終端機等你回答。'],
-  agy_turn_ended: ['Antigravity finished this turn. Its terminal is still open for more.', 'Antigravity 已完成這一輪，可在終端機繼續對話。'],
+  agy_stopped: ['Antigravity has stopped. Open its terminal to see whether it is finished.', 'Antigravity 已停下來。請開啟終端機確認是否完成。'],
+  agy_silent: ['There is no news from Antigravity. Open its terminal to see what it does.', '沒有收到 Antigravity 的狀態。請開啟終端機查看。'],
   agy_error: ['Antigravity reports an error. Open its terminal.', 'Antigravity 回報錯誤，請開啟終端機查看。'],
   agy_closed: [
-    'The terminal session ended before the turn did. The remote agent may still be working.',
-    '終端機在本輪結束前就關閉了，遠端 agent 可能仍在執行。'
+    'The terminal no longer shows this conversation. The remote agent may still be working.',
+    '終端機已不再顯示這段對話，遠端 agent 可能仍在執行。'
   ]
 }
 
@@ -250,6 +251,11 @@ export const worker = {
       `Cloud Tasks: ${live} running, ${waiting} of them need you, ${queued} queued. The list is in the Cloud Tasks panel.`,
       `雲端任務：執行中 ${live} 個，其中 ${waiting} 個需要你處理，排隊 ${queued} 個。清單在「Cloud Tasks」面板。`
     ]),
-  notice: (lang: Lang, provider: ProviderId, status: 'done' | 'failed' | 'needs_input'): string =>
-    `Cloud Tasks · ${SERVICE_NAMES[provider]}: ${statusText(lang, status)}`
+  notice: (lang: Lang, { provider, prompt, status, evidence }: TaskRecord): { title: string; body: string } => {
+    const name = `Cloud Tasks · ${SERVICE_NAMES[provider]}`
+    const task = clip(prompt.replace(/\s+/g, ' '), 120)
+    // "Unknown" alone would not say what to do.
+    if (status === 'unknown') return { title: name, body: `${reasonText(lang, evidence.at(-1)!.code)}\n${task}` }
+    return { title: `${name}: ${statusText(lang, status)}`, body: task }
+  }
 }

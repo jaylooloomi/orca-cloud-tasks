@@ -1,6 +1,5 @@
 // A turn that has not shown a cloud task yet.
 import type { Observation } from '../core/provider'
-import { asksPerson } from '../core/screen'
 import type { TaskRecord } from '../core/types'
 import type { RunView } from './runs'
 
@@ -23,9 +22,4 @@ export function neverPickedUp(task: TaskRecord, run: RunView, now: number, withd
     : { status: 'unknown', code: 'launch_unclear' }
 }
 
-/** A CLI that runs in a terminal without a cloud task: it asks for something, or most likely waits for the person. */
-export function waitsInTerminal(task: TaskRecord, rows: readonly string[], now: number): Observation | undefined {
-  const asks = asksPerson(rows)
-  if (asks !== undefined) return { status: 'needs_input', code: 'terminal_asks', detail: asks }
-  return isLate(task, now) ? { status: 'needs_input', code: 'cli_waits' } : undefined
-}
+

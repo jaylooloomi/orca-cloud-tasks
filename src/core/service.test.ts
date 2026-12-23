@@ -24,7 +24,7 @@ async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv()) {
     options: () => options,
     now: () => (clock.now += 1),
     newId: () => `id-${++seq}`,
-    notify: (t, status) => notified.push(`${t.id} ${status}`),
+    notify: (t) => notified.push(`${t.id} ${t.status}`),
     removeFiles: (id) => !files.locked.has(id) && files.deleted.push(id) > 0
   })
   const add = (key: string, provider: ProviderId = 'claude', prompt = 'do it') =>

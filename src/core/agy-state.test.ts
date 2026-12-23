@@ -2,7 +2,7 @@
 // four turns (docs/verification-log.md); times are seconds after the start.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { decideAntigravity, SETTLE_MS, type AgyFacts, type AgyState } from './agy-state'
+import { decideAntigravity, SILENT_MS, type AgyFacts, type AgyState } from './agy-state'
 
 const C = 'c1'
 const row = (sec: number, state: string, conversation?: string, more: Partial<AgyState> = {}): AgyState => ({
@@ -24,86 +24,118 @@ const SEEN: AgyState[] = [
   row(113.2, 'working', C),
   row(118.7, 'idle', C)
 ]
-const look = (states: AgyState[], sec: number, more: Partial<AgyFacts> = {}) =>
-  decideAntigravity({ states: states.filter((r) => r.s <= sec * 1000), asks: false, now: sec * 1000, ...more })
-const statusAt = (sec: number, more: Partial<AgyFacts> = {}) => look(SEEN, sec, more)?.status
+const view = (states: AgyState[], sec: number, more: Partial<AgyFacts> = {}) =>
+  decideAntigravity({ states: states.filter((r) => r.s <= sec * 1000), resumed: false, ended: false, now: sec * 1000, ...more })
+const look = (...args: Parameters<typeof view>) => {
+  const { seen } = view(...args)
+  return seen && `${seen.status}/${seen.code}`
+}
+const RUNNING = 'running/agy_working'
+const STOPPED = 'unknown/agy_stopped'
+const CLOSED = 'unknown/agy_closed'
+const ERROR = 'unknown/agy_error'
+const ASKS = 'needs_input/agy_question'
+const box = { question: 'red or blue?' }
 
 describe('the recorded session', () => {
   it('says nothing before our conversation has started', () => {
-    for (const sec of [0, 0.9, 1.5, 3.5]) assert.equal(statusAt(sec), undefined, `at ${sec} s`)
+    for (const sec of [0, 0.9, 1.5, 3.5]) assert.equal(look(SEEN, sec), undefined, `at ${sec} s`)
   })
 
-  it('is running while it works and finished once it stays idle', () => {
-    assert.equal(statusAt(4), 'running')
-    assert.equal(statusAt(41), 'running')
-    assert.equal(statusAt(42), undefined, 'idle for a moment only')
-    assert.equal(statusAt(48), 'done')
-    assert.equal(statusAt(75), 'running', 'the person went on')
+  it('is running while it works, and unknown once it has stopped', () => {
+    for (const [sec, expected] of [[4, RUNNING], [41, RUNNING], [42, STOPPED], [73, STOPPED], [75, RUNNING], [92, RUNNING], [119, STOPPED], [1000, STOPPED]] as const) {
+      assert.equal(look(SEEN, sec), expected, `at ${sec} s`)
+    }
   })
 
   it('needs the person while the question box is open', () => {
-    const seen = look(SEEN, 85, { asks: true, question: 'red or blue?' })
-    assert.deepEqual(seen, { status: 'needs_input', code: 'agy_question', detail: 'red or blue?' })
-    assert.equal(statusAt(85), 'running', 'a tool without a question')
-  })
-
-  it('does not end in the 0.3 s idle gap after the answer', () => {
-    assert.equal(statusAt(91.5), undefined)
-    assert.equal(statusAt(92), 'running')
-    assert.equal(statusAt(103), 'done')
+    assert.deepEqual(view(SEEN, 85, { asks: box }).seen, { status: 'needs_input', code: 'agy_question', detail: 'red or blue?' })
+    assert.equal(look(SEEN, 85), RUNNING, 'a tool without a question')
   })
 })
 
-describe('idle is not enough', () => {
-  it('without work before it, as after a resume', () => {
-    const resumed = [row(0, 'authenticating'), row(0.3, 'idle'), row(3, 'idle', C)]
-    assert.equal(look(resumed, 100, { conversation: C }), undefined)
-    assert.equal(look(resumed, 100), undefined)
+it('is never done, whatever the CLI reports', () => {
+  const names = ['idle', 'working', 'tool_use', 'reviewing', 'authenticating', 'initializing', 'error', 'unnamed']
+  const rows = names.flatMap((state) => [C, 'c2', undefined].map((conversation) => ({ state, ...(conversation ? { conversation } : {}) })))
+  const statuses = new Set<string | undefined>()
+  for (const a of rows) for (const b of rows) for (const c of rows) {
+    const states = [a, b, c].map((r, i) => ({ ...r, s: i * 1000 }))
+    for (const ended of [false, true]) for (const resumed of [false, true]) for (const now of [3000, 24 * SILENT_MS]) {
+      statuses.add(decideAntigravity({ states, ended, resumed, now }).seen?.status)
+    }
+  }
+  assert.deepEqual([...statuses].sort(), ['running', 'unknown', undefined])
+})
+
+describe('after work', () => {
+  it('a question that is still open needs the person, also when the agent has become idle', () => {
+    assert.equal(look([row(1, 'working', C), row(2, 'tool_use', C), row(9, 'idle', C)], 60, { asks: box }), ASKS)
+    assert.equal(look([row(1, 'working', C), row(2, 'idle', C, { confirm: true })], 60), ASKS, 'a tool that waits to be allowed')
   })
 
-  it('without a conversation', () => {
+  it('an error is unknown, and stays that when the agent becomes idle', () => {
+    assert.equal(look([row(1, 'working', C), row(2, 'error', C)], 10), ERROR)
+    assert.equal(look([row(1, 'working', C), row(2, 'error', C), row(3, 'idle', C)], 100), STOPPED)
+    assert.equal(look([row(1, 'error')], 10), ERROR, 'before our conversation')
+    assert.equal(look([row(1, 'working', C), row(2, 'error', C), row(3, 'working', C)], 10), RUNNING)
+  })
+
+  it('signing in, starting up or a state that we do not know is not work', () => {
+    for (const state of ['authenticating', 'initializing', 'unnamed']) for (const conversation of [C, undefined]) {
+      assert.equal(look([row(1, 'working', C), row(2, state, conversation)], 10), STOPPED, `${state} ${conversation}`)
+    }
+  })
+
+  it('an hour without any news is not work either', () => {
+    assert.equal(look([row(1, 'working', C)], SILENT_MS / 1000), RUNNING)
+    assert.equal(look([row(1, 'working', C)], SILENT_MS / 1000 + 2), 'unknown/agy_silent')
+  })
+})
+
+describe('idle without work', () => {
+  it('says nothing, as after a conversation was opened again', () => {
+    const resumed = [row(0, 'authenticating'), row(0.3, 'idle'), row(3, 'idle', C)]
+    for (const how of [{}, { resumed: true }]) assert.equal(look(resumed, 100, how), undefined)
+    assert.equal(look(resumed, 100, { resumed: true, asks: box }), ASKS, 'but its question may still be open')
+    assert.equal(look([...resumed, row(110, 'working', C)], 111, { resumed: true }), RUNNING)
+  })
+
+  it('and work without a conversation is nobody\'s', () => {
     assert.equal(look([row(1, 'working'), row(2, 'idle')], 100), undefined)
   })
+})
 
-  it('while something still waits or runs in the background', () => {
-    for (const more of [{ tasks: 1 }, { pending: 1 }, { agents: ['running'] }]) {
-      assert.equal(look([row(1, 'working', C), row(2, 'idle', C, more)], 100)?.status, 'running', JSON.stringify(more))
-    }
-    assert.equal(look([row(1, 'working', C), row(2, 'idle', C, { confirm: true })], 100)?.status, 'needs_input')
-    assert.equal(look([row(1, 'working', C), row(2, 'idle', C, { agents: ['done'] })], 100)?.status, 'done')
-    assert.equal(look([row(1, 'working', C), row(2, 'idle', C, { tasks: 1 }), row(50, 'idle', C)], 52), undefined, 'counts from the real end')
+describe('another conversation in the same terminal', () => {
+  it('says nothing about ours, and the screen is not ours', () => {
+    const other = [row(1, 'working', C), row(10, 'idle', 'c2'), row(11, 'working', 'c2')]
+    assert.deepEqual([look(other, 100), view(other, 100).ours], [CLOSED, false])
+    assert.equal(look(other, 100, { asks: box }), CLOSED, 'its question is not ours')
+    const after = [row(1, 'working', C), row(5, 'idle', C), row(30, 'working', 'c2')]
+    assert.deepEqual([look(after, 35), view(after, 35).ours], [STOPPED, false])
+    const opened = [row(1, 'idle', C), row(5, 'working', 'c2')]
+    assert.deepEqual([look(opened, 35, { resumed: true }), view(opened, 35, { resumed: true }).ours], [undefined, false])
   })
 
-  it('in another conversation that the person opened in the same terminal', () => {
-    const other = [row(1, 'working', C), row(10, 'idle', 'c2'), row(11, 'working', 'c2'), row(20, 'idle', 'c2')]
-    assert.deepEqual(look(other, 100), { status: 'unknown', code: 'agy_closed' })
-    const after = [row(1, 'working', C), row(5, 'idle', C), row(30, 'working', 'c2'), row(40, 'idle', 'c2')]
-    assert.equal(look(after, 35)?.status, 'done', 'ours had ended before')
+  it('and coming back to ours finishes nothing', () => {
+    const back = [row(1, 'working', C), row(10, 'idle', 'c2'), row(20, 'idle', C)]
+    assert.deepEqual([look(back, 100), view(back, 100).ours], [STOPPED, true])
+  })
+
+  it('the screen is ours only while the newest state says so', () => {
+    assert.equal(view(SEEN, 42).ours, true)
+    assert.equal(view(SEEN, 2).ours, false, 'before our conversation')
+    assert.equal(view([...SEEN, row(130, 'idle')], 131).ours, false, 'a new conversation without an id yet')
   })
 })
 
-describe('the end of the CLI', () => {
-  it('keeps a finished turn finished', () => {
-    assert.equal(statusAt(60, { endedAt: 55_000 }), 'done')
-  })
-
-  it('is unknown while it worked, asked, or had only just become idle', () => {
-    assert.equal(statusAt(30, { endedAt: 30_000 }), 'unknown')
-    assert.equal(statusAt(85, { endedAt: 85_000, asks: true }), 'unknown')
-    assert.equal(statusAt(100, { states: SEEN.slice(0, 4), endedAt: 42_000 }), 'unknown')
-    assert.equal(statusAt(2, { endedAt: 2000 }), 'unknown', 'before our conversation')
-  })
+it('the end of the CLI leaves it open how the work went on', () => {
+  assert.equal(look(SEEN, 60, { ended: true }), STOPPED)
+  assert.equal(look(SEEN, 30, { ended: true }), CLOSED)
+  assert.equal(look(SEEN, 85, { ended: true, asks: box }), CLOSED, 'nobody can answer any more')
+  assert.equal(look(SEEN, 2, { ended: true }), CLOSED, 'before our conversation')
 })
 
 it('orders the records by time, because recorder runs overlap', () => {
-  const late = [row(1, 'working', C), row(5, 'idle', C), row(4, 'working', C)]
-  assert.equal(look(late, 5 + SETTLE_MS / 1000)?.status, 'done')
-  const wrong = [row(1, 'working', C), row(5, 'working', C), row(4, 'idle', C)]
-  assert.equal(look(wrong, 100)?.status, 'running')
-})
-
-it('reports an error state as unknown, and work after it as running again', () => {
-  assert.equal(look([row(1, 'working', C), row(2, 'error', C)], 10)?.code, 'agy_error')
-  assert.equal(look([row(1, 'error')], 10)?.code, 'agy_error')
-  assert.equal(look([row(1, 'working', C), row(2, 'error', C), row(3, 'working', C)], 10)?.status, 'running')
+  assert.equal(look([row(1, 'working', C), row(5, 'idle', C), row(4, 'working', C)], 100), STOPPED)
+  assert.equal(look([row(1, 'working', C), row(5, 'working', C), row(4, 'idle', C)], 100), RUNNING)
 })

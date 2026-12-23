@@ -33,8 +33,8 @@ export interface Provider {
   withdraw(task: TaskRecord): boolean
   /** Reads the current state, or undefined when there is nothing new. `manual`: the person asked. */
   observe(task: TaskRecord, options: { manual: boolean }): Promise<Observation | undefined>
-  /** True while a finished task may still change by itself (its terminal session is open). */
-  watchFinished?(task: TaskRecord): boolean
+  /** True while a task that has stopped can go on at any time: its terminal session is open. */
+  watches?(task: TaskRecord): boolean
   /** Shows the task's terminal, or resumes the conversation in a new one. */
   open?(task: TaskRecord): Promise<{ result: OpenResult; patch?: Partial<TaskRecord> }>
 }

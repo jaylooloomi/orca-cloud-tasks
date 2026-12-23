@@ -2,7 +2,7 @@
 // and folders were replaced and long rules shortened (docs/verification-log.md).
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { agyQuestion, agyReply, agyResumeId, asksPerson, claudeSession, lastWords } from './screen'
+import { AGY_ENDED, agyAsks, agyAtEnd, agyQuestion, agyReply, agyResumeId, asksPerson, claudeSession, lastWords } from './screen'
 
 const SHELL = 'PS C:\\work> node "C:/Users/<user>/.orca-cloud-tasks/runs/t-1/run.cjs"'
 const RULE = '─'.repeat(60)
@@ -48,12 +48,19 @@ describe('prompts for the person', () => {
   it('are found by their wording', () => {
     // The first two are recorded.
     for (const row of ['Trust this folder?', 'Choose the text style that looks best with your terminal', 'Do you trust the contents of this project?', 'Please sign in to continue', 'Accept the Terms of Service', 'Choose your plan']) {
-      assert.equal(asksPerson([SHELL, ` ${row}`]), row)
+      assert.equal(asksPerson([SHELL, ` ${row}`], 'do it'), row)
     }
   })
 
+  it('are not found in the person\'s own text, which the screen repeats', () => {
+    const asked = 'fix: Please sign in to continue is shown twice, and do you trust it?'
+    assert.equal(asksPerson([SHELL, `> ${asked}`], asked), undefined)
+    assert.equal(asksPerson([SHELL, '> fix: Please sign in to continue is', '  shown twice, and do you trust it?'], asked), undefined, 'cut into rows')
+    assert.equal(asksPerson([SHELL, `> ${asked}`, 'Do you trust this folder?'], asked), 'Do you trust this folder?')
+  })
+
   it('are not found in ordinary output', () => {
-    assert.equal(asksPerson([SHELL, 'Windows PowerShell', 'Created cloud session: log in page fix', '']), undefined)
+    assert.equal(asksPerson([SHELL, 'Windows PowerShell', 'Created cloud session: log in page fix', ''], 'do it'), undefined)
   })
 })
 
@@ -90,7 +97,10 @@ describe('Antigravity', () => {
     'esc to cancel                 remote · CLI Project (<host>)'
   ]
   const ANSWERED = [...FINISHED.slice(0, -4), RULE, '> Use your ask_question tool to ask me red or blue?', '? Red or blue?', '> Red', '  You chose Red.', ...BOX]
-  const EXITED = [...FINISHED.slice(0, -1), 'Resume with --remote-agent -c (or command below):', 'agy --remote-agent --conversation=01234567-89ab-4cde-8f01-23456789abcd', 'PS C:\\work>']
+  const ID = '01234567-89ab-4cde-8f01-23456789abcd'
+  const PRINTED = ['Resume with --remote-agent -c (or command below):', `agy --remote-agent --conversation=${ID}`]
+  // Recorded, but for our own last line
+  const EXITED = [...FINISHED.slice(0, -1), ...PRINTED, AGY_ENDED, 'PS C:\\work>']
 
   it('shows its answer without our prompt and the steps before it', () => {
     assert.equal(agyReply(FINISHED, PROMPT), 'Linux\nd63ef75afc75')
@@ -106,9 +116,17 @@ describe('Antigravity', () => {
   })
 
   it('shows no answer where there is none', () => {
-    assert.equal(agyReply([...HEADER, ...ASKED, ...BOX], PROMPT), undefined)
-    assert.equal(agyReply(QUESTION, PROMPT), undefined)
-    assert.equal(agyReply([], PROMPT), undefined)
+    assert.equal(agyReply([...HEADER, ...ASKED, ...BOX], PROMPT), '')
+    const long = [...Array.from({ length: 396 }, (_, i) => `  row ${i}`), ...BOX]
+    assert.equal(agyReply(long, PROMPT), '', 'the start of the answer is above the rows that can be read')
+    for (const other of [QUESTION, [SHELL], []]) assert.equal(agyReply(other, PROMPT), undefined, 'not its usual screen')
+  })
+
+  it('asks for something where its input box should be, or before it has begun', () => {
+    const signIn = [...HEADER, 'Please sign in to continue']
+    for (const begun of [true, false]) assert.equal(agyAsks(signIn, PROMPT, begun), 'Please sign in to continue')
+    const answer = [...HEADER, ...ASKED, '  Accept the terms of service on that page.', ...BOX]
+    assert.equal(agyAsks(answer, PROMPT, true), undefined, 'words of an answer')
   })
 
   it('has an open question only while its box is at the bottom', () => {
@@ -118,13 +136,24 @@ describe('Antigravity', () => {
   })
 
   it('prints the id that can be resumed only when it exits', () => {
-    const id = '01234567-89ab-4cde-8f01-23456789abcd'
-    assert.equal(agyResumeId(EXITED), id)
-    assert.equal(agyResumeId(FINISHED), undefined)
-    const cut = EXITED.flatMap((row) => row.match(/.{1,50}/g) ?? [])
-    assert.equal(agyResumeId(cut), id, 'cut by a narrow terminal')
-    assert.equal(agyResumeId([`agy --remote-agent --conversation=${id}`]), undefined, 'without the line before it')
-    assert.equal(agyResumeId(['Resume with x:', 'agy --remote-agent --conversation=01234567-89ab']), undefined, 'not complete')
-    assert.equal(agyResumeId(['Resume with x:', `  text agy --remote-agent --conversation=${id}`]), undefined, 'inside other text')
+    const id = (rows: string[]) => agyResumeId(agyAtEnd(rows))
+    assert.equal(id(EXITED), ID)
+    assert.equal(id(FINISHED), undefined)
+    for (const width of [36, 40, 48, 50]) {
+      assert.equal(id(EXITED.flatMap((row) => row.match(new RegExp(`.{1,${width}}`, 'g')) ?? [])), ID, `${width} columns`)
+    }
+    assert.equal(id([PRINTED[1]!, AGY_ENDED]), undefined, 'without the line before it')
+    assert.equal(id([PRINTED[0]!, 'agy --remote-agent --conversation=01234567-89ab', AGY_ENDED]), undefined, 'not complete')
+  })
+
+  it('an id is not taken from an answer, or from what the person started later', () => {
+    const id = (rows: string[]) => agyResumeId(agyAtEnd(rows))
+    const inAnswer = [...HEADER, ...ASKED, ...PRINTED.map((r) => `  ${r}`), ...BOX.slice(0, 3)]
+    assert.equal(id([...inAnswer, AGY_ENDED]), undefined, 'the CLI ended without printing one')
+    assert.equal(id(inAnswer), undefined)
+    const later = [...EXITED, 'PS C:\\work> agy --remote-agent', ...HEADER, '> something else', '  another answer', ...BOX.slice(0, 3), PRINTED[0]!, PRINTED[1]!.replace(/0/g, '1'), 'PS C:\\work>']
+    assert.equal(id(later), ID)
+    assert.equal(agyReply(agyAtEnd(later), PROMPT), 'Linux\nd63ef75afc75')
+    assert.deepEqual(agyAtEnd(later.filter((r) => r !== AGY_ENDED)), [], 'the launcher did not see the end')
   })
 })

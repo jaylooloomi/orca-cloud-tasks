@@ -59,7 +59,8 @@ export const REASONS = [
   // Antigravity
   'agy_working',
   'agy_question',
-  'agy_turn_ended',
+  'agy_stopped',
+  'agy_silent',
   'agy_error',
   'agy_closed'
 ] as const

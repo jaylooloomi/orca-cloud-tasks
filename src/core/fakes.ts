@@ -95,7 +95,7 @@ export class FakeProvider implements Provider {
     this.manual.push(options.manual)
     return this.seen
   }
-  watchFinished(): boolean {
+  watches(): boolean {
     return this.watch
   }
 }
