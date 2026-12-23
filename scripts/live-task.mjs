@@ -1,0 +1,157 @@
+// The work of the smoke test: sends one small task through the plugin's own service and provider, and
+// checks what comes back. smoke.mjs runs it with real CLIs, the tests with stand-ins.
+import { createHash, randomBytes } from 'node:crypto'
+import { TaskService } from '../src/core/service.ts'
+import { TaskStore } from '../src/core/store.ts'
+import { AntigravityProvider } from '../src/providers/antigravity.ts'
+import { ClaudeProvider } from '../src/providers/claude.ts'
+import { ClaudeChecks } from '../src/providers/claude-check.ts'
+import { CodexProvider } from '../src/providers/codex.ts'
+import { readRun, RunFolders } from '../src/providers/runs.ts'
+
+const MINUTE = 60_000
+
+/** Ids are secret enough not to be shown in full: this gets copied into public files. */
+export const short = (id) => (id ? `${id.slice(0, id.startsWith('session_') ? 12 : 8)}…` : 'none')
+
+/** A task whose answer cannot be found in its own text. */
+function question(more = '') {
+  const value = randomBytes(16).toString('hex')
+  return {
+    // The first word looks like an option, to show that the text cannot become one.
+    text: `--version is the first word of this task and not an option. Do not create or change files. Run \`uname -s\` and \`printf %s ${value} | sha256sum | cut -c1-12\`, then reply with nothing but the output of both commands.${more}`,
+    answer: createHash('sha256').update(value).digest('hex').slice(0, 12)
+  }
+}
+
+/**
+ * Resolves to what was proved, and to the task. Throws when something is not as it should be.
+ *
+ * `earlier`: { task, answer } of a Codex task from another run, to send only a follow-up. `profile`: the
+ * folder of the only Claude profile that may be used. `version`: gets a CLI and says which one it is.
+ * `limit`, `step` and `person` are times: for a turn, for everything that follows it, and for a question
+ * that only a person can answer.
+ */
+export async function liveTask(options) {
+  const { provider, clis, base, project, port, say, environment, followUp = false, earlier, profile, version, env, now = Date.now } = options
+  const { limit = 15 * MINUTE, step = 2 * MINUTE, person = 3 * MINUTE, every = 2000 } = options
+  const started = Date.now()
+  const runs = new RunFolders(base, clis)
+  const workspace = { id: 'smoke', name: 'smoke', path: project }
+  const saved = new Map()
+  /** Every status that was ever saved. */
+  const had = new Set()
+  if (earlier) {
+    const done = { provider, prompt: 'sent by an earlier run', status: 'done', queued: false, turns: 1, replyTurn: 1, evidence: [] }
+    saved.set('task.earlier', { id: 'earlier', idempotencyKey: 'earlier', ...done, createdAt: started, updatedAt: started, workspace, cloudId: earlier.task })
+  }
+  const store = new TaskStore({
+    get: async (k) => saved.get(k) ?? null,
+    set: async (k, v) => {
+      saved.set(k, v)
+      if (k.startsWith('task.')) had.add(v.status)
+    },
+    delete: async (k) => void saved.delete(k),
+    keys: async () => [...saved.keys()]
+  })
+  await store.load()
+  const service = new TaskService({
+    store,
+    now,
+    providers: {
+      codex: new CodexProvider({ runs, env, now }),
+      claude: new ClaudeProvider({ runs, port, env, now, autoCheck: () => true, check: new ClaudeChecks(clis).run }),
+      antigravity: new AntigravityProvider({ runs, port, env, now })
+    },
+    options: () => ({ maxLive: 1, enabled: { codex: true, claude: true, antigravity: true }, environment })
+  })
+
+  let id = 'earlier'
+  let shown = ''
+  const run = (task) => readRun(task.runDir, now())
+  /** Looks as often as the plugin does, and prints every new reason. `unknown` is the end, unless `goesOn`. */
+  async function until(what, ok, { time = limit, goesOn = false } = {}) {
+    const end = Date.now() + time
+    let asking
+    for (;;) {
+      await service.tick()
+      const task = service.get(id)
+      const last = task.evidence.at(-1)
+      const state = `${task.status}: ${last.code}${last.detail ? ` (${last.detail})` : ''}, cloud id ${short(task.cloudId)}`
+      if (state !== shown) say((shown = state))
+      if (ok(task, last)) return task
+      asking = task.status === 'needs_input' ? (asking ?? Date.now()) : undefined
+      if (asking !== undefined && Date.now() - asking > person) throw new Error(`${what} waits for a person: ${state}`)
+      // A Claude session that could not be read once is read again, as in the plugin.
+      const over = task.status === 'failed' || (task.status === 'unknown' && !goesOn && task.checks?.nextAt === undefined)
+      if (over) throw new Error(`${what}: ${state}`)
+      if (Date.now() > end) throw new Error(`${what}: no result in time (${state})`)
+      await new Promise((r) => setTimeout(r, every))
+    }
+  }
+  function expect(task, ...answers) {
+    const missing = ['Linux', ...answers].filter((a) => !task.lastReply?.includes(a))
+    if (missing.length > 0) throw new Error(`the reply lacks ${missing.join(' and ')}: ${JSON.stringify(task.lastReply?.slice(0, 300))}`)
+    say(`the reply of turn ${task.replyTurn} holds Linux and ${answers.join(' and ')}, as computed here`)
+  }
+  const proved = []
+  const prove = (what) => {
+    proved.push(what)
+    say(`proved: ${what}`)
+  }
+
+  let answer = earlier?.answer
+  let task = service.get(id)
+  if (!earlier) {
+    const first = question()
+    if (first.text.includes(first.answer)) throw new Error('the task text holds its own answer')
+    ;({ id } = await service.create({ provider, prompt: first.text, idempotencyKey: first.answer, workspace }))
+    await service.confirm(id, { environment })
+    const { launcher } = run(await until('the start', (t) => run(t).launcher !== undefined))
+    // Before the first check, which would use the quota of that account.
+    if (profile !== undefined && launcher.configDir !== profile) throw new Error('the task was started with another Claude profile than the one that was named')
+    if (version) say(version(launcher))
+    if (provider === 'antigravity') {
+      // Its CLI never says that a turn is finished, so the plugin must not say it either. The task runs, then
+      // it has stopped, and the reply can be read.
+      await until('the first turn', (_, last) => last.code === 'agy_stopped')
+      const end = Date.now() + step
+      task = await until('the reply', (t) => t.lastReply?.includes(first.answer) || Date.now() > end, { goesOn: true })
+    } else {
+      task = await until('the first turn', (t) => t.status === 'done')
+    }
+    expect(task, first.answer)
+    answer = first.answer
+    if (provider === 'antigravity' && !had.has('running')) throw new Error('the task was never seen running')
+    prove(provider === 'antigravity' ? 'new task: running, stopped, answered' : 'new task')
+  }
+
+  if (followUp || earlier) {
+    const second = question(' On a last line, repeat the 12 characters from your first reply in this conversation.')
+    if (second.text.includes(answer)) throw new Error('the follow-up holds the first answer')
+    await service.followUp(id, second.text, task.turns)
+    const next = await until('the follow-up', (t) => t.status === 'done' && t.turns === 2)
+    if (next.replyTurn !== 2 || next.cloudId !== task.cloudId) throw new Error('the follow-up did not stay in the same cloud task')
+    expect(next, second.answer, answer)
+    task = next
+    prove('follow-up')
+  }
+
+  if (provider === 'antigravity') {
+    const later = { time: step, goesOn: true }
+    // The id that can be resumed is printed when the CLI ends. Reopening sends nothing.
+    await port.exit(task.terminalId)
+    await until('the conversation id', (t) => t.cloudId !== undefined, later)
+    if ((await service.open(id)) !== 'resumed') throw new Error('the conversation was not reopened')
+    task = await until('the reopened conversation', (t) => run(t).states.some((s) => s.conversation === t.cloudId), later)
+    await port.exit(task.terminalId)
+    task = await until('the end', (t) => run(t).exit !== undefined, later)
+    prove('reopened')
+    if (had.has('done')) throw new Error('the task was called done, and nothing can show that')
+    prove('never "done"')
+  }
+  if (task.checks) say(`${task.checks.count} automatic checks`)
+  say(`every status it had: ${[...had].join(', ')}`)
+  if (!task.cloudId) throw new Error('no cloud id')
+  return { proved, task }
+}

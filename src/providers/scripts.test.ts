@@ -416,9 +416,13 @@ describe('the smoke test', () => {
 
   it('starts installed CLIs only when it is told to, and never in a test', async () => {
     const w = world()
-    const [untold, inTest] = await Promise.all([smoke(w, [], { NODE_TEST_CONTEXT: undefined }), smoke(w, ['--live'], { NODE_TEST_CONTEXT: 'child' })])
-    assert.deepEqual([untold.code, inTest.code], [2, 1], untold.out + inTest.out)
+    const outside = { NODE_TEST_CONTEXT: undefined }
+    const [untold, inTest, other] = await Promise.all([
+      smoke(w, [], outside), smoke(w, ['--live'], { NODE_TEST_CONTEXT: 'child' }), smoke(w, ['--claude-profile', w.dir], { CLOUD_TASKS_CLIS_WITHIN: w.dir })
+    ])
+    assert.deepEqual([untold.code, inTest.code, other.code], [2, 1, 2], untold.out + inTest.out + other.out)
     assert.match(untold.out, /SKIPPED .*add --live/)
+    assert.match(other.out, /SKIPPED .*--claude-profile needs --provider claude/)
     assert.match(inTest.out, /a test must not start installed CLIs/)
     assert.deepEqual(w.calls(), [])
   })

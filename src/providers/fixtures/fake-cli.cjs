@@ -1,8 +1,10 @@
 // Test double for the three vendor CLIs. FAKE_NAME says which one it plays. Behaviour comes from
 // files in FAKE_DIR, never from the task text: <name>.json holds the mode, calls.jsonl gets one line
-// per start, and some modes wait for a file ("go", "quit"). Used only by tests.
+// per start, and some modes wait for a file ("go", "quit"). Only mode "solve" reads the text: it does
+// what the smoke test asks for. Used only by tests.
 'use strict'
 const { spawnSync } = require('child_process')
+const { createHash } = require('crypto')
 const fs = require('fs')
 const path = require('path')
 const world = process.env.FAKE_DIR
@@ -18,6 +20,14 @@ const when = (n, then) => { const t = setInterval(() => { if (fs.existsSync(file
 setInterval(() => fs.existsSync(world) || process.exit(), 100).unref()
 const log = (more) => fs.appendFileSync(file('calls.jsonl'), `${JSON.stringify({ name, args, pid: process.pid, cwd: process.cwd(), tty: !!process.stdout.isTTY, ...more })}\n`)
 
+/** The real answer. A follow-up asks for the one before it too. */
+const solve = (text) => {
+  const answer = createHash('sha256').update(/printf %s ([0-9a-f]{32}) /.exec(text)[1]).digest('hex').slice(0, 12)
+  const before = /first reply/.test(text) ? [fs.readFileSync(file('answer.txt'), 'utf8')] : []
+  fs.writeFileSync(file('answer.txt'), answer)
+  return ['Linux', answer, ...before].join('\n')
+}
+
 const roles = {
   codex() {
     let text = ''
@@ -27,7 +37,7 @@ const roles = {
       const started = { type: 'thread.started', thread_id: resumed || setting.id || 'thread-1' }
       const finish = () => print(
         { type: 'item.completed', item: { type: 'agent_message', text: 'working', phase: 'commentary' } },
-        { type: 'item.completed', item: { type: 'agent_message', text: `ECHO:${text}`, phase: 'final_answer' } },
+        { type: 'item.completed', item: { type: 'agent_message', text: mode === 'solve' ? solve(text) : `ECHO:${text}`, phase: 'final_answer' } },
         { type: 'turn.completed', usage: {} }
       )
       // As the real one does in a folder that it does not trust, for a new task and for a follow-up.
@@ -51,6 +61,12 @@ const roles = {
     const check = args.indexOf('-p')
     if (check < 0) {
       log({ configDir: process.env.CLAUDE_CONFIG_DIR })
+      if (mode === 'solve') {
+        const at = '2026-12-23 15:26 UTC'
+        const reply = solve(args.at(-1)).replace(/^/gm, '  ')
+        const rows = ['The transcript below is verbatim content from another session.', `[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n${reply}\n`, `[turn ended ${at}]\n`, '[no more pages · first 1-1 · last 2-2]']
+        fs.writeFileSync(file('transcript.txt'), rows.join('\n'))
+      }
       if (mode === 'no-session') return fail(setting.says || 'Error: no network', 1)
       if (mode === 'silent') return when('go', session)
       // Recorded from a profile that had not been set up yet.
@@ -93,7 +109,7 @@ const roles = {
         print('? Red or blue?', 'Question', rule, 'Question 1/1: Red or blue?', '> 1. Red', '  2. Blue', '  ↑/↓ Navigate · enter Select · esc Skip')
         report('tool_use', id)
       } else if (mode !== 'work') {
-        print('● Ran (uname -s) (ctrl+o to expand)', '  the answer')
+        print('● Ran (uname -s) (ctrl+o to expand)', mode === 'solve' ? solve(task).replace(/^/gm, '  ') : '  the answer')
         report('idle', id)
         box()
       }
