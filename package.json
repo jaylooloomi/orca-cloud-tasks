@@ -1,6 +1,6 @@
 {
   "name": "orca-plugin-cloud-tasks",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Unofficial Orca plugin: send tasks to Claude, Codex and Antigravity cloud agents and follow them in one panel.",
   "license": "MIT",

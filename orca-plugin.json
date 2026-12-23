@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "cloud-tasks",
   "name": "Cloud Tasks",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Unofficial. Send tasks to the Codex, Claude and Antigravity cloud agents from Orca and follow them in one panel.",
   "license": "MIT",
   "author": {
