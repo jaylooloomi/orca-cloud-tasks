@@ -1,77 +1,49 @@
-// Checks that the capabilities in orca-plugin.json match what the code actually calls, both ways:
-// a call without its capability fails, and a declared capability nothing uses fails.
-// Only literal host method names are checked; see docs/VERIFICATION.md L1 item 5.
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+// Checks that the capabilities in orca-plugin.json are exactly the ones the code uses: a call without
+// its capability fails, and so does a declared capability that nothing uses.
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-/** Host methods the code may call, and the capability each one needs. */
-export const METHOD_CAPABILITY = {
+/** Host methods the code may call, with the capability each one needs (Orca's host API reference). */
+const METHODS = {
   'workspace.readContext': 'workspace:read',
   'workspace.list': 'workspace:read',
   'terminal.create': 'terminal:send',
   'terminal.read': 'terminal:read',
-  'notifications.show': 'notifications:show'
+  'terminal.focus': 'workspace:write',
+  'notifications.show': 'notifications:show',
+  'statusBar.update': undefined,
+  'shell.openExternal': undefined
 }
-/** Host methods a components panel may call with no capability (the person's press is the gate). */
-export const NO_CAPABILITY = new Set(['shell.openExternal', 'plugin.request'])
-/** Non-host APIs that need a capability just by being used. */
-export const API_CAPABILITY = {
-  'orca.storage.': 'storage:own',
-  'orca.settings.': 'settings:own'
-}
+const APIS = { 'orca.storage.': 'storage:own', 'orca.settings.': 'settings:own' }
+/** Tests, their helpers and the scenes for `orca plugin check` do not run inside Orca. */
+const NOT_SHIPPED = /\.(test|check)\.tsx?$|[\\/]fixtures[\\/]|[\\/]fakes\.ts$/
 
-const CODE_DIR = 'src'
-
-function sourceFiles(dir) {
-  const out = []
-  for (const name of readdirSync(dir)) {
-    const full = join(dir, name)
-    if (statSync(full).isDirectory()) out.push(...sourceFiles(full))
-    else if (/\.(ts|tsx)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name)) out.push(full)
-  }
-  return out
-}
-
-export async function checkPermissions(root = fileURLToPath(new URL('..', import.meta.url))) {
-  const manifest = JSON.parse(readFileSync(join(root, 'orca-plugin.json'), 'utf8'))
-  const declared = new Set((manifest.capabilities ?? []).map((c) => c.kind))
+export function checkPermissions(root = fileURLToPath(new URL('..', import.meta.url))) {
+  const { capabilities = [] } = JSON.parse(readFileSync(join(root, 'orca-plugin.json'), 'utf8'))
+  const declared = new Set(capabilities.map((c) => c.kind))
   const used = new Set()
   const problems = []
-
-  for (const file of sourceFiles(join(root, CODE_DIR))) {
-    const text = readFileSync(file, 'utf8')
-    const rel = file.slice(root.length).replace(/\\/g, '/')
-    for (const m of text.matchAll(/host\.call\(\s*['"]([\w.]+)['"]/g)) {
-      const method = m[1]
-      if (NO_CAPABILITY.has(method)) continue
-      const cap = METHOD_CAPABILITY[method]
-      if (!cap) {
-        problems.push(`${rel}: host method "${method}" has no capability mapping in scripts/check-permissions.mjs`)
-        continue
-      }
-      used.add(cap)
-      if (!declared.has(cap)) problems.push(`${rel}: calls "${method}" but orca-plugin.json does not declare ${cap}`)
+  for (const name of readdirSync(join(root, 'src'), { recursive: true })) {
+    if (!/\.tsx?$/.test(name) || NOT_SHIPPED.test(name)) continue
+    const text = readFileSync(join(root, 'src', name), 'utf8')
+    const need = (capability, what) => {
+      used.add(capability)
+      if (!declared.has(capability)) problems.push(`src/${name}: ${what} needs ${capability}, which is not declared`)
     }
-    for (const [prefix, cap] of Object.entries(API_CAPABILITY)) {
-      if (text.includes(prefix)) {
-        used.add(cap)
-        if (!declared.has(cap)) problems.push(`${rel}: uses ${prefix}* but orca-plugin.json does not declare ${cap}`)
-      }
+    for (const [, method] of text.matchAll(/host\s*\.call\(\s*(?:['"]([\w.]+)['"])?/g)) {
+      if (method === undefined) problems.push(`src/${name}: a host call whose method is not written out`)
+      else if (!(method in METHODS)) problems.push(`src/${name}: "${method}" is not in scripts/check-permissions.mjs`)
+      else if (METHODS[method]) need(METHODS[method], method)
     }
+    for (const [prefix, capability] of Object.entries(APIS)) if (text.includes(prefix)) need(capability, `${prefix}*`)
   }
-
-  for (const cap of declared) {
-    if (!used.has(cap)) problems.push(`orca-plugin.json declares ${cap} but no code uses it; remove it`)
-  }
+  for (const capability of declared) if (!used.has(capability)) problems.push(`${capability} is declared but nothing uses it`)
   return problems
 }
 
 if (process.argv[1]?.endsWith('check-permissions.mjs')) {
-  const problems = await checkPermissions()
-  if (problems.length) {
-    console.log(problems.join('\n'))
-    process.exit(1)
-  }
-  console.log('declared capabilities match the code')
+  const problems = checkPermissions()
+  console.log(problems.join('\n') || 'the declared capabilities match the code')
+  process.exitCode = problems.length > 0 ? 1 : 0
 }
