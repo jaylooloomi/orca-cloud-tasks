@@ -53,7 +53,11 @@ export const REASONS = [
   'claude_question',
   'claude_turn_ended',
   'claude_stopped',
+  'claude_turn_error',
+  'claude_unclear_end',
   'claude_unreadable',
+  'claude_no_reader',
+  'claude_check_slow',
   'claude_checks_off',
   'claude_checks_over',
   // Antigravity
@@ -79,6 +83,17 @@ export interface TaskWorkspace {
   name: string
   /** Folder on this computer. */
   path: string
+}
+
+/** Claude: how often the session was looked at. Saved before each check, because a check uses quota. */
+export interface ClaudeChecksMade {
+  /** Automatic checks so far. */
+  count: number
+  /** Checks in a row that could not be read. */
+  failures: number
+  lastAt?: number
+  /** When the next automatic one is due, if there is one. */
+  nextAt?: number
 }
 
 export interface TaskRecord {
@@ -107,8 +122,7 @@ export interface TaskRecord {
   /** Page on the vendor's site, https only. */
   link?: string
   terminalId?: string
-  /** Claude: transcript checks made for this turn, and when the next automatic one is due. */
-  checks?: { count: number; failures: number; lastAt?: number; nextAt?: number }
+  checks?: ClaudeChecksMade
   lastReply?: string
   /** The turn lastReply belongs to; lower than `turns` while a follow-up has no reply yet. */
   replyTurn?: number

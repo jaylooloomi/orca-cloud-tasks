@@ -14,12 +14,15 @@
 // must not create a line for us that the tool did not see. And only a line that matches a known row
 // completely counts; anything else that is not indented makes the page unreadable, never "done".
 import type { Observation } from './provider'
-import { clip, MAX_DETAIL_CHARS, MAX_REPLY_CHARS } from './types'
+import { clip, MAX_DETAIL_CHARS, MAX_REPLY_CHARS, type ReasonCode } from './types'
 
 export type ClaudeReading =
   | { state: 'turn_ended' | 'stopped' | 'working'; reply?: string }
   | { state: 'question'; question?: string; reply?: string }
-  | { state: 'unreadable'; why: string }
+  /** The turn has ended, with an error of the CLI where the answer would be. */
+  | { state: 'error'; says: string }
+  /** `why` is for the log; `says` is what the CLI printed, for the person. */
+  | { state: 'unreadable'; why: string; code?: ReasonCode; says?: string }
 
 type Row =
   | { kind: 'person' | 'claude' | 'output' | 'ended' | 'stopped' | 'other'; body: string[] }
@@ -31,6 +34,16 @@ const TURN_ENDED = /^\[turn ended \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\]$/
 const FOOTER = /^\[(no )?more pages · first [\w-]+ · last [\w-]+\]$/
 const STOPPED = '[the turn was stopped or failed]'
 const EMPTY = '[no messages on this page]'
+/** Tools with which Claude waits for the person. */
+const ASKS: readonly string[] = ['AskUserQuestion', 'ExitPlanMode']
+/**
+ * How the CLI begins the message that it writes when a limit, the login or the API ends a turn (texts of
+ * 2.1.357, and "... limit reached" of older ones). A short answer that begins like this is taken for one
+ * too: its status is then unknown instead of finished, and the text is shown.
+ */
+const CLI_ERROR =
+  /^(?:API Error|[^\n]{1,100} · (?:API Error|Please run \/login)|Failed to authenticate|Not logged in|Invalid API key|OAuth token|Credit balance (?:is )?too low|You['’]ve hit your |You['’]re out of |(?:[\w-]+ ){1,3}limit reached|Prompt is too long|Request timed out|Connection error\.|Your account is on hold|Gateway refused)/
+const LONGEST_ERROR = 1000
 
 export function readTranscript(text: string): ClaudeReading {
   const bad = (why: string): ClaudeReading => ({ state: 'unreadable', why })
@@ -70,7 +83,8 @@ export function readTranscript(text: string): ClaudeReading {
   }
 
   const newest = rows.at(-1)
-  if (!newest) return { state: 'working' }
+  // With more pages, this one holds only events that the tool does not show.
+  if (!newest) return complete ? { state: 'working' } : bad('a page without rows')
   const messageAt = rows.map((r) => r.kind).lastIndexOf('person')
   const turn = rows.slice(messageAt + 1)
   const said = turn.filter((r) => r.kind === 'claude').at(-1)
@@ -85,9 +99,13 @@ export function readTranscript(text: string): ClaudeReading {
     if (bodyOf(newest) !== '') return bad('a turn end with text under it')
     // The end of a turn nobody asked for is not the end of ours.
     if (messageAt < 0 && complete) return bad('a turn end without a message before it')
+    // A message can arrive during the work, and then this may be the end of the turn before it.
+    if (!said) return { state: 'unreadable', code: 'claude_unclear_end', why: 'a turn end without an answer' }
+    const words = bodyOf(said)
+    if (words.length <= LONGEST_ERROR && CLI_ERROR.test(words)) return { state: 'error', says: words }
     return { state: 'turn_ended', ...reply }
   }
-  if (newest.kind === 'call' && newest.tool === 'AskUserQuestion') {
+  if (newest.kind === 'call' && ASKS.includes(newest.tool)) {
     return { state: 'question', question: questionText(bodyOf(newest)), ...reply }
   }
   return { state: 'working', ...reply }
@@ -118,7 +136,9 @@ export function decideClaude(reading: ClaudeReading): Observation {
       return { status: 'needs_input', code: 'claude_question', detail: reading.question, patch }
     case 'working':
       return { status: 'running', code: 'claude_working', patch }
+    case 'error':
+      return { status: 'unknown', code: 'claude_turn_error', detail: reading.says }
     case 'unreadable':
-      return { status: 'unknown', code: 'claude_unreadable', detail: reading.why }
+      return { status: 'unknown', code: reading.code ?? 'claude_unreadable', detail: reading.says }
   }
 }

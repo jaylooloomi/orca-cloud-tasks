@@ -1,6 +1,6 @@
 // Shared test doubles for the core: storage in memory, and a provider that starts nothing.
 import assert from 'node:assert/strict'
-import type { Observation, Provider } from './provider'
+import type { LookOptions, Observation, Provider } from './provider'
 import type { KeyValue } from './store'
 import type { ProviderId, TaskRecord, TaskWorkspace } from './types'
 
@@ -91,8 +91,8 @@ export class FakeProvider implements Provider {
   withdraw(): boolean {
     return this.unsent
   }
-  async observe(_task: TaskRecord, options: { manual: boolean }): Promise<Observation | undefined> {
-    this.manual.push(options.manual)
+  async observe(_task: TaskRecord, { manual }: LookOptions): Promise<Observation | undefined> {
+    this.manual.push(manual)
     return this.seen
   }
   watches(): boolean {

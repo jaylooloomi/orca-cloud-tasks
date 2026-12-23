@@ -113,6 +113,19 @@ describe('the worker', () => {
     assert.deepEqual(await worker.request('tasks.open', { id }), { ok: true, result: 'focused' })
   })
 
+  test('makes no automatic Claude check while Claude is turned off', async () => {
+    const before = w.calls().length
+    const task = record({
+      id: 'off', provider: 'claude', status: 'running', turns: 1, runDir: `${home}/none`, cloudId: 'session_A1',
+      updatedAt: Date.now(), checks: { count: 1, failures: 0, nextAt: Date.now() - 1000 }, evidence: [{ at: 1, status: 'running', code: 'claude_working' }]
+    })
+    const { worker } = await start({ settings: { claudeEnabled: false }, storage: { 'task.off': task as never } })
+    await until(async () => (await worker.request('tasks.list', { locale: 'en' })).tasks[0]?.status === 'unknown', 'the look after the start')
+    const shown = (await worker.request('tasks.list', { locale: 'en' })).tasks[0]!
+    assert.deepEqual([shown.reason?.code, shown.nextCheckAt], ['claude_checks_off', undefined])
+    assert.equal(w.calls().length, before)
+  })
+
   test('uses the language of the panel for its own texts, also after a restart', async () => {
     const { worker, host } = await start()
     await worker.request('tasks.list', { locale: 'zh-TW' })

@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { FakeProvider, memoryKv, WORKSPACE } from './fakes'
-import { LaunchError } from './provider'
+import { LaunchError, type Observation } from './provider'
 import { INVALID_ENVIRONMENT, ServiceError, TaskService, type Options, type ServiceErrorCode } from './service'
 import { MAX_STORED_TASKS, TaskStore, type KeyValue } from './store'
-import type { ProviderId } from './types'
+import type { ProviderId, TaskRecord } from './types'
 
 async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv()) {
   const clock = { now: 1_000_000 }
@@ -170,6 +170,37 @@ describe('observing', () => {
     assert.deepEqual(notified, [`${t.id} needs_input`, `${t.id} done`])
   })
 
+  it('notifies when a task that was unknown already needs somebody to look', async () => {
+    const { service, add, claude, notified } = await build()
+    const t = await add('a')
+    await service.confirm(t.id)
+    for (const code of ['claude_unreadable', 'claude_checks_over', 'claude_checks_over', 'claude_unreadable'] as const) {
+      claude.seen = { status: 'unknown', code }
+      await service.observe(t.id)
+    }
+    assert.deepEqual(notified, [`${t.id} unknown`])
+  })
+
+  it('looks once for presses at the same time, and again when the look before them brought nothing', async () => {
+    const { service, add, claude } = await build()
+    const t = await add('a')
+    await service.confirm(t.id)
+    const answers: Array<(seen?: Observation) => void> = []
+    claude.observe = (_, { manual }) => (claude.manual.push(manual), new Promise((r) => answers.push(r)))
+    const working: Observation = { status: 'running', code: 'claude_working' }
+    const looks = [service.observe(t.id), service.check(t.id), service.check(t.id)]
+    answers[0]!()
+    await new Promise((r) => setTimeout(r, 10))
+    assert.deepEqual(claude.manual, [false, true], 'one look for both presses')
+    answers[1]!(working)
+    await Promise.all(looks)
+    assert.deepEqual(claude.manual, [false, true])
+    const joined = [service.observe(t.id), service.check(t.id)]
+    answers[2]!(working)
+    await Promise.all(joined)
+    assert.deepEqual(claude.manual, [false, true, false], 'a press is content with what a look has just seen')
+  })
+
   it('ignores what the state machine does not allow, and a provider that throws', async () => {
     const { service, add, claude } = await build()
     const t = await add('a')
@@ -210,6 +241,25 @@ describe('observing', () => {
     assert.deepEqual([seen.status, seen.evidence.at(-1)!.code, seen.lastReply], ['done', 'claude_turn_ended', 'one'])
     assert.deepEqual([seen.cloudId, seen.link], ['late-id', 'https://example.invalid/late'])
     assert.equal(notified.length, 1)
+  })
+
+  it('saves what a look must not lose before the look goes on, and only for the turn it belongs to', async () => {
+    const kv = memoryKv()
+    const { service, add, claude } = await build({}, kv)
+    const t = await add('a')
+    await service.confirm(t.id)
+    const checks = { count: 1, failures: 0 }
+    const saved: unknown[] = []
+    claude.observe = async (_, { save }) => {
+      await save({ checks })
+      saved.push((kv.data.get(`task.${t.id}`) as TaskRecord).checks)
+      await service.forget(t.id)
+      await assert.rejects(save({ checks: { count: 2, failures: 0 } }))
+      return undefined
+    }
+    await service.observe(t.id)
+    assert.deepEqual(saved, [checks])
+    assert.equal(service.get(t.id), undefined, 'a removed task does not come back')
   })
 
   it('looks at live tasks each time, at unknown ones now and then for a day, at finished ones only while they can change', async () => {

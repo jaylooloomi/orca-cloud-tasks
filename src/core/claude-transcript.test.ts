@@ -43,6 +43,10 @@ describe('a recorded session', () => {
     assert.equal(status(page([ASKED, QUESTION, `[tool output ${at}]\n  red`])), 'running', 'answered')
   })
 
+  it('needs the person when a plan waits for their approval', () => {
+    assert.equal(status(page([ASKED, SAID, `[Claude calls ExitPlanMode ${at}]\n  {"plan":"1. x"}`])), 'needs_input')
+  })
+
   it('shows the last words of this turn, never of an earlier one', () => {
     const seen = decideClaude(readTranscript(page([ASKED, SAID, ENDED, ASKED, CALL])))
     assert.deepEqual(seen.patch, {})
@@ -73,6 +77,51 @@ describe('a turn that was stopped or failed', () => {
 
   it('says nothing about the turn after it', () => {
     assert.equal(status(page([ASKED, STOPPED, ENDED, ASKED, SAID, ENDED])), 'done')
+  })
+})
+
+describe('a turn that ended without having done its work', () => {
+  const ending = (said: string) => decideClaude(readTranscript(page([ASKED, CALL, OUTPUT, `[Claude ${at}]\n  ${said}`, ENDED])))
+
+  // How the CLI writes its own errors into the session (texts of 2.1.357).
+  for (const said of [
+    "You've hit your session limit · resets 3pm",
+    "You've hit your limit",
+    'You’ve hit your monthly spend limit',
+    "You're out of extra usage",
+    'Claude usage limit reached. Your limit will reset at 3pm',
+    '5-hour limit reached ∙ resets 3pm',
+    'API Error: 500 {"type":"error"}',
+    'Failed to authenticate. API Error: 401 {"type":"error"}',
+    'Failed to authenticate: OAuth token revoked. Log in again.',
+    'Not logged in · Please run /login',
+    'Login expired · Please run /login',
+    'Credit balance is too low',
+    'Prompt is too long',
+    'Request timed out. Check your internet connection and proxy settings',
+    'Connection error.'
+  ]) {
+    it(`is unknown, with the text: ${said.slice(0, 40)}`, () => {
+      const seen = ending(said)
+      assert.deepEqual([seen.status, seen.code, seen.detail], ['unknown', 'claude_turn_error', said])
+    })
+  }
+
+  it('is not what an answer about such errors means', () => {
+    for (const said of ['Done. The page now shows "API Error: 500" in red.', 'I raised the limit. Before, the usage limit reached 5.', 'The connection error is fixed.']) {
+      assert.equal(ending(said).status, 'done', said)
+    }
+  })
+
+  it('is unknown when nothing lies between the newest message and the end, which may be an earlier turn\'s', () => {
+    for (const rows of [[ASKED, CALL, ASKED, ENDED], [ASKED, ENDED]]) {
+      const seen = decideClaude(readTranscript(page(rows)))
+      assert.deepEqual([seen.status, seen.code], ['unknown', 'claude_unclear_end'])
+    }
+  })
+
+  it('is unknown when Claude said nothing in it', () => {
+    assert.equal(status(page([ASKED, CALL, OUTPUT, ENDED])), 'unknown')
   })
 })
 
@@ -122,8 +171,14 @@ describe('a page that is not understood', () => {
     it(`is unknown: ${what}`, () => assert.equal(status(text), 'unknown'))
   }
 
-  it('but an empty page means that the session has only started', () => {
+  it('but an empty page means that the session has only started, when there is no other page', () => {
     assert.equal(status(page(['[no messages on this page]'])), 'running')
+    assert.equal(status(page(['[no messages on this page]'], MORE)), 'unknown')
+  })
+
+  it('with a reason in our own texts, and no words of ours as if they were Claude\'s', () => {
+    const seen = decideClaude(readTranscript('something else'))
+    assert.deepEqual([seen.code, seen.detail], ['claude_unreadable', undefined])
   })
 
   it('and rows that the CLI cut short still count as work', () => {

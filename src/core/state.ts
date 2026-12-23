@@ -16,7 +16,7 @@ const NEXT: Record<TaskStatus, readonly TaskStatus[]> = {
   failed: ['running', 'needs_input', 'done']
 }
 
-/** Live tasks hold a concurrency slot. */
+/** Something is going on, or waits for the person. */
 export function isLive(status: TaskStatus): boolean {
   return status === 'starting' || status === 'running' || status === 'needs_input'
 }

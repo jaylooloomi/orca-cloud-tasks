@@ -87,17 +87,33 @@ const REASON: Record<ReasonCode, Both> = {
   codex_other_task: ['Codex answered for a different cloud task than this one.', 'Codex 回覆的是另一個雲端任務。'],
   claude_created: ['The cloud session was created and is checked from time to time.', '雲端工作階段已建立，會定時檢查進度。'],
   claude_working: ['Claude was still working at the last check.', '上次檢查時 Claude 仍在執行。'],
-  claude_question: ['Claude asks a question. Answer it in the browser.', 'Claude 提出了問題，請在瀏覽器回答。'],
+  claude_question: ['Claude waits for your answer. Give it in the browser.', 'Claude 正在等你回答，請在瀏覽器回覆。'],
   claude_turn_ended: ['Claude finished this turn.', 'Claude 已完成這一輪。'],
   claude_stopped: ['This turn was stopped or failed.', '這一輪已被停止或失敗。'],
+  claude_turn_error: [
+    'This turn of Claude ended with an error or at a limit. Open the session in the browser.',
+    'Claude 這一輪因錯誤或用量上限而結束，請在瀏覽器開啟工作階段。'
+  ],
+  claude_unclear_end: [
+    'A turn of Claude has ended without an answer to the newest message. Open the session in the browser.',
+    'Claude 有一輪已結束，但最新的訊息還沒有回答，請在瀏覽器開啟工作階段。'
+  ],
   claude_unreadable: ['The session could not be read. Open it in the browser.', '無法讀取這個工作階段，請在瀏覽器開啟。'],
+  claude_no_reader: [
+    'The Claude command-line tool did not offer to read its sessions: it is signed out, or this plugin does not know its version. Sign in to the account that started this task (claude auth login), then press "Check now".',
+    'Claude 命令列工具無法讀取工作階段：可能已登出，或本外掛不支援這個版本。請用啟動此任務的帳號登入（claude auth login），再按「立即檢查」。'
+  ],
+  claude_check_slow: [
+    'The check took longer than a minute and was ended. Press "Check now" later, or open the session in the browser.',
+    '檢查超過一分鐘沒有結果，已中止。請稍後按「立即檢查」，或在瀏覽器開啟工作階段。'
+  ],
   claude_checks_off: [
     'The session was started. Automatic checks are off: press "Check now", or open it in the browser.',
     '工作階段已啟動。自動檢查已關閉，請按「立即檢查」或在瀏覽器開啟。'
   ],
   claude_checks_over: [
-    'Claude was still working at the last automatic check, and there are no more of them. Press "Check now" to go on.',
-    '最後一次自動檢查時 Claude 仍在執行，自動檢查已結束。按「立即檢查」可繼續。'
+    'All automatic checks were made, and none of them saw the end of this turn. Press "Check now", or open the session in the browser.',
+    '自動檢查次數已用完，仍未看到這一輪結束。請按「立即檢查」，或在瀏覽器開啟工作階段。'
   ],
   agy_working: ['Antigravity is working.', 'Antigravity 正在執行。'],
   agy_question: ['Antigravity waits for your answer in the terminal.', 'Antigravity 正在終端機等你回答。'],

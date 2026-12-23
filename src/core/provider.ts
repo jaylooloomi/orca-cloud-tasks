@@ -18,6 +18,16 @@ export class LaunchError extends Error {
 
 export type OpenResult = 'focused' | 'resumed' | 'nothing'
 
+export interface LookOptions {
+  /** The person asked. */
+  manual: boolean
+  /**
+   * Saves fields of this turn before the look goes on, for what must not be lost whatever comes next.
+   * Rejects when they could not be saved.
+   */
+  save(patch: Partial<TaskRecord>): Promise<void>
+}
+
 export interface Provider {
   readonly id: ProviderId
   /** Can send a new turn to a finished task. */
@@ -31,9 +41,9 @@ export interface Provider {
    * was not handed to the vendor CLI.
    */
   withdraw(task: TaskRecord): boolean
-  /** Reads the current state, or undefined when there is nothing new. `manual`: the person asked. */
-  observe(task: TaskRecord, options: { manual: boolean }): Promise<Observation | undefined>
-  /** True while a task that has stopped can go on at any time: its terminal session is open. */
+  /** Reads the current state, or undefined when there is nothing new. */
+  observe(task: TaskRecord, options: LookOptions): Promise<Observation | undefined>
+  /** True for a task that is not live and has to be looked at all the time nevertheless. */
   watches?(task: TaskRecord): boolean
   /** Shows the task's terminal, or resumes the conversation in a new one. */
   open?(task: TaskRecord): Promise<{ result: OpenResult; patch?: Partial<TaskRecord> }>

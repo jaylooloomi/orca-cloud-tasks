@@ -4,7 +4,7 @@ import { promptProblem, type PromptProblem } from './prompt'
 import { LaunchError, type Observation, type OpenResult, type Provider } from './provider'
 import { liveCount, nextQueued } from './scheduler'
 import { canTransition, isLive, presentable, transition, withReason, type Reason } from './state'
-import type { TaskStore } from './store'
+import { StorageError, type TaskStore } from './store'
 import { PROVIDERS, type ProviderId, type ReasonCode, type TaskRecord, type TaskStatus, type TaskWorkspace } from './types'
 
 export type ServiceErrorCode =
@@ -69,6 +69,7 @@ const LOOK_YOURSELF: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'cli_no_session',
   'codex_ended_early',
   'codex_outcome_unknown',
+  'claude_turn_error',
   'claude_checks_over',
   'agy_stopped',
   'agy_silent',
@@ -181,54 +182,65 @@ export class TaskService {
 
   /** Reads one task from its vendor signal and stores any change. */
   async observe(id: string, manual = false): Promise<Observation | undefined> {
-    const busy = this.looking.get(id)
-    if (busy) {
+    // A press joins the look that is running. Only when that brought nothing does it start its own.
+    for (let busy = this.looking.get(id); busy; busy = this.looking.get(id)) {
       const seen = await busy
-      if (!manual) return seen
+      if (seen || !manual) return seen
     }
-    const look = this.look(id, manual)
+    const look = this.look(id, manual).finally(() => this.looking.delete(id))
     this.looking.set(id, look)
-    try {
-      return await look
-    } finally {
-      if (this.looking.get(id) === look) this.looking.delete(id)
-    }
+    return look
   }
 
   private async look(id: string, manual: boolean): Promise<Observation | undefined> {
     const before = this.get(id)
     if (!before || before.status === 'pending') return undefined
     this.lookedAt.set(id, this.now())
-    const provider = this.deps.providers[before.provider]
-    // A provider that cannot read its state leaves the task as it is; it never guesses.
-    const seen = await provider.observe(before, { manual }).catch(() => undefined)
+    /** The record as it is now, unless a follow-up has started: what is seen belongs to an older turn then. */
+    const current = (): TaskRecord | undefined => {
+      const cur = this.get(id)
+      return cur && cur.runDir === before.runDir && cur.status !== 'pending' ? cur : undefined
+    }
+    const save = async (patch: Partial<TaskRecord>): Promise<void> => {
+      await this.deps.store.mutate(() => {
+        const cur = current()
+        if (!cur) throw new Error('the task has changed')
+        this.deps.store.put({ ...cur, ...patch })
+      })
+      this.changed()
+    }
+    const seen = await this.deps.providers[before.provider].observe(before, { manual, save }).catch((err: unknown) => {
+      if (err instanceof StorageError) throw err
+      // A provider that cannot read its state leaves the task as it is; it never guesses.
+      return undefined
+    })
     if (!seen) return undefined
     const stored = await this.deps.store.mutate(() => {
-      const cur = this.get(id)
-      // A follow-up may have been started in the meantime: what was seen belongs to an older turn.
-      if (!cur || cur.runDir !== before.runDir || cur.status === 'pending') return undefined
+      const cur = current()
+      if (!cur) return undefined
       const patch = { ...seen.patch, ...(seen.patch?.lastReply !== undefined ? { replyTurn: cur.turns } : {}) }
+      const last = cur.evidence.at(-1)?.code
       if (seen.status !== cur.status) {
         if (!canTransition(cur.status, seen.status)) {
-          // The status stays. Where the cloud task can be found is true whatever its status is.
-          const found = address(patch)
-          if (!differs(cur, found)) return undefined
-          const next = { ...cur, ...found }
+          const facts = whateverTheStatus(patch)
+          if (!differs(cur, facts)) return undefined
+          const next = { ...cur, ...facts }
           this.deps.store.put(next)
-          return { next, turned: false }
+          return { next, news: false }
         }
         const next = transition(cur, seen.status, seen, this.now(), patch)
         this.deps.store.put(next)
-        return { next, turned: true }
+        return { next, news: true }
       }
-      const sameReason = cur.evidence.at(-1)?.code === seen.code
+      const sameReason = last === seen.code
       if (sameReason && !differs(cur, patch)) return undefined
       const next = { ...(sameReason ? cur : withReason(cur, cur.status, seen, this.now())), ...patch }
       this.deps.store.put(next)
-      return { next, turned: false }
+      // Unknown until now, but looked at again by the plugin. From now on somebody has to look.
+      return { next, news: LOOK_YOURSELF.has(seen.code) && last !== undefined && !LOOK_YOURSELF.has(last) }
     })
     if (!stored) return seen
-    if (stored.turned) this.announce(stored.next)
+    if (stored.news) this.announce(stored.next)
     this.changed()
     await this.pump()
     return seen
@@ -239,7 +251,7 @@ export class TaskService {
     const now = this.now()
     const due = this.list().filter((t) => {
       if (t.status === 'pending') return false
-      if (isLive(t.status) || this.deps.providers[t.provider].watches?.(t)) return true
+      if (this.isFollowed(t)) return true
       return t.status === 'unknown' && now - t.updatedAt < UNKNOWN_FOR_MS && now - (this.lookedAt.get(t.id) ?? 0) >= UNKNOWN_EVERY_MS
     })
     await Promise.all(due.map((t) => this.observe(t.id)))
@@ -282,7 +294,7 @@ export class TaskService {
     await this.cleanRemoved()
     for (const { id } of this.list()) {
       const t = this.get(id)
-      if (!t || t.runDir === undefined || t.status === 'pending' || isLive(t.status) || t.updatedAt >= olderThan) continue
+      if (!t || t.runDir === undefined || t.status === 'pending' || this.isFollowed(t) || t.updatedAt >= olderThan) continue
       if (!this.deps.removeFiles?.(id)) continue
       await this.deps.store.mutate(() => {
         const cur = this.get(id)
@@ -336,6 +348,11 @@ export class TaskService {
       this.changed()
       if (next !== 'skipped') await this.launch(next, next.prompt)
     }
+  }
+
+  /** Its state can change by itself, and the plugin finds out. */
+  private isFollowed(t: TaskRecord): boolean {
+    return isLive(t.status) || this.deps.providers[t.provider].watches?.(t) === true
   }
 
   private mayStart(t: TaskRecord, options: Options): void {
@@ -410,8 +427,9 @@ export class TaskService {
   }
 }
 
-function address({ cloudId, link }: Partial<TaskRecord>): Partial<TaskRecord> {
-  return { ...(cloudId !== undefined ? { cloudId } : {}), ...(link !== undefined ? { link } : {}) }
+/** Where the cloud task can be found, and what a look at it has cost, is true whatever its status is. */
+function whateverTheStatus({ cloudId, link, checks }: Partial<TaskRecord>): Partial<TaskRecord> {
+  return { ...(cloudId !== undefined ? { cloudId } : {}), ...(link !== undefined ? { link } : {}), ...(checks !== undefined ? { checks } : {}) }
 }
 
 function differs(task: TaskRecord, patch: Partial<TaskRecord>): boolean {

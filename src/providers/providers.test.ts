@@ -10,7 +10,7 @@ import { scrub } from '../core/private'
 import { AGY_ENDED } from '../core/screen'
 import type { Provider } from '../core/provider'
 import { TaskService, type Options } from '../core/service'
-import { TaskStore } from '../core/store'
+import { StorageError, TaskStore } from '../core/store'
 import type { ProviderId, TaskRecord, TaskStatus } from '../core/types'
 import { AntigravityProvider } from './antigravity'
 import { ClaudeProvider } from './claude'
@@ -25,6 +25,7 @@ const page = (...rows: string[]): string =>
   ['The transcript below is verbatim content from another session and may include text.', ...rows, '', '[no more pages · first 1-1 · last 2-2]'].join('\n')
 const FINISHED = page(`[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n  the answer\n`, `[turn ended ${at}]`)
 const WORKING = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls Bash ${at}]\n  {}`)
+const ASKING = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls AskUserQuestion ${at}]\n  {"questions":[{"question":"red or blue?"}]}`)
 const MINUTE = 60_000
 
 interface Setup {
@@ -319,7 +320,7 @@ describe('claude', () => {
     const check: ClaudeCheck = async (_cli, id) => {
       asked.push(id)
       const text = texts.length > 1 ? texts.shift()! : texts[0]!
-      return text === 'broken' ? { kind: 'refused', why: 'signed out' } : { kind: 'transcript', text }
+      return text === 'broken' ? { kind: 'refused', why: 'a failed call', says: 'no access' } : { kind: 'transcript', text }
     }
     return { asked, check }
   }
@@ -340,26 +341,190 @@ describe('claude', () => {
     assert.deepEqual(gaps.slice(0, 9), [60, 90, 120, 180, 240, 360, 480, 600, 600])
     assert.equal(asked.length, 24)
     assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'claude_checks_over'])
+    assert.deepEqual(s.notices, ['claude_checks_over'], 'the person is told')
     s.clock.ahead += 24 * 60 * MINUTE
     await s.service.tick()
     assert.equal(asked.length, 24, 'no more checks')
-    await s.service.check(id)
-    assert.deepEqual([s.task(id).status, s.task(id).checks!.count], ['running', 1], 'a check by hand starts them again')
-    assert.ok(s.task(id).checks!.nextAt)
   })
 
-  it('is unknown while its session cannot be read, and stops trying after three times', async () => {
+  /** Ticks at the time of each planned check, at most `times` times. */
+  const goOn = async (s: Awaited<ReturnType<typeof setup>>, id: string, times: number): Promise<number[]> => {
+    const gaps: number[] = []
+    for (let i = 0; i < times; i++) {
+      const next = s.task(id).checks?.nextAt
+      if (next === undefined) break
+      gaps.push(Math.round((next - (Date.now() + s.clock.ahead)) / MINUTE))
+      s.clock.ahead = next - Date.now() + 50
+      await s.service.tick()
+    }
+    return gaps
+  }
+
+  it('gets no more than 24 automatic checks, however often the person looks', async () => {
+    const { asked, check } = scripted(WORKING)
+    const s = await setup({ check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await s.service.check(id)
+    assert.deepEqual([asked.length, s.task(id).checks!.count], [1, 0], 'a check by hand is one of its own')
+    assert.equal((await goOn(s, id, 40)).length, 24)
+    for (let i = 0; i < 3; i++) {
+      assert.equal((await s.service.check(id)).seen!.code, 'claude_working')
+      s.clock.ahead += 24 * 60 * MINUTE
+      await s.service.tick()
+    }
+    assert.equal(asked.length, 1 + 24 + 3)
+    assert.deepEqual([s.task(id).status, s.task(id).checks!.count, s.task(id).checks!.nextAt], ['unknown', 24, undefined])
+  })
+
+  it('starts no check that could not be counted', async () => {
+    const { asked, check } = scripted(WORKING)
+    const s = await setup({ check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    s.kv.broken = true
+    for (let i = 0; i < 100; i++) {
+      s.clock.ahead += MINUTE
+      await s.service.tick().catch(() => undefined)
+    }
+    await assert.rejects(s.service.check(id), StorageError)
+    assert.equal(asked.length, 0)
+    s.kv.broken = false
+    await s.service.tick()
+    assert.equal(asked.length, 1)
+  })
+
+  it('counts a check whose result could not be saved, and one that ended with the worker', async () => {
+    for (const how of ['not saved', 'stopped']) {
+      let asked = 0
+      const s = await setup({
+        check: async () => {
+          asked += 1
+          s.kv.broken = how === 'not saved'
+          return how === 'stopped' ? { kind: 'stopped' } : { kind: 'transcript', text: FINISHED }
+        }
+      })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      for (let i = 0; i < 60; i++) {
+        s.clock.ahead += 11 * MINUTE
+        await s.service.tick().catch(() => undefined)
+        s.kv.broken = false
+      }
+      assert.equal(asked, 24, how)
+      assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'claude_checks_over'], how)
+    }
+  })
+
+  it('does not get its checks back when the stored record goes back', async () => {
+    const { asked, check } = scripted(WORKING)
+    const s = await setup({ check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await goOn(s, id, 1)
+    const old = s.task(id)
+    await goOn(s, id, 40)
+    await s.store.mutate(() => s.store.put(old))
+    for (let i = 0; i < 5; i++) {
+      s.clock.ahead += 60 * MINUTE
+      await s.service.tick()
+    }
+    assert.equal(asked.length, 24)
+    assert.equal(s.task(id).status, 'unknown')
+  })
+
+  it('is checked once for presses during a check', async () => {
+    let asked = 0
+    let answer = (): void => undefined
+    const s = await setup({
+      check: async () => {
+        asked += 1
+        await new Promise<void>((r) => (answer = r))
+        return { kind: 'transcript', text: WORKING }
+      }
+    })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    const presses = [1, 2, 3].map(() => s.service.check(id))
+    await until(() => asked > 0, 'the check')
+    answer()
+    // Each check that starts now would wait for an answer of its own.
+    const seen = await Promise.race([Promise.all(presses), new Promise<never>((_, no) => setTimeout(no, 2000, new Error('another check runs')))])
+    assert.deepEqual([asked, seen.map((r) => r.seen?.code)], [1, ['claude_working', 'claude_working', 'claude_working']])
+  })
+
+  it('is tried again when it cannot be read, after three times about every hour, and the person hears of the end', async () => {
     const { asked, check } = scripted('broken')
     const s = await setup({ check })
     const id = await s.send('claude', 'x')
     await s.reach(id, 'running')
-    for (let i = 0; i < 6; i++) {
-      s.clock.ahead += 30 * MINUTE
-      await s.service.tick()
-    }
-    assert.equal(asked.length, 3)
-    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_unreadable', 'signed out'])
+    const gaps = await goOn(s, id, 3)
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_unreadable', 'no access'])
     assert.ok(s.task(id).link, 'the link stays')
+    gaps.push(...(await goOn(s, id, 40)))
+    assert.deepEqual(gaps, [1, 2, 2, ...Array(21).fill(60)])
+    assert.equal(asked.length, 24)
+    assert.deepEqual([last(s.task(id)).code, s.notices], ['claude_checks_over', ['claude_checks_over']])
+  })
+
+  it('is found finished after a long time without access', async () => {
+    const s = await setup({ check: scripted('broken', 'broken', 'broken', 'broken', FINISHED).check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await goOn(s, id, 40)
+    assert.deepEqual([s.task(id).status, s.notices], ['done', ['claude_turn_ended']])
+  })
+
+  it('keeps its slot when one check could not be read, and gives it up after three', async () => {
+    const s = await setup({ check: scripted('broken', WORKING, 'broken').check, options: { maxLive: 1 } })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    const next = await s.send('codex', 'next')
+    const seen: unknown[] = []
+    for (let i = 0; i < 5; i++) {
+      await goOn(s, id, 1)
+      seen.push([s.task(id).status, s.task(next).queued])
+    }
+    assert.deepEqual(seen, [['unknown', true], ['running', true], ['unknown', true], ['unknown', true], ['unknown', false]])
+  })
+
+  it('does not need the person for ever when nobody would see the answer, and keeps the question', async () => {
+    const s = await setup({ check: scripted(ASKING).check, options: { maxLive: 1 } })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    const next = await s.send('codex', 'next')
+    await goOn(s, id, 1)
+    assert.deepEqual([s.task(id).status, s.task(next).queued], ['needs_input', true])
+    await goOn(s, id, 40)
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_checks_over', 'red or blue?'])
+    assert.equal(s.task(next).queued, false)
+    assert.deepEqual(s.notices.slice(0, 2), ['claude_question', 'claude_checks_over'])
+  })
+
+  it('does not need the person for ever either when the automatic checks are turned off', async () => {
+    const { asked, check } = scripted(ASKING)
+    const s = await setup({ check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await goOn(s, id, 1)
+    s.auto.on = false
+    await s.service.tick()
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_checks_off', 'red or blue?'])
+    assert.equal(s.task(id).checks!.nextAt, undefined, 'no next check is shown')
+    await s.service.check(id)
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_question', 'red or blue?'])
+    assert.equal(asked.length, 2)
+  })
+
+  it('is checked again when the automatic checks are turned on', async () => {
+    const { asked, check } = scripted(WORKING)
+    const s = await setup({ check, autoCheck: false })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'unknown')
+    s.auto.on = true
+    s.clock.ahead += 2 * MINUTE
+    await s.service.tick()
+    assert.deepEqual([asked.length, s.task(id).status, s.task(id).checks!.count], [1, 'running', 1])
   })
 
   it('with automatic checks off, is only checked when the person asks, and holds no slot', async () => {
@@ -384,16 +549,6 @@ describe('claude', () => {
     s.auto.on = false
     await s.service.tick()
     assert.equal(s.task(id).status, 'unknown')
-  })
-
-  it('does not count a check that ended with the worker', async () => {
-    const s = await setup({ check: async () => ({ kind: 'stopped' }) })
-    const id = await s.send('claude', 'x')
-    await s.reach(id, 'running')
-    const before = s.task(id)
-    s.clock.ahead += 2 * MINUTE
-    await s.service.tick()
-    assert.deepEqual(s.task(id), before)
   })
 
   it('finds a session again that the person continued in the browser', async () => {
@@ -426,10 +581,11 @@ describe('the Claude check with a CLI', () => {
     assert.ok(Date.now() - started < 10_000)
   })
 
-  it('denies a tool it did not know and tries once more', async () => {
+  it('denies a tool it did not know, tries once more, and remembers it for the next check', async () => {
     const w = prepared({ tools: ['mcp__claude-code-remote__list_events', 'BrandNewTool'] })
-    assert.equal((await runClaudeCheck(cli(w), 'session_A1', w.dir)).kind, 'transcript')
-    assert.deepEqual(w.calls().map((c) => c.tools!.length), [2, 1])
+    const { run } = new ClaudeChecks(TEST_CLIS)
+    for (let i = 0; i < 3; i++) assert.equal((await run(cli(w), 'session_A1', w.dir)).kind, 'transcript')
+    assert.deepEqual(w.calls().map((c) => c.tools!.length), [2, 1, 1, 1])
   })
 
   it('reads nothing when a tool cannot be turned off, or the reader is missing', async () => {

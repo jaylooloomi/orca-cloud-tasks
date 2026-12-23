@@ -81,6 +81,14 @@ describe('the check output', () => {
     it(`is refused with ${what}`, () => assert.equal(read(...lines)?.kind, 'refused'))
   }
 
+  it('says when the CLI has no session reader, and keeps the words of the CLI apart from ours', () => {
+    const code = (...lines: string[]) => { const o = read(...lines); return o?.kind === 'refused' ? [o.code, o.says] : o }
+    assert.deepEqual(code(init(['Read'])), ['claude_no_reader', undefined])
+    assert.deepEqual(code(init(), call(), result('no access', { is_error: true })), [undefined, 'no access'])
+    assert.deepEqual(code(init(), line({ type: 'result', subtype: 'success', result: 'You are signed out' })), [undefined, 'You are signed out'])
+    assert.deepEqual(code('Please sign in'), [undefined, undefined])
+  })
+
   it('reports tools that were offered besides ours, before anything is read', () => {
     assert.deepEqual(read(init([LIST_EVENTS, 'Bash', 'New'])), { kind: 'extra_tools', names: ['Bash', 'New'] })
   })

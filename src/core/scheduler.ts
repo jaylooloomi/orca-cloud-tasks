@@ -1,4 +1,5 @@
 // Concurrency rules as pure functions. The worker decides what to start; this decides whether it may.
+import { MAX_FAILURES } from './schedule'
 import { isLive } from './state'
 import type { TaskRecord } from './types'
 
@@ -11,8 +12,17 @@ export function clampMaxLive(value: unknown): number {
   return Math.min(MAX_MAX_LIVE, Math.max(MIN_MAX_LIVE, value))
 }
 
+/**
+ * Whether a task takes one of the slots: it is live, or its state could not be read once or twice and
+ * is looked at again soon. A task that only hides for a moment must not let another one start.
+ */
+export function holdsSlot({ status, checks }: TaskRecord): boolean {
+  if (isLive(status)) return true
+  return status === 'unknown' && checks?.nextAt !== undefined && checks.failures > 0 && checks.failures < MAX_FAILURES
+}
+
 export function liveCount(tasks: readonly TaskRecord[]): number {
-  return tasks.filter((t) => isLive(t.status)).length
+  return tasks.filter(holdsSlot).length
 }
 
 /** The oldest confirmed task still waiting for a slot, or undefined. */

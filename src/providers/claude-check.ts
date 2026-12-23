@@ -20,7 +20,7 @@ const MAX_OUTPUT = 4 * 1024 * 1024
 const KEEP = [
   'PATH', 'HOME', 'USER', 'LOGNAME', 'USERNAME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA',
   'TEMP', 'TMP', 'TMPDIR', 'SystemRoot', 'windir', 'ComSpec', 'PATHEXT', 'LANG', 'LC_ALL', 'NODE_EXTRA_CA_CERTS',
-  'SSL_CERT_FILE', 'SSL_CERT_DIR', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy'
+  'SSL_CERT_FILE', 'SSL_CERT_DIR'
 ]
 
 export function checkEnv(cli: ClaudeCli, from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -32,6 +32,8 @@ export function checkEnv(cli: ClaudeCli, from: NodeJS.ProcessEnv = process.env):
 
 export class ClaudeChecks {
   private stopped = false
+  /** Tools of a newer CLI that are not on the deny list yet. Kept, so only the first check starts the CLI twice. */
+  private readonly alsoDeny = new Set<string>()
   private readonly running = new Set<(outcome: CheckOutcome) => void>()
 
   constructor(private readonly clis: CliSource) {
@@ -40,11 +42,11 @@ export class ClaudeChecks {
 
   /** One check, repeated once when the CLI offered tools that are not on the deny list yet. */
   readonly run: ClaudeCheck = async (cli, sessionId, cwd) => {
-    const first = await this.once(cli, sessionId, cwd, [])
+    const first = await this.once(cli, sessionId, cwd)
     if (first.kind !== 'extra_tools') return first
-    const second = await this.once(cli, sessionId, cwd, first.names)
+    const second = await this.once(cli, sessionId, cwd)
     if (second.kind !== 'extra_tools') return second
-    return { kind: 'refused', why: `the CLI offers tools that could not be turned off: ${second.names.slice(0, 5).join(', ')}` }
+    return { kind: 'refused', code: 'claude_no_reader', why: `the CLI offers tools that could not be turned off: ${second.names.slice(0, 5).join(', ')}` }
   }
 
   /** For when the worker ends: ends the check in progress and starts no more. */
@@ -53,10 +55,12 @@ export class ClaudeChecks {
     for (const finish of this.running) finish({ kind: 'stopped' })
   }
 
-  private async once(cli: ClaudeCli, sessionId: string, cwd: string, alsoDeny: readonly string[]): Promise<CheckOutcome> {
+  private async once(cli: ClaudeCli, sessionId: string, cwd: string): Promise<CheckOutcome> {
     if (this.stopped) return { kind: 'stopped' }
     assertAllowed(this.clis, cli.args[0] ?? cli.command)
-    return runCli(cli, sessionId, cwd, alsoDeny, this.running)
+    const outcome = await runCli(cli, sessionId, cwd, [...this.alsoDeny], this.running)
+    if (outcome.kind === 'extra_tools') outcome.names.forEach((name) => this.alsoDeny.add(name))
+    return outcome
   }
 }
 
@@ -79,7 +83,7 @@ function runCli(cli: ClaudeCli, sessionId: string, cwd: string, alsoDeny: readon
       child.kill()
       resolve(outcome)
     }
-    const timer = setTimeout(() => finish({ kind: 'refused', why: 'the check took too long' }), TIMEOUT_MS)
+    const timer = setTimeout(() => finish({ kind: 'refused', code: 'claude_check_slow', why: 'the check took too long' }), TIMEOUT_MS)
     running.add(finish)
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
       size += chunk.length
@@ -96,8 +100,8 @@ function runCli(cli: ClaudeCli, sessionId: string, cwd: string, alsoDeny: readon
     })
     child.on('error', (err: NodeJS.ErrnoException) => finish({ kind: 'refused', why: `the Claude CLI could not be started (${err.code})` }))
     child.on('close', (code) => {
-      const words = errors.trim().split('\n')[0]?.slice(0, 200)
-      finish((rest && read(rest)) || { kind: 'refused', why: `the check ended with exit code ${code}${words ? `: ${words}` : ''}` })
+      const says = errors.trim().split('\n')[0]
+      finish((rest && read(rest)) || { kind: 'refused', why: `the check ended with exit code ${code}`, ...(says ? { says } : {}) })
     })
   })
 }

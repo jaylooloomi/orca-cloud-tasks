@@ -88,7 +88,7 @@
       {
         "key": "claudeAutoCheck",
         "title": "Check Claude sessions automatically",
-        "description": "Each check starts the Claude CLI once with a small model and uses a little of your quota: first after 1 minute, then with growing gaps up to 10 minutes, at most 24 times per task. When off, press \"Check now\".",
+        "description": "Each check starts the Claude CLI with a small model and uses a little of your quota: first after 1 minute, then with growing gaps, at most 24 times per task. \"Check now\" is one more check each time. When off, only \"Check now\" looks.",
         "type": "boolean",
         "default": true
       },

@@ -2,10 +2,11 @@
 // What the session does after that is read with the CLI's own session reader (claude-check.ts).
 import { isSessionId } from '../core/claude-stream'
 import { decideClaude, readTranscript, type ClaudeReading } from '../core/claude-transcript'
-import { LaunchError, type Observation, type OpenResult, type Provider } from '../core/provider'
-import { delayAfter, MAX_CHECKS, MAX_FAILURES } from '../core/schedule'
+import { LaunchError, type LookOptions, type Observation, type OpenResult, type Provider } from '../core/provider'
+import { delayAfter, isDue, MAX_CHECKS } from '../core/schedule'
+import { holdsSlot } from '../core/scheduler'
 import { asksPerson, claudeSession, lastWords } from '../core/screen'
-import type { TaskRecord } from '../core/types'
+import type { ClaudeChecksMade, TaskRecord } from '../core/types'
 import type { ClaudeCheck } from './claude-check'
 import { isFolder, readRun, type RunFolders } from './runs'
 import { openTerminal, screenOf, type TerminalPort } from './terminal'
@@ -14,9 +15,11 @@ import { isLate, neverPickedUp } from './waiting'
 export interface ClaudeOptions {
   runs: RunFolders
   port: TerminalPort
-  /** The person's setting: check finished or not without being asked. Each check uses some quota. */
+  /** The person's settings allow checks without being asked. Each one uses some quota. */
   autoCheck: () => boolean | Promise<boolean>
   check: ClaudeCheck
+  /** Gets the reason, in our words, when a session could not be read. */
+  log?: (text: string) => void
   platform?: NodeJS.Platform
   now?: () => number
 }
@@ -30,6 +33,8 @@ export class ClaudeProvider implements Provider {
   readonly supportsFollowUp = false
   private readonly now: () => number
   private queue: Promise<unknown> = Promise.resolve()
+  /** What this worker knows of each task's checks. A stored record that goes back must not bring checks back. */
+  private readonly spent = new Map<string, ClaudeChecksMade>()
 
   constructor(private readonly options: ClaudeOptions) {
     this.now = options.now ?? Date.now
@@ -51,11 +56,17 @@ export class ClaudeProvider implements Provider {
   }
 
   withdraw(task: TaskRecord): boolean {
+    this.spent.delete(task.id)
     return this.options.runs.withdraw(task.runDir)
   }
 
-  async observe(task: TaskRecord, { manual }: { manual: boolean }): Promise<Observation | undefined> {
-    return task.cloudId === undefined ? this.observeStart(task) : this.observeSession(task, task.cloudId, manual)
+  async observe(task: TaskRecord, look: LookOptions): Promise<Observation | undefined> {
+    return task.cloudId === undefined ? this.observeStart(task) : this.observeSession(task, task.cloudId, look)
+  }
+
+  /** While another check is planned, which can take longer than unknown tasks are looked at. */
+  watches(task: TaskRecord): boolean {
+    return task.checks?.nextAt !== undefined && !turnEnded(task)
   }
 
   /** From the terminal: was a session created? */
@@ -90,32 +101,47 @@ export class ClaudeProvider implements Provider {
   }
 
   /** From the session's transcript, when a check is due or the person asked for one. */
-  private async observeSession(task: TaskRecord, sessionId: string, manual: boolean): Promise<Observation | undefined> {
+  private async observeSession(task: TaskRecord, sessionId: string, { manual, save }: LookOptions): Promise<Observation | undefined> {
     const checks = task.checks ?? { count: 0, failures: 0 }
+    const spent = this.spent.get(task.id)
+    const made = Math.max(checks.count, spent?.count ?? 0)
     const auto = await this.options.autoCheck()
     if (!manual) {
-      // Nobody would look again, so `running` must not stay.
-      if (!auto) return task.status === 'running' ? { status: 'unknown', code: 'claude_checks_off' } : undefined
-      if (checks.nextAt === undefined || checks.nextAt > this.now()) return undefined
+      if (turnEnded(task)) return undefined
+      if (!auto || made >= MAX_CHECKS) return notLookedAtAgain(task, { ...checks, count: made }, auto)
+      const now = this.now()
+      if (!isDue(checks.nextAt ?? now, now) || !isDue(spent?.nextAt ?? now, now)) return undefined
     }
-    const reading = await this.read(task, sessionId)
-    if (!reading) return undefined
-    const seen = decideClaude(reading)
-    const now = this.now()
-    // A check by hand starts the automatic ones again after they have stopped.
-    const fresh = manual && checks.nextAt === undefined
-    const count = fresh ? 1 : checks.count + 1
-    const failures = reading.state === 'unreadable' ? (fresh ? 1 : checks.failures + 1) : 0
-    const over = reading.state === 'turn_ended' || reading.state === 'stopped'
-    const again = auto && !over && count < MAX_CHECKS && failures < MAX_FAILURES
-    const patch = {
-      ...seen.patch,
-      checks: { count, failures, lastAt: now, ...(again ? { nextAt: now + delayAfter(count) } : {}) }
-    }
-    if (reading.state === 'working' && !again) {
-      return { status: 'unknown', code: auto ? 'claude_checks_over' : 'claude_working', patch }
-    }
-    return { ...seen, patch }
+    return this.oneAtATime(async () => {
+      const count = made + (manual ? 0 : 1)
+      const next = (failures: number): number | undefined =>
+        auto && count < MAX_CHECKS ? this.now() + delayAfter(count, failures) : undefined
+      // Saved before the quota is used, so a check counts whatever happens during it. Not saved, not checked.
+      const reserved = { count, failures: checks.failures, lastAt: this.now(), nextAt: turnEnded(task) ? undefined : next(checks.failures) }
+      await save({ checks: reserved })
+      this.spent.set(task.id, reserved)
+
+      const reading = await this.read(task, sessionId)
+      if (!reading) return undefined
+      const unread = reading.state === 'unreadable'
+      if (unread) this.options.log?.(`a Claude session could not be read: ${reading.why}`)
+      const seen = decideClaude(reading)
+      const failures = unread && auto ? checks.failures + 1 : 0
+      const over = unread ? turnEnded(task) : seen.status === 'done' || seen.status === 'failed' || seen.code === 'claude_turn_error'
+      const nextAt = over ? undefined : next(failures)
+      const patch = { ...seen.patch, checks: { ...reserved, failures, nextAt } }
+      this.spent.set(task.id, patch.checks)
+      if (over || nextAt !== undefined) return { ...seen, patch }
+      // Nobody looks again by itself. The person who asked is told what was seen, anybody else that it ends here.
+      return { ...seen, status: 'unknown', ...(manual ? {} : { code: 'claude_checks_over' }), patch }
+    })
+  }
+
+  /** Every check starts a whole CLI. */
+  private oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.queue.then(work)
+    this.queue = turn.catch(() => undefined)
+    return turn
   }
 
   /** Undefined when the worker ended during the check. */
@@ -124,18 +150,38 @@ export class ClaudeProvider implements Provider {
     if (!isSessionId(sessionId)) return unreadable('the session id has an unexpected shape')
     const cli = readRun(task.runDir, this.now()).launcher
     if (!cli) return unreadable('it is not known which Claude CLI started this task')
-    const cwd = this.options.runs.ensureNeutral()
-    // One at a time: every check starts a whole CLI.
-    const turn = this.queue.then(() => this.options.check(cli, sessionId, cwd))
-    this.queue = turn.catch(() => undefined)
-    const outcome = await turn
-    if (outcome.kind === 'stopped') return undefined
-    if (outcome.kind === 'transcript') return readTranscript(outcome.text)
-    return unreadable(outcome.kind === 'refused' ? outcome.why : 'the CLI offers tools that could not be turned off')
+    const outcome = await this.options.check(cli, sessionId, this.options.runs.ensureNeutral())
+    switch (outcome.kind) {
+      case 'transcript':
+        return readTranscript(outcome.text)
+      case 'refused':
+        return { state: 'unreadable', why: outcome.why, code: outcome.code, says: outcome.says }
+      case 'extra_tools':
+        return unreadable('the CLI offers tools that could not be turned off')
+      case 'stopped':
+        return undefined
+    }
   }
 
   async open(task: TaskRecord): Promise<{ result: OpenResult }> {
     const shown = task.terminalId !== undefined && (await this.options.port.focus(task.terminalId))
     return { result: shown ? 'focused' : 'nothing' }
+  }
+}
+
+/** Nothing to look for any more, unless the person goes on in the browser: then they can ask for a check. */
+function turnEnded(task: TaskRecord): boolean {
+  return task.status === 'done' || task.status === 'failed' || task.evidence.at(-1)?.code === 'claude_turn_error'
+}
+
+/** No automatic check comes any more, so a status that takes a slot must not stay. An open question is kept. */
+function notLookedAtAgain(task: TaskRecord, checks: ClaudeChecksMade, auto: boolean): Observation | undefined {
+  if (!holdsSlot(task)) return undefined
+  const last = task.evidence.at(-1)
+  return {
+    status: 'unknown',
+    code: auto ? 'claude_checks_over' : 'claude_checks_off',
+    ...(last?.code === 'claude_question' ? { detail: last.detail } : {}),
+    patch: { checks: { ...checks, failures: 0, nextAt: undefined } }
   }
 }

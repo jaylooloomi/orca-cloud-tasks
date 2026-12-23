@@ -5,6 +5,8 @@
 // that look simpler (--tools, --strict-mcp-config, --restricted) also remove this tool (measured with
 // 2.1.357), so the check denies every other tool by name and refuses to go on if init lists any more.
 
+import type { ReasonCode } from './types'
+
 export const LIST_EVENTS = 'mcp__claude-code-remote__list_events'
 export const CHECK_ROWS = 20
 
@@ -50,7 +52,8 @@ export type CheckOutcome =
   | { kind: 'transcript'; text: string }
   /** Tools besides ours were offered; the check can be repeated with these denied too. */
   | { kind: 'extra_tools'; names: string[] }
-  | { kind: 'refused'; why: string }
+  /** Nothing was read. `why` is for the log; `says` is what the CLI printed, for the person. */
+  | { kind: 'refused'; why: string; code?: ReasonCode; says?: string }
   /** The worker ended during the check. That says nothing about the session. */
   | { kind: 'stopped' }
 
@@ -70,14 +73,14 @@ export function createCheckReader(sessionId: string): (line: string) => CheckOut
     if (e.type === 'system' && e.subtype === 'init') {
       const tools = Array.isArray(e.tools) ? e.tools.map(String) : []
       if (!tools.includes(LIST_EVENTS)) {
-        return { kind: 'refused', why: 'this Claude CLI does not offer the session reader (signed out, or another version)' }
+        return { kind: 'refused', code: 'claude_no_reader', why: 'this Claude CLI does not offer the session reader' }
       }
       const extra = tools.filter((t) => t !== LIST_EVENTS)
       if (extra.length > 0) return { kind: 'extra_tools', names: extra }
       ready = true
       return undefined
     }
-    if (e.type === 'result') return { kind: 'refused', why: `the check ended early${detailOf(e)}` }
+    if (e.type === 'result') return { kind: 'refused', why: `the check ended early (${String(e.subtype)})`, ...wordsOf(e.result) }
     if (e.type !== 'assistant' && e.type !== 'user') return undefined
     const content = (e.message as { content?: unknown } | undefined)?.content
     for (const b of (Array.isArray(content) ? content : []) as Array<Record<string, unknown>>) {
@@ -88,7 +91,7 @@ export function createCheckReader(sessionId: string): (line: string) => CheckOut
       } else if (b?.type === 'tool_result') {
         if (callId === undefined || b.tool_use_id !== callId) return { kind: 'refused', why: 'an unexpected tool result' }
         const text = resultText(b.content)
-        if (b.is_error === true) return { kind: 'refused', why: `the session could not be read: ${text ?? ''}` }
+        if (b.is_error === true) return { kind: 'refused', why: 'the session reader answered with an error', ...wordsOf(text) }
         return text === undefined ? { kind: 'refused', why: 'an empty tool result' } : { kind: 'transcript', text }
       }
     }
@@ -111,7 +114,6 @@ function resultText(content: unknown): string | undefined {
   return only?.type === 'text' && typeof only.text === 'string' ? only.text : undefined
 }
 
-function detailOf(result: Record<string, unknown>): string {
-  const text = typeof result.result === 'string' ? result.result : String(result.subtype ?? '')
-  return text ? `: ${text.slice(0, 200)}` : ''
+function wordsOf(text: unknown): { says?: string } {
+  return typeof text === 'string' && text.trim() ? { says: text.trim() } : {}
 }

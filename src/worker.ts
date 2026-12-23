@@ -58,7 +58,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       environment: environment === '' ? undefined : isSafeCloudId(environment) ? environment : INVALID_ENVIRONMENT
     }
   }
-  const autoCheck = async (): Promise<boolean> => (await orca.settings.get('claudeAutoCheck')) !== false
+  /** A service that is turned off uses no quota either. */
+  const autoCheck = async (): Promise<boolean> => {
+    const s = await orca.settings.get()
+    return s.claudeAutoCheck !== false && s.claudeEnabled !== false
+  }
   let lang: Lang = 'en'
   const clis = cliSource()
   const runs = new RunFolders(join(homedir(), '.orca-cloud-tasks'), clis)
@@ -68,7 +72,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     store,
     providers: {
       codex: new CodexProvider({ runs }),
-      claude: new ClaudeProvider({ runs, port, autoCheck, check: claudeChecks.run }),
+      claude: new ClaudeProvider({ runs, port, autoCheck, check: claudeChecks.run, log: (line) => orca.log(line) }),
       antigravity: new AntigravityProvider({ runs, port })
     },
     options,
