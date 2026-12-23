@@ -30,11 +30,13 @@ const roles = {
       )
       // As the real one does in a folder that it does not trust, for a new task and for a follow-up.
       if (!args.includes('--skip-git-repo-check')) return fail('Error: Not inside a trusted directory and --skip-git-repo-check was not specified.', 126)
-      if (mode === 'no-thread') return fail('auth required: sign in to continue', 1)
+      if (mode === 'signed-out') return fail('Not logged in. Run `codex login` or set CODEX_API_KEY.', 1)
+      if (mode === 'no-thread') return fail('stream disconnected before completion', 1)
       if (mode === 'killed') process.exit(0xc000013a) // What Windows reports after its console was closed.
       if (mode === 'window') spawnSync(process.env.WINDOW_PROBE, ['--window'])
       if (mode === 'outcome-unknown') return fail('mutation outcome unknown; do not automatically retry', 126)
       if (mode === 'noisy') print('this is not json', { type: 'unknown.event' })
+      if (mode === 'silent') return when('go', () => { print(started); finish() })
       print(started, { type: 'turn.started' })
       if (mode === 'crash') return void (process.exitCode = 1)
       if (mode === 'long') for (let i = 0; i < 1100; i++) print({ type: 'item.completed', item: { type: 'command_execution', aggregated_output: 'x'.repeat(4000) } })
@@ -47,7 +49,10 @@ const roles = {
     const check = args.indexOf('-p')
     if (check < 0) {
       log({ configDir: process.env.CLAUDE_CONFIG_DIR })
-      if (mode === 'no-session') return fail('Error: no network', 1)
+      if (mode === 'no-session') return fail(setting.says || 'Error: no network', 1)
+      if (mode === 'silent') return when('go', session)
+      // Recorded from a profile that had not been set up yet.
+      if (mode === 'first-run') { print("Let's get started.", 'Choose the text style that looks best with your terminal', 'To change this later, run /theme', '❯ ✔ Dark mode'); return when('go', session) }
       if (mode === 'trust') { print('Trust this folder?', ' ❯ No, exit', '   Yes, I trust this folder'); return when('go', session) }
       return session()
     }
@@ -65,7 +70,8 @@ const roles = {
   agy() {
     const settings = JSON.parse(fs.readFileSync(args[args.indexOf('--settings') + 1], 'utf8'))
     fs.writeFileSync(file('agy-settings.json'), JSON.stringify(settings))
-    log({}) // Last: a test may read the settings as soon as it sees this line.
+    log({ osc7501: process.env.AGY_CLI_OSC7501 }) // Last: a test may read the settings as soon as it sees this line.
+    if (mode === 'silent') return when('quit', () => process.exit(0))
     const rule = '─'.repeat(40)
     const report = (agent_state, conversation_id = '', more = {}) =>
       spawnSync(settings.statusLine.command, {

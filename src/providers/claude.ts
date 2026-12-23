@@ -4,12 +4,12 @@ import { isSessionId } from '../core/claude-stream'
 import { decideClaude, readTranscript, type ClaudeReading } from '../core/claude-transcript'
 import { LaunchError, type Observation, type OpenResult, type Provider } from '../core/provider'
 import { delayAfter, MAX_CHECKS, MAX_FAILURES } from '../core/schedule'
-import { asksPerson, claudeSession, lastWords } from '../core/screen'
+import { claudeSession, lastWords } from '../core/screen'
 import type { TaskRecord } from '../core/types'
 import type { ClaudeCheck } from './claude-check'
 import { isFolder, readRun, type RunFolders } from './runs'
 import { openTerminal, screenOf, type TerminalPort } from './terminal'
-import { neverPickedUp } from './waiting'
+import { neverPickedUp, waitsInTerminal } from './waiting'
 
 export interface ClaudeOptions {
   runs: RunFolders
@@ -80,10 +80,7 @@ export class ClaudeProvider implements Provider {
       }
     }
     const endedAt = run.exit?.at ?? run.goneAt
-    if (endedAt === undefined) {
-      const asks = asksPerson(rows)
-      return asks === undefined ? undefined : { status: 'needs_input', code: 'terminal_asks', detail: asks }
-    }
+    if (endedAt === undefined) return waitsInTerminal(task, rows, now)
     if (now - endedAt < SCREEN_LAG_MS) return undefined
     return { status: 'unknown', code: 'cli_no_session', detail: lastWords(rows) }
   }

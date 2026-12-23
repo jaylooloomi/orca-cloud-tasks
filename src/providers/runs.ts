@@ -11,12 +11,12 @@ import {
   readdirSync,
   readFileSync,
   readSync,
-  rmSync,
+  rmdirSync,
   statSync,
   unlinkSync,
   writeFileSync
 } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, win32 } from 'node:path'
 import type { AgyState } from '../core/agy-state'
 import { LaunchError } from '../core/provider'
 import { REASONS, type ReasonCode } from '../core/types'
@@ -30,6 +30,8 @@ export interface RunSpec {
   /** How the CLI gets the text: on stdin, as `<prefix><text>` in one argument, or not at all. */
   prompt: 'stdin' | 'argument' | 'none'
   prefix?: string
+  /** Added to the environment of the CLI. */
+  env?: Record<string, string>
   cwd: string
 }
 
@@ -132,13 +134,22 @@ export class RunFolders {
       try {
         // A link is never followed.
         if (!lstatSync(dir).isDirectory() || readRun(dir, Date.now()).alive) clean = false
-        else rmSync(dir, { recursive: true, force: true, maxRetries: 2 })
+        else deleteFolder(dir)
       } catch {
         clean = false
       }
     }
     return clean
   }
+}
+
+/**
+ * Deletes a run folder, which holds files only. Not with rmSync: for a path with letters like é or 王,
+ * Node 24.13 on Windows deletes nothing and says nothing, or it ends the whole process.
+ */
+function deleteFolder(dir: string): void {
+  for (const name of readdirSync(dir)) unlinkSync(join(dir, name))
+  rmdirSync(dir)
 }
 
 /** Reads what the launcher and the status recorder wrote. A line that is cut short is skipped. */
@@ -208,20 +219,37 @@ export function readEnds(file: string, headBytes: number, tailBytes: number): { 
   }
 }
 
-/** The one line a terminal runs. It holds the launcher's path and nothing else. */
+/**
+ * The one line a terminal runs. It holds the launcher's path and nothing else.
+ *
+ * A terminal starts in the project, and on Windows a plain `node` could run a file that lies there:
+ * cmd.exe looks in the current folder first, and so does a version manager that starts Node through
+ * cmd.exe, even when it is called by its full path (Volta; measured). So the line goes to the launcher's
+ * own folder before it starts Node. PowerShell does that, because it is the one program that
+ * PowerShell, cmd.exe and Git Bash all start by the same full path: there is never a space in it.
+ */
 export function terminalCommand(script: string, platform: NodeJS.Platform = process.platform): string {
-  return `node ${quotePath(script, platform)}`
+  if (platform !== 'win32') return `node ${quotePath(script, platform)}`
+  refuseUnsafe(script, platform)
+  const literal = (path: string): string => `'${path.replace(/\\/g, '/').replace(/'/g, "''")}'`
+  const root = /^[A-Za-z]:\\[\w.-]+$/.exec(process.env.SystemRoot ?? '')?.[0] ?? 'C:\\Windows'
+  const powershell = `${root.replace('\\', '/')}/System32/WindowsPowerShell/v1.0/powershell.exe`
+  return `${powershell} -NoProfile -Command "Set-Location -LiteralPath ${literal(win32.dirname(script))} -ErrorAction Stop; node ${literal(script)}"`
 }
 
-/**
- * Quotes a path so that it means the same in every shell Orca may use. On Windows that is double
- * quotes and forward slashes (PowerShell, cmd.exe, Git Bash); a path that one of them would still
- * interpret is refused.
- */
+/** Quotes a path for a command that a CLI runs for us, in the same way for every shell it may use. */
 export function quotePath(path: string, platform: NodeJS.Platform = process.platform): string {
-  const unsafe = platform === 'win32' ? /["`$%&^|<>!;\r\n\0]/ : /[\r\n\0]/
-  if (unsafe.test(path)) throw new LaunchError({ code: 'unsafe_path', detail: path })
+  refuseUnsafe(path, platform)
   return platform === 'win32' ? `"${path.replace(/\\/g, '/')}"` : `'${path.replace(/'/g, `'\\''`)}'`
+}
+
+/** Refuses what a shell would interpret inside quotes. PowerShell ends a string at curly quotes too. */
+function refuseUnsafe(path: string, platform: NodeJS.Platform): void {
+  const found = (platform === 'win32' ? /["`$%&^|<>!;\u2018-\u201e\r\n\0]/ : /[\r\n\0]/).exec(path)?.[0]
+  if (found === undefined) return
+  const code = `U+${found.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`
+  // Only the character: the path holds the person's name.
+  throw new LaunchError({ code: 'unsafe_path', detail: found < ' ' ? code : `${found} (${code})` })
 }
 
 export function isFolder(path: string): boolean {

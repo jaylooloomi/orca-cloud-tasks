@@ -141,20 +141,21 @@ function main() {
   fs.writeFileSync(file('alive'), '', { mode: 0o600 })
   setInterval(() => { try { const now = new Date(); fs.utimesSync(file('alive'), now, now) } catch {} }, 10000).unref()
 
+  // cmd.exe looks for a command in the current folder first, and that is a project: what lies there must
+  // not run. A CLI, or the shim it is started through, can look for other programs with cmd.exe.
+  const env = { ...process.env, ...spec.env, ...(WINDOWS ? { NoDefaultCurrentDirectoryInExePath: '1' } : {}) }
   let child
   if (spec.prompt === 'stdin') {
     const stdio = [fs.openSync(file('prompt.txt'), 'r'), fs.openSync(file('out.jsonl'), 'a', 0o600), fs.openSync(file('err.txt'), 'a', 0o600)]
-    // cmd.exe looks for a command in the current folder first, and that is a project: what lies there must
-    // not run. So the shim gets its full path, and whatever the shim starts is not looked for there.
     child = viaShell
-      ? spawn(['"' + cli.detail + '"', ...spec.args].join(' '), { cwd: spec.cwd, stdio, shell: true, windowsHide: true, env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } })
-      : spawn(cli.command, [...cli.args, ...spec.args], { cwd: spec.cwd, stdio, windowsHide: true })
+      ? spawn(['"' + cli.detail + '"', ...spec.args].join(' '), { cwd: spec.cwd, env, stdio, shell: true, windowsHide: true })
+      : spawn(cli.command, [...cli.args, ...spec.args], { cwd: spec.cwd, env, stdio, windowsHide: true })
   } else {
     const args = [...cli.args, ...spec.args]
     // One argument, as in --cloud=<text>: text that starts with a dash cannot become an option.
     if (spec.prompt === 'argument') args.push(spec.prefix + prompt)
     drop()
-    child = spawn(cli.command, args, { cwd: spec.cwd, stdio: 'inherit' })
+    child = spawn(cli.command, args, { cwd: spec.cwd, env, stdio: 'inherit' })
   }
   child.on('spawn', () => note('spawned', { pid: child.pid }))
   child.on('error', (err) => notStarted(spec.cli, err))

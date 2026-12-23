@@ -6,13 +6,18 @@
 import { join } from 'node:path'
 import { decideAntigravity } from '../core/agy-state'
 import type { Observation, OpenResult, Provider } from '../core/provider'
-import { agyQuestion, agyReply, agyResumeId, asksPerson } from '../core/screen'
+import { agyQuestion, agyReply, agyResumeId } from '../core/screen'
 import type { TaskRecord } from '../core/types'
 import { quotePath, readRun, type RunFolders, type RunSpec } from './runs'
 import { STATUSLINE_SCRIPT } from './scripts'
 import { openTerminal, screenOf, type TerminalPort } from './terminal'
-import { neverPickedUp } from './waiting'
+import { neverPickedUp, waitsInTerminal } from './waiting'
 
+/**
+ * Turns off a question that the CLI asks the terminal when it starts. The answer can arrive in pieces, and
+ * then a part of it lies in the input box, in front of what the person types (seen live).
+ */
+const QUIET_START = { AGY_CLI_OSC7501: 'off' }
 /** How long after its exit a finished task's terminal is still read for the id. */
 const EXIT_WATCH_MS = 120_000
 
@@ -52,7 +57,7 @@ export class AntigravityProvider implements Provider {
     const resume = how.prompt === 'none' && task.cloudId ? [`--conversation=${task.cloudId}`] : []
     const script = runs.create(
       dir,
-      { cli: 'agy', args: ['--remote-agent', '--settings', join(dir, 'settings.json'), ...resume], cwd: neutral, ...how },
+      { cli: 'agy', args: ['--remote-agent', '--settings', join(dir, 'settings.json'), ...resume], env: QUIET_START, cwd: neutral, ...how },
       prompt,
       { 'statusline.cjs': STATUSLINE_SCRIPT, 'settings.json': JSON.stringify(settings) }
     )
@@ -84,11 +89,7 @@ export class AntigravityProvider implements Provider {
     const cloudId = endedAt !== undefined ? agyResumeId(rows) : undefined
     const found = cloudId !== undefined && cloudId !== task.cloudId ? { cloudId } : undefined
     if (seen) return found ? { ...seen, patch: { ...seen.patch, ...found } } : seen
-    if (run.states.every((s) => s.conversation === undefined)) {
-      const asks = asksPerson(rows)
-      if (asks !== undefined) return { status: 'needs_input', code: 'terminal_asks', detail: asks }
-    }
-    return undefined
+    return run.states.every((s) => s.conversation === undefined) ? waitsInTerminal(task, rows, now) : undefined
   }
 
   /** The person can go on in the terminal after a turn has ended, and its exit prints the id. */

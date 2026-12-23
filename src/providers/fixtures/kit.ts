@@ -9,10 +9,10 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
-  rmSync,
   symlinkSync,
   writeFileSync
 } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after } from 'node:test'
@@ -30,13 +30,7 @@ const terminals: FakeTerminals[] = []
 after(async () => {
   for (const t of terminals) t.endAll()
   // Windows keeps the folder of a process for a moment after its end.
-  for (let i = 0; i < 30 && existsSync(ROOT); i++) {
-    try {
-      rmSync(ROOT, { recursive: true, force: true })
-    } catch {
-      await new Promise((r) => setTimeout(r, 100))
-    }
-  }
+  await rm(ROOT, { recursive: true, force: true, maxRetries: 10 })
 })
 
 export function tempDir(name = 'dir-'): string {
@@ -46,7 +40,7 @@ export function tempDir(name = 'dir-'): string {
 let nodeDir: string | undefined
 
 /** A folder with Node and nothing else. The folder of the real one can also hold real vendor CLIs. */
-function nodeOnly(): string {
+export function nodeOnly(): string {
   if (nodeDir) return nodeDir
   nodeDir = tempDir('node-')
   const node = join(nodeDir, WINDOWS ? 'node.exe' : 'node')
@@ -70,6 +64,7 @@ export interface Call {
   env?: string[]
   configDir?: string
   tools?: string[]
+  osc7501?: string
 }
 
 export interface World {
@@ -88,13 +83,31 @@ export interface World {
 const CSC = join(process.env.SystemRoot ?? '', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
 export const CAN_COMPILE = WINDOWS && existsSync(CSC)
 
-/** A folder whose node.exe starts the real Node through cmd.exe, as a version manager may do. */
+let shimDir: string | undefined
+
+/** A folder whose node.exe starts another program through cmd.exe, as a version manager may do. */
 export function nodeShim(): string {
+  if (shimDir) return shimDir
   const dir = tempDir('shim-')
   const source = fileURLToPath(new URL('./node-shim.cs', import.meta.url))
   const r = spawnSync(CSC, ['/nologo', `/out:${join(dir, 'node.exe')}`, source], { encoding: 'utf8', windowsHide: true })
   if (r.status !== 0) throw new Error(`could not compile node-shim.cs: ${r.stdout}${r.stderr}`)
-  return dir
+  return (shimDir = dir)
+}
+
+/** Puts that "node" on PATH. Returns the file in which it notes whether its console could be seen. */
+export function versionManager(w: World, more: NodeJS.ProcessEnv = {}): string {
+  const log = join(w.dir, 'windows.txt')
+  const PATH = [w.bin, nodeShim(), join(process.env.SystemRoot!, 'System32')].join(';')
+  Object.assign(w.env, { PATH, STARTS: process.execPath, WINDOW_PROBE: join(nodeShim(), 'node.exe'), WINDOW_LOG: log, ...more })
+  return log
+}
+
+/** Files that cmd.exe would run instead of a program on PATH, because it looks in the current folder first. */
+export function plant(project: string, ...names: string[]): { ran(): string[] } {
+  const log = join(project, 'planted.txt')
+  for (const name of names) for (const ext of ['.cmd', '.bat']) writeFileSync(join(project, name + ext), '@echo %~n0>>"%~dp0planted.txt"\r\n')
+  return { ran: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split(/\r?\n/) : []) }
 }
 
 /** The npm shim, as cmd-shim writes it. */
@@ -119,9 +132,9 @@ export function world(clis: readonly string[] = ['codex', 'claude', 'agy']): Wor
   const others = [nodeOnly(), ...(WINDOWS ? [join(process.env.SystemRoot!, 'System32')] : ['/usr/bin', '/bin'])]
   const path = [bin, ...others].join(delimiter)
   const env: NodeJS.ProcessEnv = { FAKE_DIR: dir, CLAUDE_CONFIG_DIR: join(dir, 'claude-profile'), EXTRA_SECRET: 'must not be passed on' }
-  // Not passed on: NoDefaultCurrentDirectoryInExePath, which some coding agents set. It hides what
-  // cmd.exe does everywhere else.
-  for (const [k, v] of Object.entries(process.env)) if (!/^(path|claude.*|fake_.*|nodefault.*)$/i.test(k)) env[k] = v
+  // Not passed on: NoDefaultCurrentDirectoryInExePath, which some coding agents set and which hides what
+  // cmd.exe does everywhere else, and the folder for CLIs that `npm run verify` sets for Orca.
+  for (const [k, v] of Object.entries(process.env)) if (!/^(path|claude.*|cloud_tasks_.*|fake_.*|nodefault.*)$/i.test(k)) env[k] = v
   env.PATH = path
   const w: World = {
     dir,
@@ -182,10 +195,10 @@ export class FakeTerminals implements TerminalPort {
   /** Runs the terminal's command (again). */
   run(index: number): ChildProcess {
     const terminal = this.opened[index]!
-    const script = /^node (?:"([^"]+)"|'([^']+)')$/.exec(terminal.command)
+    const script = /; node '((?:[^']|'')+)'"$|^node '([^']+)'$/.exec(terminal.command)
     if (!script) throw new Error(`unexpected command: ${terminal.command}`)
     // Outside Windows a terminal is a process group of its own, which is hung up as a whole.
-    const child = spawn(process.execPath, [(script[1] ?? script[2])!], { env: this.env, stdio: ['ignore', 'pipe', 'pipe'], detached: !WINDOWS })
+    const child = spawn(process.execPath, [script[1]?.replace(/''/g, "'") ?? script[2]!], { env: this.env, stdio: ['ignore', 'pipe', 'pipe'], detached: !WINDOWS })
     terminal.child = child
     let text = ''
     const add = (d: string): void => {
@@ -221,6 +234,12 @@ export class FakeTerminals implements TerminalPort {
       // Nothing runs in it any more.
     }
   }
+}
+
+/** Waits for the end of a process. A test that waits without a limit hangs instead of failing. */
+export async function ended(child: ChildProcess): Promise<number | null> {
+  await until(() => child.exitCode !== null || child.signalCode !== null, 'the end of a process')
+  return child.exitCode
 }
 
 export async function until(check: () => boolean | Promise<boolean>, what: string, ms = 15000): Promise<void> {

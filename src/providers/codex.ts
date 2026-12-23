@@ -7,7 +7,7 @@ import { decideCodex, isSafeCloudId, parseCodexJsonl } from '../core/codex-jsonl
 import { LaunchError, type Observation, type Provider } from '../core/provider'
 import type { TaskRecord } from '../core/types'
 import { isFolder, readEnds, readRun, type RunFolders } from './runs'
-import { neverPickedUp } from './waiting'
+import { isLate, neverPickedUp } from './waiting'
 
 /**
  * Without it Codex refuses folders that it does not trust, for a new task and for a follow-up (seen
@@ -75,17 +75,20 @@ export class CodexProvider implements Provider {
   }
 
   async observe(task: TaskRecord): Promise<Observation | undefined> {
-    const run = readRun(task.runDir, this.now())
+    const now = this.now()
+    const run = readRun(task.runDir, now)
     if (run.notStarted) return { status: 'failed', ...run.notStarted }
-    if (!run.launcher) return neverPickedUp(task, run, this.now(), () => this.withdraw(task))
+    if (!run.launcher) return neverPickedUp(task, run, now, () => this.withdraw(task))
     const output = readEnds(join(task.runDir!, 'out.jsonl'), HEAD_BYTES, TAIL_BYTES)
     const errors = readEnds(join(task.runDir!, 'err.txt'), 2048, 2048)
-    return decideCodex({
+    const seen = decideCodex({
       parsed: parseCodexJsonl(output.head, output.tail),
       alive: run.alive,
       exit: run.exit,
       stderr: errors.head + errors.tail,
       knownId: task.cloudId
     })
+    // Codex runs and names no cloud task: it must not hold a slot as "starting" for good.
+    return seen ?? (isLate(task, now) ? { status: 'unknown', code: 'launch_unclear' } : undefined)
   }
 }

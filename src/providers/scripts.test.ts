@@ -1,15 +1,16 @@
 // The generated scripts, run as files with fake CLIs. Nothing here needs a network or an account.
 import assert from 'node:assert/strict'
-import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
+import { LaunchError } from '../core/provider'
 import { ClaudeChecks } from './claude-check'
 import type { CliSource } from './clis'
 import { startArgs } from './codex'
-import { FakeTerminals, forwarded, npmShim, tempDir, TEST_CLIS, until, WINDOWS, world, type World } from './fixtures/kit'
+import { CAN_COMPILE, ended, FakeTerminals, forwarded, nodeOnly, nodeShim, npmShim, plant, tempDir, TEST_CLIS, until, versionManager, WINDOWS, world, type World } from './fixtures/kit'
 import type { Racer } from './fixtures/race'
 import { quotePath, readRun, RunFolders, terminalCommand, type RunSpec } from './runs'
 import { STATUSLINE_SCRIPT } from './scripts'
@@ -23,7 +24,7 @@ function prepare(prompt: string | undefined, spec: Partial<RunSpec> = {}, base =
   return { runs, dir, script, view: () => readRun(dir, Date.now()) }
 }
 const start = (script: string, w: World, env: NodeJS.ProcessEnv = w.env): SpawnSyncReturns<string> =>
-  spawnSync(process.execPath, [script], { env, encoding: 'utf8' })
+  spawnSync(process.execPath, [script], { env, encoding: 'utf8', timeout: 30_000 })
 
 describe('the launcher', () => {
   it('hands the text over as one argument, character for character', () => {
@@ -52,7 +53,7 @@ describe('the launcher', () => {
     const w = world()
     const { script, view } = prepare('once')
     const runs = await Promise.all(
-      Array.from({ length: 4 }, () => new Promise((r) => spawn(process.execPath, [script], { env: w.env, stdio: 'ignore' }).on('exit', r)))
+      Array.from({ length: 4 }, () => ended(spawn(process.execPath, [script], { env: w.env, stdio: 'ignore' })))
     )
     assert.deepEqual(runs.sort(), [0, 3, 3, 3])
     const again = start(script, w)
@@ -214,35 +215,84 @@ describe('finding the CLI on Windows', { skip: WINDOWS ? false : 'Windows only' 
     const w = world()
     forwarded(w, 'codex')
     const project = tempDir('project-')
-    for (const name of ['codex', 'forward', 'node']) put(project, `${name}.cmd`, `@echo ${name}>>"%~dp0planted.txt"\r\n`)
+    const planted = plant(project, 'codex', 'forward', 'node')
     const { script } = prepare(TRICKY, { cli: 'codex', args: startArgs(), prompt: 'stdin', cwd: project })
     start(script, w)
-    assert.equal(existsSync(join(project, 'planted.txt')) ? readFileSync(join(project, 'planted.txt'), 'utf8').trim() : 'nothing', 'nothing')
+    assert.deepEqual(planted.ran(), [])
     assert.equal(w.calls('codex')[0]?.stdin, TRICKY)
+  })
+
+  it('nor does a CLI that is a program and starts another one through cmd.exe', { skip: !CAN_COMPILE && 'no C# compiler here' }, () => {
+    const w = world()
+    forwarded(w, 'claude')
+    copyFileSync(join(nodeShim(), 'node.exe'), join(w.bin, 'claude.exe'))
+    const project = tempDir('project-')
+    const planted = plant(project, 'forward')
+    const { script } = prepare('x', { cwd: project })
+    // What it starts is not the point here, only where it was found.
+    start(script, w, { ...w.env, STARTS: 'forward', WINDOW_LOG: join(w.dir, 'windows.txt') })
+    assert.deepEqual(planted.ran(), [])
   })
 })
 
 describe('the terminal command', () => {
-  it('holds one path and works in the shells that Orca can use', () => {
-    const w = world()
-    const shells: Array<[string, string[]]> = WINDOWS
-      ? [[join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command']], ['cmd.exe', ['/d', '/s', '/c']]]
-      : [['/bin/sh', ['-c']]]
-    for (const [shell, args] of shells) {
-      const { script } = prepare(TRICKY, {}, tempDir("it's 你好 "))
-      const command = terminalCommand(script)
-      assert.equal(command.includes('tick'), false)
-      const before = w.calls().length
-      const all = shell === 'cmd.exe' ? [...args, `"${command}"`] : [...args, command]
-      const r = spawnSync(shell, all, { env: w.env, encoding: 'utf8', windowsVerbatimArguments: shell === 'cmd.exe' })
-      assert.equal(w.calls().length, before + 1, `${shell}: ${r.stderr}`)
-      assert.deepEqual(w.calls().at(-1)!.args, [`--cloud=${TRICKY}`], shell)
+  const system = (...names: string[]): string => join(process.env.SystemRoot ?? '', 'System32', ...names)
+  const BASH = 'C:\\Program Files\\Git\\bin\\bash.exe'
+  /** The shells that Orca can use, with the way to hand each of them one line. */
+  const SHELLS: Array<[string, (line: string) => [string, string[], SpawnSyncOptions?], (string | false)?]> = WINDOWS
+    ? [
+        ['PowerShell 5.1', (line) => [system('WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', line]]],
+        ['cmd.exe', (line) => [system('cmd.exe'), ['/d', '/s', '/c', `"${line}"`], { windowsVerbatimArguments: true }]],
+        ['Git Bash', (line) => [BASH, ['--noprofile', '--norc', '-c', line]], !existsSync(BASH) && 'Git Bash is not installed here']
+      ]
+    : [['sh', (line) => ['/bin/sh', ['-c', line]]]]
+  /** Every kind of character that a path may hold and that is not refused. */
+  const FOLDER = WINDOWS ? "it's 王 (1) {b} #[c] @=,+~-_. \u201f " : `it's 王 "q" $(x) \`y\` %z% !&|;<>*?\\ `
+
+  /** Runs the command as the terminal does: in the project, with a shell that shows what it does by default. */
+  function inProject(shell: (typeof SHELLS)[number][1], w: World, launcher: 'there' | 'gone' = 'there') {
+    const project = tempDir('project-')
+    const planted = plant(project, 'node', 'powershell', 'claude')
+    const { runs, script } = prepare(TRICKY, { cwd: project }, tempDir(FOLDER))
+    if (launcher === 'gone') assert.equal(runs.removeTask('task'), true)
+    const line = terminalCommand(script)
+    assert.equal(line.includes('tick'), false, 'the task text is not in it')
+    const [program, args, more] = shell(line)
+    const r = spawnSync(program, args, { cwd: project, env: w.env, encoding: 'utf8', timeout: 30_000, ...more })
+    return { ran: planted.ran(), sent: w.calls().map((c) => c.args), said: `${r.stdout}${r.stderr}` }
+  }
+
+  for (const [name, shell, skip] of SHELLS) {
+    it(`works in ${name}, and runs nothing that lies in the project`, { skip }, () => {
+      const { ran, sent, said } = inProject(shell, world())
+      assert.deepEqual([ran, sent], [[], [[`--cloud=${TRICKY}`]]], said)
+    })
+
+    it(`works in ${name} with a "node" that looks for the real one through cmd.exe`, { skip: skip || (WINDOWS ? !CAN_COMPILE && 'no C# compiler here' : 'Windows only') }, () => {
+      const w = world()
+      versionManager(w, { STARTS: 'node', PATH_FIRST: nodeOnly() })
+      const { ran, sent, said } = inProject(shell, w)
+      assert.deepEqual([ran, sent], [[], [[`--cloud=${TRICKY}`]]], said)
+    })
+  }
+
+  it('starts nothing at all when the folder of the launcher is gone', () => {
+    for (const [, shell, skip] of SHELLS) {
+      if (skip) continue
+      const { ran, sent } = inProject(shell, world(), 'gone')
+      assert.deepEqual([ran, sent], [[], []])
     }
   })
 
   it('is refused for a path that a shell would still interpret', () => {
-    for (const bad of ['C:\\a"b', 'C:\\a`b', 'C:\\a$b', 'C:\\a%b%', 'C:\\a&b', 'C:\\a!b', 'C:\\a\nb']) {
-      assert.throws(() => quotePath(bad, 'win32'), { name: 'Error' }, bad)
+    // PowerShell ends a string at these quotes too. They are all that its own parser takes for one, of every
+    // character there is (tried with 5.1). The folder in the second line ran a command in the review.
+    const quotes = ['\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e'].map((q) => `C:\\a${q}b`)
+    const review = 'C:\\a\u201d,(Set-Content -Path marker.txt -Value PWNED),\u201cb'
+    for (const bad of ['C:\\a"b', 'C:\\a`b', 'C:\\a$b', 'C:\\a%b%', 'C:\\a&b', 'C:\\a!b', 'C:\\a\nb', ...quotes, review]) {
+      for (const make of [quotePath, terminalCommand]) {
+        assert.throws(() => make(bad, 'win32'), (err: LaunchError) => err.reason?.code === 'unsafe_path', JSON.stringify(bad))
+      }
     }
     assert.throws(() => quotePath('/a\nb', 'linux'))
     assert.equal(quotePath("/a'b $x", 'linux'), `'/a'\\''b $x'`)
@@ -283,6 +333,15 @@ describe('run folders', () => {
     assert.equal(runs.removeTask('a'), false, 'the link is left')
     assert.deepEqual(readdirSync(runs.runs).sort(), ['a-1 copy', 'a-3', 'a-b-1', 'a-x', 'ab-1', 'something else'])
     assert.ok(existsSync(join(outside, 'keep.txt')))
+  })
+
+  it('are deleted whatever letters their path holds', () => {
+    // rmSync of Node 24.13 for Windows deletes nothing there and says nothing, or ends the whole process.
+    for (const name of ['é', '王小明']) {
+      const { runs, dir } = prepare('x', {}, tempDir(name))
+      assert.equal(runs.removeTask('task'), true)
+      assert.equal(existsSync(dir), false, name)
+    }
   })
 
   it('are kept while their launcher runs', async () => {

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { memoryKv, type MemoryKv } from '../core/fakes'
+import { scrub } from '../core/private'
 import type { Provider } from '../core/provider'
 import { TaskService, type Options } from '../core/service'
 import { TaskStore } from '../core/store'
@@ -15,7 +16,7 @@ import { ClaudeProvider } from './claude'
 import { checkEnv, ClaudeChecks, type ClaudeCheck } from './claude-check'
 import type { CliSource } from './clis'
 import { CodexProvider, resumeArgs, startArgs } from './codex'
-import { CAN_COMPILE, FakeTerminals, forwarded, nodeShim, tempDir, TEST_CLIS, until, WINDOWS, world, type World } from './fixtures/kit'
+import { CAN_COMPILE, ended, FakeTerminals, forwarded, tempDir, TEST_CLIS, until, versionManager, WINDOWS, world, type World } from './fixtures/kit'
 import { RunFolders } from './runs'
 
 const at = '2026-12-23 15:26 UTC'
@@ -115,7 +116,8 @@ describe('codex', () => {
 
   for (const [mode, status, code] of [
     ['noisy', 'done', 'codex_done'],
-    ['no-thread', 'failed', 'codex_failed'],
+    ['signed-out', 'failed', 'codex_refused'],
+    ['no-thread', 'unknown', 'codex_ended_early'],
     ['killed', 'unknown', 'codex_ended_early'],
     ['outcome-unknown', 'unknown', 'codex_outcome_unknown'],
     ['crash', 'unknown', 'codex_ended_early']
@@ -153,17 +155,10 @@ describe('codex', () => {
   })
 
   describe('with the "node" of a version manager, which starts Node through cmd.exe', { skip: WINDOWS ? !CAN_COMPILE && 'no C# compiler here' : 'Windows only' }, () => {
-    const managed = (w: World, more: NodeJS.ProcessEnv = {}): string => {
-      const shim = nodeShim()
-      const log = join(w.dir, 'windows.txt')
-      Object.assign(w.env, { PATH: [w.bin, shim, join(process.env.SystemRoot!, 'System32')].join(';'), REAL_NODE: process.execPath, WINDOW_PROBE: join(shim, 'node.exe'), WINDOW_LOG: log, ...more })
-      return log
-    }
-
     it('opens no window', async () => {
       for (const how of ['started by Node', 'started by a shell']) {
         const w = world(['codex'])
-        const log = managed(w)
+        const log = versionManager(w)
         w.set('codex', { mode: 'window' })
         if (how === 'started by a shell') forwarded(w, 'codex')
         const s = await setup({ w })
@@ -175,13 +170,27 @@ describe('codex', () => {
     it('refuses the CLI that it puts in front of PATH, which once started real tasks', async () => {
       const w = world(['codex'])
       const other = world(['codex'])
-      managed(w, { PATH_FIRST: other.bin })
+      versionManager(w, { PATH_FIRST: other.bin })
       const s = await setup({ w, clis: { within: w.dir } })
       const id = await s.send('codex', 'x')
       await s.reach(id, 'failed')
-      assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail?.startsWith(other.bin)], ['launch_failed', true])
+      assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail?.startsWith(scrub(other.bin))], ['launch_failed', true])
       assert.deepEqual([...w.calls(), ...other.calls()], [])
     })
+  })
+
+  it('is unknown while the CLI names no cloud task for long, and goes on when it does', async () => {
+    const s = await setup()
+    s.w.set('codex', { mode: 'silent' })
+    const id = await s.send('codex', 'x')
+    await until(() => s.w.calls('codex').length === 1, 'the CLI')
+    await s.service.tick()
+    assert.equal(s.task(id).status, 'starting')
+    s.clock.ahead += 2 * MINUTE
+    await s.reach(id, 'unknown')
+    assert.equal(last(s.task(id)).code, 'launch_unclear')
+    s.w.signal('go')
+    await until(async () => (await s.service.check(id), s.task(id).status === 'done'), 'done')
   })
 
   it('goes on when the worker is killed, and a new worker finds the result', async () => {
@@ -202,7 +211,7 @@ describe('codex', () => {
     const worker = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), program], { env: w.env, stdio: 'inherit' })
     await until(() => w.calls('codex').length === 1, 'the CLI')
     worker.kill('SIGKILL')
-    await new Promise((r) => worker.on('exit', r))
+    await ended(worker)
     if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(worker.pid), '/t', '/f'])
     w.signal('go')
     const out = join(base, 'runs', 'job-1', 'out.jsonl')
@@ -269,6 +278,16 @@ describe('claude', () => {
     await s.reach(id, 'running')
   })
 
+  it('needs the person for the first start of the CLI, which asks for a text style', async () => {
+    const s = await setup()
+    s.w.set('claude', { mode: 'first-run' })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'needs_input')
+    assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail], ['terminal_asks', 'Choose the text style that looks best with your terminal'])
+    s.w.signal('go')
+    await s.reach(id, 'running')
+  })
+
   it('is unknown when the CLI ended without a session, with its last words', async () => {
     const s = await setup()
     s.w.set('claude', { mode: 'no-session' })
@@ -279,6 +298,17 @@ describe('claude', () => {
     s.clock.ahead += 6000
     await s.reach(id, 'unknown')
     assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail], ['cli_no_session', 'Error: no network'])
+  })
+
+  it('keeps no private things from the screen', async () => {
+    const s = await setup()
+    s.w.set('claude', { mode: 'no-session', says: 'Error: person@example.com may not do this' })
+    const id = await s.send('claude', 'x')
+    await until(() => s.terminals.opened[0]!.child!.exitCode !== null, 'the exit')
+    s.clock.ahead += 6000
+    await s.reach(id, 'unknown')
+    assert.equal(last(s.task(id)).detail, 'Error: <e-mail> may not do this')
+    assert.equal(JSON.stringify([...s.kv.data]).includes('person@'), false)
   })
 
   const scripted = (...texts: string[]) => {
@@ -448,6 +478,8 @@ describe('antigravity', () => {
     const settings = JSON.parse(readFileSync(join(s.w.dir, 'agy-settings.json'), 'utf8'))
     assert.deepEqual(settings.trustedWorkspaces, [s.runs.neutral])
     assert.equal(settings.statusLine.stack_with_default, true)
+    // Otherwise it asks the terminal a question when it starts, and a cut answer lands in its input box.
+    assert.equal(call!.osc7501, 'off')
     assert.ok(s.task(id).runDir!.startsWith(s.runs.runs))
   })
 
@@ -510,6 +542,27 @@ describe('antigravity', () => {
 
 describe('a terminal that does not do its part', () => {
   for (const provider of ['claude', 'antigravity'] as const) {
+    it(`${provider}: a CLI that runs but shows no cloud task is shown to the person`, async () => {
+      const s = await setup()
+      s.w.set(provider === 'claude' ? 'claude' : 'agy', { mode: 'silent' })
+      const id = await s.send(provider, 'x')
+      await until(() => s.w.calls().length === 1, 'the CLI')
+      await s.service.tick()
+      assert.equal(s.task(id).status, 'starting')
+      s.clock.ahead += 2 * MINUTE
+      await s.reach(id, 'needs_input')
+      assert.equal(last(s.task(id)).code, 'cli_waits')
+      s.w.signal('go')
+      if (provider === 'claude') await s.reach(id, 'running')
+    })
+
+    it(`${provider}: a home folder that a shell would interpret is refused before anything is sent`, { skip: !WINDOWS && 'Windows only' }, async () => {
+      const s = await setup({ base: tempDir('a\u201d b-') })
+      const id = await s.send(provider, 'x')
+      assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['failed', 'unsafe_path', '\u201d (U+201D)'])
+      assert.deepEqual([s.terminals.opened, s.w.calls()], [[], []])
+    })
+
     it(`${provider}: a terminal that cannot be opened means failed, and nothing was sent`, async () => {
       const s = await setup()
       s.terminals.fail = 'before'
@@ -527,9 +580,7 @@ describe('a terminal that does not do its part', () => {
       s.clock.ahead += 2 * MINUTE
       await s.reach(id, 'failed')
       assert.equal(last(s.task(id)).code, 'launcher_silent')
-      const child = s.terminals.run(0)
-      await new Promise((r) => child.on('exit', r))
-      assert.equal(child.exitCode, 3)
+      assert.equal(await ended(s.terminals.run(0)), 3)
       assert.deepEqual(s.w.calls(), [])
     })
   }
