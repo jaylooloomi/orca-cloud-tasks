@@ -74,6 +74,8 @@ export interface Evidence {
   at: number
   status: TaskStatus
   code: ReasonCode
+  /** What is behind it: why a follow-up was not sent. */
+  because?: ReasonCode
   /** Text that came with it (a CLI message, a question), without private things. Untrusted; shown as plain text. */
   detail?: string
 }
@@ -111,6 +113,8 @@ export interface TaskRecord {
   workspace: TaskWorkspace
   /** Turns started so far: 1 for the task, +1 per follow-up. */
   turns: number
+  /** Text of the latest follow-up. When it was not sent, the person can use it again. */
+  followUp?: string
   /** When the latest turn was started. */
   startedAt?: number
   /** Folder of the latest turn: its launcher, what the launcher recorded, and the output. */

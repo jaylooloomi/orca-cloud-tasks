@@ -86,6 +86,8 @@ export class FakeProvider implements Provider {
   unsent = true
   seen: Observation | undefined
   watch = false
+  abandoned: string[] = []
+  open?: Provider['open']
 
   constructor(readonly id: ProviderId = 'claude') {}
 
@@ -100,6 +102,9 @@ export class FakeProvider implements Provider {
   }
   withdraw(): boolean {
     return this.unsent
+  }
+  abandon(task: TaskRecord): void {
+    this.abandoned.push(task.id)
   }
   async observe(_task: TaskRecord, { manual }: LookOptions): Promise<Observation | undefined> {
     this.manual.push(manual)

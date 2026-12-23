@@ -1,11 +1,11 @@
 // The rules of the TaskService, with a fake provider: queueing, double presses, restarts, settings.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { asAtStart, FakeProvider, memoryKv, WORKSPACE } from './fakes'
+import { asAtStart, FakeProvider, memoryKv, record, WORKSPACE } from './fakes'
 import { LaunchError, type Observation } from './provider'
 import { INVALID_ENVIRONMENT, ServiceError, TaskService, type Options, type ServiceErrorCode } from './service'
-import { MAX_STORED_TASKS, TaskStore, type KeyValue } from './store'
-import type { ProviderId, TaskRecord } from './types'
+import { MAX_STORED_TASKS, StorageError, TaskStore, type KeyValue } from './store'
+import { MAX_PROMPT_CHARS, MAX_REPLY_CHARS, type ProviderId, type TaskRecord } from './types'
 import { summaryOf } from './view'
 
 async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv()) {
@@ -75,6 +75,18 @@ it('refuses another draft when the list is full of open tasks, and makes room by
   await service.observe(first.id)
   await add('one more')
   assert.equal(service.get(first.id), undefined)
+})
+
+it('starts nothing whose result could not be stored', async () => {
+  const { service, store, add, claude, codex } = await build()
+  const t = await add('a')
+  const long = { status: 'unknown', prompt: '字'.repeat(MAX_PROMPT_CHARS), lastReply: '字'.repeat(MAX_REPLY_CHARS) } as const
+  for (let i = 0; !store.full(); i++) await store.mutate(() => store.put(record({ id: `u${i}`, ...long })))
+  await store.mutate(() => store.put(record({ id: 'done', status: 'done', turns: 1, cloudId: 'abc' })))
+  await assert.rejects(service.confirm(t.id), refusedWith('too_many'))
+  await assert.rejects(service.followUp('done', 'more', 1), refusedWith('too_many'))
+  assert.deepEqual([service.get(t.id)!.status, service.get(t.id)!.queued, service.get('done')!.status], ['pending', false, 'done'])
+  assert.deepEqual([claude.launched, codex.launched], [[], []])
 })
 
 describe('confirming', () => {
@@ -195,6 +207,48 @@ describe('a start that fails', () => {
     assert.equal(service.get(t.id)!.status, 'unknown')
     assert.equal(service.get(t.id)!.evidence.at(-1)!.code, 'launch_unclear')
   })
+
+  it('is told apart from one that Orca could not save, and saved as soon as it can', async () => {
+    for (const [problem, unsent, answer, later] of [
+      [undefined, false, refusedWith('launch_unsaved'), 'starting/confirmed'],
+      [new Error('timed out'), false, refusedWith('launch_unsaved'), 'unknown/launch_unclear'],
+      [new LaunchError({ code: 'node_missing' }), true, (err: unknown) => err instanceof StorageError, 'failed/node_missing']
+    ] as const) {
+      const kv = memoryKv()
+      const { service, add, claude, notified } = await build({}, kv)
+      const t = await add('a')
+      claude.unsent = unsent
+      let launched = 0
+      claude.launch = async () => {
+        launched += 1
+        kv.broken = true
+        if (problem) throw problem
+        return { terminalId: 'late' }
+      }
+      await assert.rejects(service.confirm(t.id), answer, later)
+      assert.equal(service.get(t.id)!.status, 'starting')
+      kv.broken = false
+      await service.tick()
+      const now = service.get(t.id)!
+      assert.equal(`${now.status}/${now.evidence.at(-1)!.code}`, later)
+      assert.deepEqual([now.terminalId, launched, notified.length], [problem ? undefined : 'late', 1, problem ? 1 : 0], later)
+    }
+  })
+})
+
+it('opens a conversation once when two windows ask for it at the same time', async () => {
+  const { service, add, antigravity } = await build()
+  const t = await add('a', 'antigravity')
+  await service.confirm(t.id)
+  let opened = 0
+  antigravity.open = async () => {
+    await new Promise((r) => setTimeout(r, 10))
+    return { result: 'resumed', patch: { terminalId: `again-${++opened}` } }
+  }
+  assert.deepEqual(await Promise.all([service.open(t.id), service.open(t.id)]), ['resumed', 'resumed'])
+  assert.deepEqual([opened, service.get(t.id)!.terminalId], [1, 'again-1'])
+  await service.open(t.id)
+  assert.equal(opened, 2)
 })
 
 describe('observing', () => {
@@ -370,32 +424,70 @@ describe('follow-ups', () => {
 
   it('start one new turn and keep the reply of the turn before it, marked as such', async () => {
     const { service, codex, id } = await finished()
-    const results = await Promise.allSettled([service.followUp(id, 'second'), service.followUp(id, 'second')])
-    assert.deepEqual(results.map((r) => r.status), ['fulfilled', 'rejected'], 'a double press')
+    await Promise.all([service.followUp(id, 'second', 1), service.followUp(id, 'second', 1)])
     const t = service.get(id)!
     assert.deepEqual([t.status, t.turns, t.lastReply, t.replyTurn, t.cloudId], ['starting', 2, 'one', 1, 'abc'])
     assert.deepEqual(codex.sent, ['first', 'second'])
+  })
+
+  it('are found again when their request is repeated, also after their end', async () => {
+    const { service, codex, id } = await finished()
+    await service.followUp(id, 'second', 1)
+    await service.followUp(id, ' second ', 1)
+    codex.seen = { status: 'done', code: 'codex_done', patch: { lastReply: 'two' } }
+    await service.tick()
+    await service.followUp(id, 'second', 1)
+    assert.deepEqual([codex.sent, service.get(id)!.status], [['first', 'second'], 'done'])
+    await assert.rejects(service.followUp(id, 'another', 1), refusedWith('turn_changed'), 'from another window')
+    await service.followUp(id, 'second', 2)
+    assert.deepEqual(codex.sent, ['first', 'second', 'second'], 'on purpose')
   })
 
   it('are refused without support, before the end, and over the limit', async () => {
     const { service, add, claude, id, options } = await finished()
     const c = await add('c')
     await service.confirm(c.id)
-    await assert.rejects(service.followUp(c.id, 'x'), refusedWith('not_supported'))
+    await assert.rejects(service.followUp(c.id, 'x', 1), refusedWith('not_supported'))
     options.maxLive = 1
-    await assert.rejects(service.followUp(id, 'x'), refusedWith('busy'))
+    await assert.rejects(service.followUp(id, 'x', 1), refusedWith('busy'))
     options.maxLive = 2
-    await assert.rejects(service.followUp(id, '  '), refusedWith('prompt_size'))
-    await service.followUp(id, 'x')
-    await assert.rejects(service.followUp(id, 'x'), refusedWith('not_done'))
+    await assert.rejects(service.followUp(id, '  ', 1), refusedWith('prompt_size'))
+    await service.followUp(id, 'x', 1)
+    await assert.rejects(service.followUp(id, 'x', 2), refusedWith('not_done'))
     assert.equal(claude.launched.length, 1)
   })
 
   it('leave the finished turn alone when they could not be sent', async () => {
     const { service, codex, id } = await finished()
     codex.failLaunch = new LaunchError({ code: 'node_missing' })
-    const t = await service.followUp(id, 'second')
-    assert.deepEqual([t.status, t.evidence.at(-1)!.code, t.lastReply, t.replyTurn], ['done', 'follow_up_not_sent', 'one', 1])
+    const t = await service.followUp(id, 'second', 1)
+    assert.deepEqual([t.status, t.evidence.at(-1)!.code, t.evidence.at(-1)!.because, t.lastReply, t.replyTurn], ['done', 'follow_up_not_sent', 'node_missing', 'one', 1])
+  })
+
+  it('do the same when that is found later, keep their text, and can be sent again', async () => {
+    for (const code of ['cli_missing', 'launcher_silent', 'codex_refused'] as const) {
+      const { service, codex, notified, id } = await finished()
+      await service.followUp(id, 'second', 1)
+      codex.seen = { status: 'failed', code, detail: 'why' }
+      await service.tick()
+      await service.check(id)
+      const t = service.get(id)!
+      const { because, detail } = t.evidence.at(-1)!
+      assert.deepEqual([t.status, t.evidence.at(-1)!.code, because, detail], ['done', 'follow_up_not_sent', code, 'why'])
+      assert.deepEqual([t.lastReply, t.replyTurn, t.followUp, notified.length], ['one', 1, 'second', 2])
+      codex.seen = undefined
+      await service.followUp(id, 'second', 2)
+      assert.deepEqual([service.get(id)!.status, service.get(id)!.turns, codex.sent], ['starting', 3, ['first', 'second', 'second']])
+    }
+  })
+
+  it('are unknown when they may have been sent', async () => {
+    const { service, codex, id } = await finished()
+    await service.followUp(id, 'second', 1)
+    codex.seen = { status: 'unknown', code: 'codex_ended_early' }
+    await service.tick()
+    await assert.rejects(service.followUp(id, 'second', 2), refusedWith('not_done'))
+    assert.equal(service.get(id)!.status, 'unknown')
   })
 
   it('are not finished by a look that started before them', async () => {
@@ -403,7 +495,7 @@ describe('follow-ups', () => {
     let answer: (() => void) | undefined
     codex.observe = () => new Promise((r) => { answer = () => r({ status: 'done', code: 'codex_done', patch: { lastReply: 'one' } }) })
     const look = service.observe(id)
-    await service.followUp(id, 'second')
+    await service.followUp(id, 'second', 1)
     answer!()
     await look
     assert.deepEqual([service.get(id)!.status, service.get(id)!.turns], ['starting', 2])
@@ -418,19 +510,27 @@ describe('after a restart', () => {
     await first.service.confirm(t.id)
     first.codex.seen = { status: 'done', code: 'codex_done', patch: { cloudId: 'abc', lastReply: 'one' } }
     await first.service.observe(t.id)
-    await first.service.followUp(t.id, 'second')
-    const seen: string[] = []
-    for (const copy of kv.copies.filter((c) => c.has(`task.${t.id}`))) {
-      const again = await build({}, memoryKv(copy))
-      const before = again.service.get(t.id)!
-      await asAtStart(again.service)
-      const after = again.service.get(t.id)!
-      seen.push(`${before.status}/${before.turns} -> ${after.status}`)
-      assert.deepEqual(again.codex.launched, [], `sent again from ${before.status}`)
-      if (before.status === 'starting') assert.equal(after.status, 'unknown')
-      if (after.status === 'done') assert.equal(after.replyTurn, after.turns, 'only a turn with its own reply is finished')
+    await first.service.followUp(t.id, 'second', 1)
+    for (const unsent of [true, false]) {
+      const seen: string[] = []
+      for (const copy of kv.copies.filter((c) => c.has(`task.${t.id}`))) {
+        const again = await build({}, memoryKv(copy))
+        again.codex.unsent = unsent
+        const before = again.service.get(t.id)!
+        await asAtStart(again.service)
+        const after = again.service.get(t.id)!
+        seen.push(`${before.status}/${before.turns} -> ${after.status}/${after.evidence.at(-1)!.code}`)
+        assert.deepEqual(again.codex.launched, [], `sent again from ${before.status}`)
+        if (after.evidence.at(-1)!.code === 'follow_up_not_sent') assert.deepEqual([after.followUp, after.replyTurn], ['second', 1])
+        else if (after.status === 'done') assert.equal(after.replyTurn, after.turns, 'only a turn with its own reply is finished')
+      }
+      assert.deepEqual([...new Set(seen)], [
+        'pending/0 -> pending/created',
+        `starting/1 -> unknown/${unsent ? 'restart_unsent' : 'restart_unconfirmed'}`,
+        'done/1 -> done/codex_done',
+        unsent ? 'starting/2 -> done/follow_up_not_sent' : 'starting/2 -> unknown/restart_unconfirmed'
+      ])
     }
-    assert.deepEqual([...new Set(seen)], ['pending/0 -> pending', 'starting/1 -> unknown', 'done/1 -> done', 'starting/2 -> unknown'])
   })
 
   it('says whether the text had been handed over', async () => {
@@ -478,6 +578,17 @@ describe('removing', () => {
     assert.deepEqual(files.deleted, [a.id])
     await service.tick()
     assert.deepEqual(claude.launched, [a.id, b.id])
+  })
+
+  it('gives up a start that may still send something, but not one whose text was taken back', async () => {
+    for (const unsent of [true, false]) {
+      const { service, add, codex } = await build()
+      const t = await add('a', 'codex')
+      codex.unsent = unsent
+      await service.confirm(t.id)
+      await service.forget(t.id)
+      assert.deepEqual(codex.abandoned, unsent ? [] : [t.id])
+    }
   })
 
   it('deletes files that were in use later, also after a restart, and then keeps no trace', async () => {

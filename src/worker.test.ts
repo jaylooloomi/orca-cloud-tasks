@@ -6,7 +6,7 @@ import { afterEach, assert, describe, hostError, mockHost, mount, mountWorker, t
 import type { TaskDetail } from './core/view'
 import { record } from './core/fakes'
 import { plain, type ProviderId, type TaskRecord } from './core/types'
-import { FakeTerminals, tempDir, TEST_CLIS, until, world } from './providers/fixtures/kit'
+import { FakeTerminals, nodeOnly, tempDir, TEST_CLIS, until, world } from './providers/fixtures/kit'
 import * as main from './worker'
 
 const w = world()
@@ -113,12 +113,30 @@ describe('the worker', () => {
     assert.deepEqual([bar(host).text, bar(host).tone], ['Cloud 1', 'accent'])
     const first = await reach(worker, made.id, 'done')
     assert.deepEqual([first.reply, first.cloudId, first.environment, first.can.followUp], ['ECHO:first', 'thread-1', 'env_1', true])
-    assert.deepEqual(await worker.request('tasks.followUp', { id: made.id, text: 'second' }), { ok: true })
+    assert.deepEqual(await worker.request('tasks.followUp', { id: made.id, text: 'second', after: 1 }), { ok: true })
     assert.equal((await reach(worker, made.id, 'done')).reply, 'ECHO:second')
     assert.deepEqual(w.calls('codex').map((c) => c.stdin), ['first', 'second'])
     assert.equal(bar(host).text, 'Cloud 0')
     assert.deepEqual(host.callsOf('notifications.show').map((n) => (n as { title: string }).title), ['Cloud Tasks · Codex: Turn finished', 'Cloud Tasks · Codex: Turn finished'])
     assert.ok(worker.posts.some((p) => p.event === 'tasks.changed'))
+  })
+
+  test('says that a follow-up was not sent, and keeps its text and the turn before it', async () => {
+    const { worker, host } = await start()
+    const id = await send(worker, 'codex', 'first')
+    await reach(worker, id, 'done')
+    const { PATH } = process.env
+    process.env.PATH = nodeOnly()
+    try {
+      assert.deepEqual(await worker.request('tasks.followUp', { id, text: 'second', after: 1 }), { ok: true })
+      assert.equal((await reach(worker, id, 'done')).reason?.code, 'follow_up_not_sent')
+    } finally {
+      process.env.PATH = PATH
+    }
+    const { task } = await worker.request('tasks.get', { id })
+    assert.deepEqual([task?.reason?.because, task?.reply, task?.followUp, task?.can.followUp], ['cli_missing', 'ECHO:first', 'second', true])
+    const { title, body } = host.callsOf('notifications.show').at(-1) as { title: string; body: string }
+    assert.deepEqual([title, body.startsWith('The follow-up could not be sent.'), body.includes('not found on PATH')], ['Cloud Tasks · Codex', true, true])
   })
 
   test('starts Claude in a terminal of the workspace, shows it, and reads the session when asked', async () => {

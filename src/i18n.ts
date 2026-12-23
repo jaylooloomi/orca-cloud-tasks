@@ -120,8 +120,10 @@ const REASON: Record<ReasonCode, Both> = {
   ]
 }
 
-export function reasonText(lang: Lang, code: ReasonCode): string {
-  return pick(lang, REASON[code] ?? [`Noted by another version of this plugin: ${code}`, `由本外掛的其他版本記錄：${code}`])
+/** `because` is the reason behind it, if there is one. */
+export function reasonText(lang: Lang, code: ReasonCode, because?: ReasonCode): string {
+  const text = pick(lang, REASON[code] ?? [`Noted by another version of this plugin: ${code}`, `由本外掛的其他版本記錄：${code}`])
+  return because === undefined ? text : `${text} ${reasonText(lang, because)}`
 }
 
 /** After these the person can look themselves. */
@@ -155,12 +157,17 @@ const ERROR: Record<ErrorCode, Both> = {
   ],
   not_supported: ['This service has no follow-up here. Go on in the browser or the terminal.', '這個服務無法在此續問，請在瀏覽器或終端機繼續。'],
   not_done: ['A follow-up is possible once the turn has finished.', '本輪結束後才能續問。'],
+  turn_changed: ['This task has had another follow-up since you saw it. Look at it before you send yours.', '這個任務在顯示之後已有另一則續問，請先查看再送出。'],
   busy: ['All slots are in use. Wait for a task to finish.', '執行名額已滿，請等其他任務結束。'],
   too_many: [
     'The list is full of tasks that are open or unknown. Remove some of them first.',
     '清單已滿，而且都是尚未結束或狀態不明的任務，請先移除一些。'
   ],
   storage_failed: ['Orca could not save this, so nothing was started.', 'Orca 無法儲存，因此沒有啟動任何任務。'],
+  launch_unsaved: [
+    'It is not known whether this was sent: Orca could not save what came after the start. Wait for the list to show it, or look at the service, before you send it again.',
+    '無法確定是否已送出：Orca 無法儲存啟動後的結果。再次送出前，請等清單更新，或先到該服務確認。'
+  ],
   internal: ['Something went wrong in the plugin. Look at its log in Settings.', '外掛發生錯誤，請到設定查看記錄。']
 }
 
@@ -242,6 +249,8 @@ const UI = {
   reply: ['Reply', '回覆'],
   replyNote: ['Text from the cloud. Nothing in it is run.', '來自雲端的文字，其中的內容不會被執行。'],
   fullTask: ['Full text of the task', '完整任務內容'],
+  latestFollowUp: ['Latest follow-up', '最近一次續問'],
+  writeAgain: ['Use this text again', '再次使用這段內容'],
   history: ['History', '歷程'],
   cloudId: ['Cloud id', '雲端編號'],
   copyToNew: ['Copy into a new task', '複製到新任務'],
@@ -250,6 +259,14 @@ const UI = {
   removeLive: [
     'This does not stop the cloud task: it may keep running and use quota. Stop it in the browser or the terminal.',
     '這不會停止雲端任務，它可能繼續執行並使用額度。請到瀏覽器或終端機停止它。'
+  ],
+  removeCodex: [
+    'This does not stop the cloud task: it may keep running and use quota. This plugin cannot open or stop Codex tasks: look for it in Codex itself.',
+    '這不會停止雲端任務，它可能繼續執行並使用額度。本外掛無法開啟或停止 Codex 任務，請到 Codex 處理。'
+  ],
+  removeStarting: [
+    'This ends the local Codex command. It is not certain whether the task was already sent: if it was, it keeps running and uses quota. Look at Codex.',
+    '這會結束本機的 Codex 指令，但無法確定任務是否已經送出。若已送出，它會繼續執行並使用額度，請到 Codex 確認。'
   ],
   removeBody: ['Only the entry and the files on this computer are deleted.', '只會刪除這台電腦上的紀錄與檔案。'],
   removeConfirm: ['Remove from the list', '從清單移除'],
@@ -300,10 +317,10 @@ export const worker = {
   notice: (lang: Lang, { provider, prompt, status, evidence }: TaskRecord): { title: string; body: string } => {
     const name = `Cloud Tasks · ${SERVICE_NAMES[provider]}`
     const task = clip(prompt.replace(/\s+/g, ' '), 120)
-    // "Unknown" alone would not say what to do.
-    if (status === 'unknown') {
-      const { code } = evidence.at(-1)!
-      return { title: name, body: [reasonText(lang, code), adviceText(lang, code, true), task].filter(Boolean).join('\n') }
+    const { code, because } = evidence.at(-1)!
+    // The status alone would not say what to do, or would tell of the turn before.
+    if (status === 'unknown' || code === 'follow_up_not_sent') {
+      return { title: name, body: [reasonText(lang, code, because), adviceText(lang, code, true), task].filter(Boolean).join('\n') }
     }
     return { title: `${name}: ${statusText(lang, status)}`, body: task }
   }

@@ -33,12 +33,13 @@ export class IllegalTransition extends Error {
 
 export interface Reason {
   code: ReasonCode
+  because?: ReasonCode
   detail?: string
 }
 
 /** A reason as it is kept and shown: a detail is often what a CLI printed. */
-export function presentable({ code, detail }: Reason): Reason {
-  return { code, ...(detail ? { detail: clip(scrub(detail), MAX_DETAIL_CHARS) } : {}) }
+export function presentable({ code, because, detail }: Reason): Reason {
+  return { code, ...(because ? { because } : {}), ...(detail ? { detail: clip(scrub(detail), MAX_DETAIL_CHARS) } : {}) }
 }
 
 /** Adds a reason to the history without changing the status. Returns a new record. */

@@ -41,6 +41,8 @@ export interface Provider {
    * was not handed to the vendor CLI.
    */
   withdraw(task: TaskRecord): boolean
+  /** The task is removed, and withdraw() came too late. Ends what may still send its text, unseen. */
+  abandon?(task: TaskRecord): void
   /** Reads the current state, or undefined when there is nothing new. */
   observe(task: TaskRecord, options: LookOptions): Promise<Observation | undefined>
   /** True for a task that is not live and has to be looked at all the time nevertheless. */

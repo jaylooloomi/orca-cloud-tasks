@@ -17,8 +17,10 @@ export type ServiceErrorCode =
   | 'settings_changed'
   | 'not_supported'
   | 'not_done'
+  | 'turn_changed'
   | 'busy'
   | 'too_many'
+  | 'launch_unsaved'
 
 /** Everything the panel can be told: the rules above, or that the worker itself had a problem. */
 export type ErrorCode = ServiceErrorCode | 'storage_failed' | 'internal'
@@ -77,11 +79,30 @@ const LOOK_YOURSELF: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'agy_error'
 ])
 
+/** Each of these proves that the text did not leave this computer. */
+const NOT_SENT: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
+  'node_missing',
+  'cli_missing',
+  'cli_shim',
+  'cli_start_failed',
+  'folder_missing',
+  'unsafe_path',
+  'launch_failed',
+  'launcher_silent',
+  'codex_refused'
+])
+
+/** The finished turn before it stays as it was. */
+const unsentFollowUp = ({ code, detail }: Reason): Observation => ({ status: 'done', code: 'follow_up_not_sent', because: code, detail })
+
 export class TaskService {
   private readonly now: () => number
   private readonly newId: () => string
   private readonly looking = new Map<string, Promise<Observation | undefined>>()
   private readonly lookedAt = new Map<string, number>()
+  private readonly opening = new Map<string, Promise<OpenResult>>()
+  /** What became of a start, when Orca could not save it. The next look tries again. */
+  private readonly unsaved = new Map<string, () => Promise<void>>()
 
   constructor(private readonly deps: ServiceDeps) {
     this.now = deps.now ?? Date.now
@@ -147,6 +168,7 @@ export class TaskService {
         if (options.environment !== shown.environment) throw new ServiceError('settings_changed')
         t = { ...t, environment: options.environment }
       }
+      this.refuseWhenFull()
       if (liveCount(this.list()) >= options.maxLive) {
         this.deps.store.put({ ...t, queued: true, updatedAt: this.now() })
         return undefined
@@ -158,8 +180,11 @@ export class TaskService {
     return this.require(id)
   }
 
-  /** A new turn on a finished task. */
-  async followUp(id: string, text: string): Promise<TaskRecord> {
+  /**
+   * A new turn on a finished task. `after` is the number of turns that the person saw. So a request that
+   * is repeated, because its answer was lost, finds the turn that is there and starts no other.
+   */
+  async followUp(id: string, text: string, after: number): Promise<TaskRecord> {
     const options = await this.deps.options()
     const prompt = text.trim()
     const started = await this.deps.store.mutate(() => {
@@ -167,13 +192,16 @@ export class TaskService {
       const problem = promptProblem(t.provider, prompt)
       if (problem) throw new ServiceError(problem)
       if (!this.deps.providers[t.provider].supportsFollowUp) throw new ServiceError('not_supported')
+      if (t.turns === after + 1 && t.followUp === prompt) return undefined
+      if (t.turns !== after) throw new ServiceError('turn_changed')
       if (t.status !== 'done' || !t.cloudId) throw new ServiceError('not_done')
       if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
       if (liveCount(this.list()) >= options.maxLive) throw new ServiceError('busy')
-      return this.beginTurn(t, { code: 'follow_up' })
+      this.refuseWhenFull()
+      return this.beginTurn(t, { code: 'follow_up' }, prompt)
     })
     this.changed()
-    await this.launch(started, prompt)
+    if (started) await this.launch(started, prompt)
     return this.require(id)
   }
 
@@ -214,12 +242,13 @@ export class TaskService {
       })
       this.changed()
     }
-    const seen = await this.deps.providers[before.provider].observe(before, { manual, save }).catch((err: unknown) => {
+    const found = await this.deps.providers[before.provider].observe(before, { manual, save }).catch((err: unknown) => {
       if (err instanceof StorageError) throw err
       // A provider that cannot read its state leaves the task as it is; it never guesses.
       return undefined
     })
-    if (!seen) return undefined
+    if (!found) return undefined
+    const seen = before.turns > 1 && found.status === 'failed' && NOT_SENT.has(found.code) ? unsentFollowUp(found) : found
     const stored = await this.deps.store.mutate(() => {
       const cur = current()
       if (!cur) return undefined
@@ -252,6 +281,7 @@ export class TaskService {
 
   /** Looks at every task whose state can still change by itself. Then waiting ones start in free slots. */
   async tick(): Promise<void> {
+    for (const [id, save] of [...this.unsaved]) await this.settle(id, save)
     const now = this.now()
     const due = this.list().filter((t) => {
       // One that is being looked at can take minutes (a Claude check). Nobody waits for it.
@@ -263,8 +293,14 @@ export class TaskService {
     await this.pump()
   }
 
-  /** Shows the task's terminal, or resumes its conversation in a new one. */
-  async open(id: string): Promise<OpenResult> {
+  /** Shows the task's terminal, or resumes its conversation in a new one. Two windows that ask at once get the same. */
+  open(id: string): Promise<OpenResult> {
+    const opening = this.opening.get(id) ?? this.openOnce(id).finally(() => this.opening.delete(id))
+    this.opening.set(id, opening)
+    return opening
+  }
+
+  private async openOnce(id: string): Promise<OpenResult> {
     const t = this.require(id)
     const provider = this.deps.providers[t.provider]
     if (!provider.open) return 'nothing'
@@ -286,7 +322,10 @@ export class TaskService {
       if (t) this.deps.store.remove(id)
       return t
     })
-    if (gone) this.deps.providers[gone.provider].withdraw(gone)
+    if (gone) {
+      const provider = this.deps.providers[gone.provider]
+      if (!provider.withdraw(gone)) provider.abandon?.(gone)
+    }
     this.changed()
     await this.cleanRemoved()
   }
@@ -324,7 +363,9 @@ export class TaskService {
       for (const t of this.list()) {
         if (t.status !== 'starting') continue
         const unsent = this.deps.providers[t.provider].withdraw(t)
-        this.deps.store.put(transition(t, 'unknown', { code: unsent ? 'restart_unsent' : 'restart_unconfirmed' }, this.now()))
+        const found: Observation =
+          unsent && t.turns > 1 ? unsentFollowUp({ code: 'restart_unsent' }) : { status: 'unknown', code: unsent ? 'restart_unsent' : 'restart_unconfirmed' }
+        this.deps.store.put(transition(t, found.status, found, this.now()))
       }
     })
     this.changed()
@@ -358,11 +399,12 @@ export class TaskService {
    * Marks the next turn as starting, together with everything a restart needs to recognise it. One
    * write: a crash can never leave the new turn pointing at the files of the previous one.
    */
-  private beginTurn(t: TaskRecord, reason: Reason): TaskRecord {
+  private beginTurn(t: TaskRecord, reason: Reason, followUp?: string): TaskRecord {
     const turn = t.turns + 1
     const next = transition(t, 'starting', reason, this.now(), {
       ...this.deps.providers[t.provider].prepare(t, turn),
       turns: turn,
+      followUp,
       startedAt: this.now(),
       terminalId: undefined,
       checks: undefined
@@ -374,33 +416,47 @@ export class TaskService {
   /** Runs once per turn, only after beginTurn() was saved. */
   private async launch(task: TaskRecord, prompt: string): Promise<void> {
     const provider = this.deps.providers[task.provider]
+    let started: Partial<TaskRecord> = {}
+    let ended: Observation | undefined
+    let unsent = false
     try {
-      const patch = await provider.launch(task, prompt)
-      await this.deps.store.mutate(() => {
-        const cur = this.get(task.id)
-        if (cur && cur.runDir === task.runDir) this.deps.store.put({ ...cur, ...patch })
-      })
+      started = await provider.launch(task, prompt)
     } catch (err) {
       const reason: Reason =
         err instanceof LaunchError ? err.reason : { code: 'launch_failed', detail: String((err as Error)?.message ?? err) }
-      const unsent = provider.withdraw(task)
+      unsent = provider.withdraw(task)
+      if (!unsent) ended = { status: 'unknown', code: 'launch_unclear', detail: reason.detail }
+      else ended = task.turns > 1 ? unsentFollowUp(reason) : { status: 'failed', ...reason }
+    }
+    const save = async (): Promise<void> => {
       const next = await this.deps.store.mutate(() => {
         const cur = this.get(task.id)
-        if (!cur || cur.runDir !== task.runDir || cur.status !== 'starting') return undefined
-        // An unsent follow-up leaves the finished turn before it as it was.
-        const to: TaskStatus = !unsent ? 'unknown' : task.turns > 1 ? 'done' : 'failed'
-        const why: Reason = !unsent
-          ? { code: 'launch_unclear', detail: reason.detail }
-          : task.turns > 1
-            ? { code: 'follow_up_not_sent', detail: reason.detail ?? reason.code }
-            : reason
-        const ended = transition(cur, to, why, this.now())
-        this.deps.store.put(ended)
-        return ended
+        if (!cur || cur.runDir !== task.runDir) return undefined
+        if (ended ? cur.status !== 'starting' : !differs(cur, started)) return undefined
+        const saved = ended ? transition(cur, ended.status, ended, this.now()) : { ...cur, ...started }
+        this.deps.store.put(saved)
+        return saved
       })
-      if (next?.status === 'failed') this.announce(next)
+      if (next && ended) this.announce(next)
+      this.changed()
     }
-    this.changed()
+    await this.settle(task.id, save).catch((err: unknown) => {
+      // "Nothing was started" is what the person reads when Orca could not save. Here that has to be proven.
+      throw unsent ? err : new ServiceError('launch_unsaved')
+    })
+  }
+
+  private async settle(id: string, save: () => Promise<void>): Promise<void> {
+    this.unsaved.delete(id)
+    await save().catch((err: unknown) => {
+      this.unsaved.set(id, save)
+      throw err
+    })
+  }
+
+  /** Nothing starts whose result could not be stored: unknown tasks are not dropped to make room. */
+  private refuseWhenFull(): void {
+    if (this.deps.store.full()) throw new ServiceError('too_many')
   }
 
   private announce(task: TaskRecord): void {

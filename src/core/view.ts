@@ -17,6 +17,7 @@ export interface TaskSummary {
   updatedAt: number
   turns: number
   link?: string
+  cloudId?: string
   reason?: Evidence
   /** Codex drafts: what the task would start with. Confirmed ones: what was confirmed. */
   environment?: string
@@ -28,10 +29,11 @@ export interface TaskSummary {
 export interface TaskDetail extends TaskSummary {
   prompt: string
   workspacePath: string
-  cloudId?: string
   reply?: string
   /** The turn the reply belongs to. */
   replyTurn?: number
+  /** Text of the latest follow-up. */
+  followUp?: string
   history: Evidence[]
 }
 
@@ -49,6 +51,7 @@ export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): 
     updatedAt: t.updatedAt,
     turns: t.turns,
     link: t.link,
+    cloudId: t.cloudId,
     reason: last?.detail === undefined ? last : { ...last, detail: clip(last.detail, REASON_CHARS) },
     ...(t.provider === 'codex' && environment ? { environment } : {}),
     checkedAt: t.checks?.lastAt,
@@ -66,9 +69,9 @@ export function detailOf(t: TaskRecord, draftEnvironment: string | undefined): T
     ...summaryOf(t, draftEnvironment),
     prompt: t.prompt,
     workspacePath: t.workspace.path,
-    cloudId: t.cloudId,
     reply: t.lastReply,
     replyTurn: t.replyTurn,
+    followUp: t.followUp,
     history: t.evidence
   }
 }

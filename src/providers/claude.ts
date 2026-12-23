@@ -74,7 +74,7 @@ export class ClaudeProvider implements Provider {
     const now = this.now()
     const run = readRun(task.runDir, now)
     if (run.notStarted) return { status: 'failed', ...run.notStarted }
-    if (!run.launcher) return neverPickedUp(task, run, now, () => this.withdraw(task))
+    if (!run.launcher) return neverPickedUp(task, now, () => this.withdraw(task))
     const rows = await screenOf(this.options.port, task)
     const session = claudeSession(rows)
     if (session) {

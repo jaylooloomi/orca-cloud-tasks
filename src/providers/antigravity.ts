@@ -75,7 +75,7 @@ export class AntigravityProvider implements Provider {
     const now = this.now()
     const run = readRun(task.runDir, now)
     if (run.notStarted) return { status: 'failed', ...run.notStarted }
-    if (!run.launcher) return neverPickedUp(task, run, now, () => this.withdraw(task))
+    if (!run.launcher) return neverPickedUp(task, now, () => this.withdraw(task))
     const ended = run.exit !== undefined || run.goneAt !== undefined
     const screen = await screenOf(this.options.port, task)
     const rows = ended ? agyAtEnd(screen) : screen

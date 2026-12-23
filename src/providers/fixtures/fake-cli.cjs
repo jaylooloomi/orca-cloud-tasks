@@ -14,7 +14,9 @@ const mode = setting.mode || 'ok'
 const print = (...lines) => process.stdout.write(lines.map((l) => `${typeof l === 'string' ? l : JSON.stringify(l)}\n`).join(''))
 const fail = (text, code) => { process.stderr.write(`${text}\n`); process.exitCode = code }
 const when = (n, then) => { const t = setInterval(() => { if (fs.existsSync(file(n))) { clearInterval(t); then() } }, 25) }
-const log = (more) => fs.appendFileSync(file('calls.jsonl'), `${JSON.stringify({ name, args, cwd: process.cwd(), tty: !!process.stdout.isTTY, ...more })}\n`)
+// A test that fails may leave this waiting. It ends together with the folder of that test.
+setInterval(() => fs.existsSync(world) || process.exit(), 100).unref()
+const log = (more) => fs.appendFileSync(file('calls.jsonl'), `${JSON.stringify({ name, args, pid: process.pid, cwd: process.cwd(), tty: !!process.stdout.isTTY, ...more })}\n`)
 
 const roles = {
   codex() {

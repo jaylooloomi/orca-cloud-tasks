@@ -35,7 +35,8 @@ declare module 'orca' {
     /** `environment` is the Codex environment that the person saw. */
     'tasks.confirm': { input: { id: string; environment?: string }; output: Answer }
     'tasks.check': { input: { id: string }; output: Answer<{ seen: Reason | null }> }
-    'tasks.followUp': { input: { id: string; text: string }; output: Answer }
+    /** `after`: the number of turns that the person saw. A repeated request starts no second one. */
+    'tasks.followUp': { input: { id: string; text: string; after: number }; output: Answer }
     'tasks.open': { input: { id: string }; output: Answer<{ result: OpenResult }> }
     'tasks.forget': { input: { id: string }; output: Answer }
     /** Workspaces on this computer. `hidden` counts the ones on SSH hosts or in WSL. */

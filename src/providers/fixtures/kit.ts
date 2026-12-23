@@ -58,6 +58,7 @@ export function nodeOnly(): string {
 export interface Call {
   name: string
   args: string[]
+  pid: number
   cwd: string
   stdin?: string
   check?: boolean

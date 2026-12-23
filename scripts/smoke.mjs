@@ -168,7 +168,7 @@ async function main() {
     if (values['follow-up'] || values.task !== undefined) {
       const second = question(' On a last line, repeat the 12 characters from your first reply in this conversation.')
       if (second.text.includes(answer)) throw new Error('the follow-up holds the first answer')
-      await service.followUp(id, second.text)
+      await service.followUp(id, second.text, task.turns)
       const next = await until('the follow-up', id, (t) => t.status === 'done' && t.turns === 2)
       if (next.replyTurn !== 2 || next.cloudId !== task.cloudId) throw new Error('the follow-up did not stay in the same cloud task')
       expect(next, second.answer, answer)

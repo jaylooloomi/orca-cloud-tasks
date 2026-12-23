@@ -1,6 +1,7 @@
 // Run folders: one per turn, under ~/.orca-cloud-tasks/runs. A folder holds the launcher, the task
 // text until the launcher takes it, what the launcher recorded, and the output. Everything a status
 // is based on is in there, so a restarted worker sees exactly what the old one saw.
+import { spawn } from 'node:child_process'
 import {
   closeSync,
   existsSync,
@@ -38,8 +39,6 @@ export interface RunSpec {
 }
 
 export interface RunView {
-  /** The task text is still in the folder. Only withdraw() can tell whether somebody has taken it. */
-  hasText: boolean
   launcher?: { command: string; args: string[]; configDir?: string }
   /** The launcher ended before the CLI started. The text did not leave this computer. */
   notStarted?: { code: ReasonCode; detail?: string }
@@ -47,6 +46,8 @@ export interface RunView {
   exit?: { at: number; code: number | null }
   /** When the launcher was last known to run, if it is gone without recording an exit. */
   goneAt?: number
+  /** Process id of the launcher, while it runs. */
+  pid?: number
   alive: boolean
   states: AgyState[]
 }
@@ -156,9 +157,8 @@ function deleteFolder(dir: string): void {
 
 /** Reads what the launcher and the status recorder wrote. A line that is cut short is skipped. */
 export function readRun(dir: string | undefined, now: number): RunView {
-  const view: RunView = { hasText: false, alive: false, states: [] }
+  const view: RunView = { alive: false, states: [] }
   if (dir === undefined) return view
-  view.hasText = existsSync(join(dir, 'prompt.txt'))
   const { head, tail } = readEnds(join(dir, 'events.jsonl'), MAX_EVENTS_BYTES / 4, MAX_EVENTS_BYTES)
   let pid: number | undefined
   for (const line of `${head}\n${tail}`.split('\n')) {
@@ -196,9 +196,27 @@ export function readRun(dir: string | undefined, now: number): RunView {
     const seen = modifiedAt(join(dir, 'alive'))
     // The process id alone is not enough: Windows gives it to another program soon.
     view.alive = isRunning(pid) && (seen === undefined || now - seen < STALE_MS)
-    if (!view.alive) view.goneAt = seen ?? now
+    if (view.alive) view.pid = pid
+    else view.goneAt = seen ?? now
   }
   return view
+}
+
+/** Ends a launcher that runs on its own, and everything that it has started. */
+export function endRun(dir: string, now: number): void {
+  const { pid } = readRun(dir, now)
+  if (pid === undefined) return
+  if (process.platform === 'win32') {
+    // Not only the launcher: what a .cmd file has started would go on without it.
+    spawn(`${systemRoot()}\\System32\\taskkill.exe`, ['/pid', String(pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true }).on('error', () => undefined)
+    return
+  }
+  try {
+    // It leads a process group of its own.
+    process.kill(-pid, 'SIGKILL')
+  } catch {
+    // It has just ended.
+  }
 }
 
 /** The start and the end of a file; `tail` is empty when `head` is all of it. */
@@ -235,9 +253,12 @@ export function terminalCommand(script: string, platform: NodeJS.Platform = proc
   if (platform !== 'win32') return `node ${quotePath(script, platform)}`
   refuseUnsafe(script, platform)
   const literal = (path: string): string => `'${path.replace(/\\/g, '/').replace(/'/g, "''")}'`
-  const root = /^[A-Za-z]:\\[\w.-]+$/.exec(process.env.SystemRoot ?? '')?.[0] ?? 'C:\\Windows'
-  const powershell = `${root.replace('\\', '/')}/System32/WindowsPowerShell/v1.0/powershell.exe`
+  const powershell = `${systemRoot().replace('\\', '/')}/System32/WindowsPowerShell/v1.0/powershell.exe`
   return `${powershell} -NoProfile -Command "Set-Location -LiteralPath ${literal(win32.dirname(script))} -ErrorAction Stop; node ${literal(script)}"`
+}
+
+function systemRoot(): string {
+  return /^[A-Za-z]:\\[\w.-]+$/.exec(process.env.SystemRoot ?? '')?.[0] ?? 'C:\\Windows'
 }
 
 /** Quotes a path for a command that a CLI runs for us, in the same way for every shell it may use. */

@@ -233,7 +233,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
   orca.panels.handle('tasks.check', (input) => answer('check', async () => ({ seen: (await service.check(idOf(input))).seen ?? null })))
   orca.panels.handle('tasks.followUp', (input) =>
-    answer('follow-up', async () => (await service.followUp(idOf(input), typeof input?.text === 'string' ? input.text : ''), {}))
+    answer('follow-up', async () => (await service.followUp(idOf(input), typeof input?.text === 'string' ? input.text : '', Number(input?.after)), {}))
   )
   orca.panels.handle('tasks.open', (input) => answer('open', async () => ({ result: await service.open(idOf(input)) })))
   orca.panels.handle('tasks.forget', (input) => answer('remove', async () => (await service.forget(idOf(input)), {})))

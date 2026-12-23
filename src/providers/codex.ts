@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { decideCodex, isSafeCloudId, parseCodexJsonl } from '../core/codex-jsonl'
 import { LaunchError, type Observation, type Provider } from '../core/provider'
 import type { TaskRecord } from '../core/types'
-import { isFolder, readEnds, readRun, type RunFolders } from './runs'
+import { endRun, isFolder, readEnds, readRun, type RunFolders } from './runs'
 import { isLate, neverPickedUp } from './waiting'
 
 /**
@@ -74,11 +74,18 @@ export class CodexProvider implements Provider {
     return this.options.runs.withdraw(task.runDir)
   }
 
+  /** It has no terminal in which the person could end it. Once the CLI has named its cloud task, ending it changes nothing. */
+  abandon(task: TaskRecord): void {
+    if (task.runDir === undefined) return
+    const { head, tail } = readEnds(join(task.runDir, 'out.jsonl'), HEAD_BYTES, TAIL_BYTES)
+    if (parseCodexJsonl(head, tail).threadId === undefined) endRun(task.runDir, this.now())
+  }
+
   async observe(task: TaskRecord): Promise<Observation | undefined> {
     const now = this.now()
     const run = readRun(task.runDir, now)
     if (run.notStarted) return { status: 'failed', ...run.notStarted }
-    if (!run.launcher) return neverPickedUp(task, run, now, () => this.withdraw(task))
+    if (!run.launcher) return neverPickedUp(task, now, () => this.withdraw(task))
     const output = readEnds(join(task.runDir!, 'out.jsonl'), HEAD_BYTES, TAIL_BYTES)
     const errors = readEnds(join(task.runDir!, 'err.txt'), 2048, 2048)
     const seen = decideCodex({

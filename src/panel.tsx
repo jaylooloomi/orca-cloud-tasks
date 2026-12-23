@@ -27,6 +27,7 @@ import {
   type PanelContext
 } from 'orca'
 import type { ErrorCode } from './core/service'
+import type { Reason } from './core/state'
 import { MAX_PROMPT_CHARS, PROVIDERS, type Evidence, type ProviderId, type TaskStatus } from './core/types'
 import type { TaskDetail, TaskSummary } from './core/view'
 import { adviceText, counted, errorText, langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang, type UiKey } from './i18n'
@@ -54,6 +55,8 @@ const detail = atom<TaskDetail | null>(null)
 const removing = atom<string | null>(null)
 const replyingTo = atom<string | null>(null)
 const followUp = atom('follow-up', '')
+/** The follow-up that was sent last, and the turns before it. Its answer can get lost. */
+const sent = atom<{ id: string; turns: number } | null>(null)
 
 const lang = derived<Lang>(() => langOf(env.locale))
 const t = (key: UiKey): string => ui(read(lang), key)
@@ -64,13 +67,24 @@ function newKey(): string {
 
 async function refresh(): Promise<void> {
   try {
-    set(panel, await plugin.request('tasks.list', { locale: env.locale }))
+    const state = await plugin.request('tasks.list', { locale: env.locale })
+    set(panel, state)
+    closeFollowUp(state.tasks)
     const id = read(opened)
     if (id !== null) set(detail, (await plugin.request('tasks.get', { id })).task)
     set(failed, false)
   } catch {
     set(failed, true)
   }
+}
+
+/** Once the turn of a follow-up is there, its text is not offered again. A second press would pay for it twice. */
+function closeFollowUp(tasks: TaskSummary[]): void {
+  const last = read(sent)
+  if (!last || !tasks.some((task) => task.id === last.id && task.turns > last.turns)) return
+  set(sent, null)
+  set(followUp, '')
+  set(replyingTo, null)
 }
 
 async function loadPlaces(): Promise<void> {
@@ -127,7 +141,7 @@ async function check(id: string): Promise<void> {
   const done = await act(`check:${id}`, () => plugin.request('tasks.check', { id }))
   if (!done) return
   const { seen } = done
-  set(notice, { tone: 'neutral', text: seen ? withDetail(reasonText(read(lang), seen.code), seen.detail) : t('sawNothing') })
+  set(notice, { tone: 'neutral', text: seen ? inWords(seen) : t('sawNothing') })
 }
 
 async function openTerminal(id: string): Promise<void> {
@@ -136,11 +150,9 @@ async function openTerminal(id: string): Promise<void> {
   if (done?.result === 'resumed') set(notice, { tone: 'neutral', text: t('resumed') })
 }
 
-async function sendFollowUp(id: string): Promise<void> {
-  if (await act(`follow:${id}`, () => plugin.request('tasks.followUp', { id, text: read(followUp) }))) {
-    set(followUp, '')
-    set(replyingTo, null)
-  }
+async function sendFollowUp({ id, turns }: TaskSummary): Promise<void> {
+  set(sent, { id, turns })
+  await act(`follow:${id}`, () => plugin.request('tasks.followUp', { id, text: read(followUp), after: turns }))
 }
 
 async function remove(id: string): Promise<void> {
@@ -155,8 +167,9 @@ async function toggleDetails(id: string): Promise<void> {
   if (next !== null) await refresh()
 }
 
-function withDetail(text: string, more: string | undefined): string {
-  return more ? `${text}\n${more}` : text
+function inWords({ code, because, detail }: Reason): string {
+  const text = reasonText(read(lang), code, because)
+  return detail ? `${text}\n${detail}` : text
 }
 
 export function setup(ctx: PanelContext): void {
@@ -349,7 +362,7 @@ function Why({ task }: { task: TaskSummary }) {
   const advice = task.reason && adviceText(l, task.reason.code, task.can.check)
   return (
     <Stack gap="xs">
-      {task.reason ? <Text size="sm">{reasonText(l, task.reason.code)}</Text> : null}
+      {task.reason ? <Text size="sm">{reasonText(l, task.reason.code, task.reason.because)}</Text> : null}
       {task.reason?.detail ? <Text size="xs" muted>{task.reason.detail}</Text> : null}
       {advice ? <Text size="sm">{advice}</Text> : null}
       {task.provider === 'codex' && !task.environment ? <Text size="xs" muted>{t('codexReadOnly')}</Text> : null}
@@ -370,7 +383,7 @@ function FollowUp({ task }: { task: TaskSummary }) {
       <Textarea label={t('followUpLabel')} value={text} rows={3} maxLength={MAX_PROMPT_CHARS} onChange={(value) => set(followUp, value)} />
       <Text size="xs" muted>{t('followUpNote')}</Text>
       <Row gap="xs">
-        <Button size="sm" variant="solid" disabled={text.trim() === '' || read(busy) !== null} onPress={() => sendFollowUp(task.id)}>{t('sendFollowUp')}</Button>
+        <Button size="sm" variant="solid" disabled={text.trim() === '' || read(busy) !== null} onPress={() => sendFollowUp(task)}>{t('sendFollowUp')}</Button>
         <Button size="sm" variant="ghost" onPress={() => set(replyingTo, null)}>{t('cancel')}</Button>
       </Row>
     </Stack>
@@ -379,10 +392,13 @@ function FollowUp({ task }: { task: TaskSummary }) {
 
 function Removing({ task }: { task: TaskSummary }) {
   const mayRun = task.status !== 'done' && task.status !== 'failed' && !task.queued
+  const codex = task.provider === 'codex'
+  const warning = codex && task.status === 'starting' ? 'removeStarting' : codex ? 'removeCodex' : 'removeLive'
   return (
     <Callout tone={mayRun ? 'warning' : 'neutral'} title={t('removeTitle')}>
       <Stack gap="xs">
-        <Text size="sm">{mayRun ? t('removeLive') : t('removeBody')}</Text>
+        <Text size="sm">{t(mayRun ? warning : 'removeBody')}</Text>
+        {mayRun && codex && task.cloudId ? <Text size="xs" muted>{`${t('cloudId')}: ${task.cloudId}`}</Text> : null}
         <Row gap="xs" wrap>
           <Button size="sm" variant="solid" tone="danger" disabled={read(busy) !== null} onPress={() => remove(task.id)}>{t('removeConfirm')}</Button>
           <Button size="sm" variant="ghost" onPress={() => set(removing, null)}>{t('cancel')}</Button>
@@ -415,6 +431,17 @@ function Details({ id }: { id: string }) {
           </Row>
         ) : null}
       </Stack>
+      {d.followUp !== undefined ? (
+        <Stack gap="xs">
+          <Text size="sm" weight="semibold">{t('latestFollowUp')}</Text>
+          <CodeView code={d.followUp} label={t('latestFollowUp')} wrap maxHeight="sm" />
+          {d.reason?.code === 'follow_up_not_sent' && d.can.followUp ? (
+            <Row>
+              <Button size="sm" variant="ghost" icon="copy" onPress={() => writeAgain(d)}>{t('writeAgain')}</Button>
+            </Row>
+          ) : null}
+        </Stack>
+      ) : null}
       <KeyValue
         label={t('details')}
         items={[
@@ -436,7 +463,7 @@ function Step({ step }: { step: Evidence }) {
   const l = read(lang)
   return (
     <Text size="xs" muted>
-      <RelativeTime at={step.at} />{` · ${statusText(l, step.status)} · ${withDetail(reasonText(l, step.code), step.detail)}`}
+      <RelativeTime at={step.at} />{` · ${statusText(l, step.status)} · ${inWords(step)}`}
     </Text>
   )
 }
@@ -445,6 +472,12 @@ function copyToNew(d: TaskDetail): void {
   set(service, d.provider)
   set(prompt, d.prompt)
   set(draftKey, newKey())
+}
+
+/** Opens the form with the text of a follow-up that was not sent. */
+function writeAgain(d: TaskDetail): void {
+  set(followUp, d.followUp ?? '')
+  set(replyingTo, d.id)
 }
 
 function openLink(url: string): unknown {

@@ -103,7 +103,7 @@ describe('codex', () => {
     const s = await setup({ options: { environment: 'env_123' } })
     const id = await s.send('codex', 'first')
     await s.reach(id, 'done')
-    assert.equal((await s.service.followUp(id, 'second')).lastReply, 'ECHO:first')
+    assert.equal((await s.service.followUp(id, 'second', 1)).lastReply, 'ECHO:first')
     await s.reach(id, 'done', 2)
     const [, call] = s.w.calls('codex')
     assert.deepEqual([call!.stdin, call!.args], ['second', ['exec', 'resume', '--cloud', '--json', '--skip-git-repo-check', 'thread-1', '-']])
@@ -153,7 +153,7 @@ describe('codex', () => {
     forwarded(s.w, 'codex')
     const id = await s.send('codex', 'x & calc')
     await s.reach(id, 'done')
-    await s.service.followUp(id, 'y')
+    await s.service.followUp(id, 'y', 1)
     await s.reach(id, 'done', 2)
     assert.deepEqual([s.task(id).cloudId, s.task(id).lastReply], ['thread-1', 'ECHO:y'])
   })
@@ -196,6 +196,40 @@ describe('codex', () => {
     s.w.signal('go')
     await until(async () => (await s.service.check(id), s.task(id).status === 'done'), 'done')
   })
+
+  for (const how of ['by the launcher', 'by a shell'] as const) {
+    it(`is ended when it is removed before it has reached the cloud, and only then (started ${how})`, { skip: how === 'by a shell' && !WINDOWS && 'Windows only' }, async () => {
+      const s = await setup()
+      if (how === 'by a shell') forwarded(s.w, 'codex')
+      /** The launcher and the CLI itself. */
+      const processes = (id: string): number[] => {
+        const events = readFileSync(join(s.base, 'runs', `${id}-1`, 'events.jsonl'), 'utf8').trim().split('\n')
+        return [(JSON.parse(events[0]!) as { pid: number }).pid, s.w.calls('codex').at(-1)!.pid]
+      }
+      const runs = (pid: number): boolean => {
+        try {
+          return process.kill(pid, 0)
+        } catch {
+          return false
+        }
+      }
+      s.w.set('codex', { mode: 'silent' })
+      const early = await s.send('codex', 'early')
+      await until(() => s.w.calls('codex').length === 1, 'the CLI')
+      const ends = processes(early)
+      assert.deepEqual(ends.map(runs), [true, true])
+      await s.service.forget(early)
+      await until(() => !ends.some(runs), 'the end of the launcher and of the CLI', 5000)
+
+      s.w.set('codex', { mode: 'wait' })
+      const late = await s.send('codex', 'late')
+      await s.reach(late, 'running')
+      const stays = processes(late)
+      await s.service.forget(late)
+      await new Promise((r) => setTimeout(r, 500))
+      assert.deepEqual(stays.map(runs), [true, true], 'its cloud task exists already')
+    })
+  }
 
   it('goes on when the worker is killed, and a new worker finds the result', async () => {
     // A second process plays the worker. It is killed as soon as Codex has started.

@@ -203,20 +203,65 @@ describe('a task in the list', () => {
   })
 
   test('takes a follow-up', async () => {
-    const { panel, host } = await show(state([task({ status: 'done', can: { check: true, followUp: true, open: false } })]), { 'tasks.followUp': { ok: true } })
+    let turns = 1
+    const { panel, host } = await show(state(), {
+      'tasks.list': () => state([task({ status: 'done', turns, can: { check: true, followUp: true, open: false } })]),
+      'tasks.followUp': () => (turns++, { ok: true })
+    })
     await panel.press(button('Follow up'))
     assert.ok(says(panel, 'Starts a new turn and uses quota.'))
     await panel.type({ label: 'Follow-up' }, 'and now?')
     await panel.press(button('Send'))
-    assert.deepEqual(asked(host, 'tasks.followUp'), [{ id: 't1', text: 'and now?' }])
+    assert.deepEqual(asked(host, 'tasks.followUp'), [{ id: 't1', text: 'and now?', after: 1 }])
     assert.equal(panel.find({ label: 'Follow-up' }), null)
   })
 
-  test('is removed after a warning that its cloud task may go on', async () => {
-    for (const [status, warns] of [['running', true], ['unknown', true], ['done', false]] as const) {
-      const { panel, host } = await show(state([task({ status })]), { 'tasks.forget': { ok: true } })
+  test('does not offer the text of a follow-up again whose answer was lost, once its turn is there', async () => {
+    let turns = 1
+    const { panel, host } = await show(state(), {
+      'tasks.list': () => state([task({ status: 'done', turns, can: { check: true, followUp: true, open: false } })]),
+      'tasks.followUp': () => { throw hostError('timeout') }
+    })
+    await panel.press(button('Follow up'))
+    await panel.type({ label: 'Follow-up' }, 'and now?')
+    await panel.press(button('Send'))
+    assert.equal(panel.valueOf({ label: 'Follow-up' }), 'and now?', 'not known yet')
+    turns = 2
+    await panel.post('tasks.changed', { live: 0 })
+    assert.equal(panel.find({ label: 'Follow-up' }), null)
+    await panel.press(button('Follow up'))
+    assert.equal(panel.valueOf({ label: 'Follow-up' }), '')
+    await panel.type({ label: 'Follow-up' }, 'another')
+    await panel.press(button('Send'))
+    assert.deepEqual(asked(host, 'tasks.followUp').at(-1), { id: 't1', text: 'another', after: 2 })
+  })
+
+  test('says why a follow-up was not sent, and offers its text again', async () => {
+    const reason = { at: 1, status: 'done', code: 'follow_up_not_sent', because: 'cli_missing', detail: 'codex' } as const
+    const one = task({ status: 'done', turns: 2, reason, can: { check: true, followUp: true, open: false } })
+    const { panel } = await show(state([one]), { 'tasks.get': { task: { ...one, prompt: 'x', workspacePath: '/work', history: [reason], followUp: 'and now?' } } })
+    assert.ok(says(panel, 'The follow-up could not be sent.') && says(panel, 'was not found on PATH'))
+    await panel.press(button('Details'))
+    await panel.press(button('Use this text again'))
+    assert.equal(panel.valueOf({ label: 'Follow-up' }), 'and now?')
+  })
+
+  test('is removed after a warning that fits what can still happen, and what the person can do', async () => {
+    const goesOn = 'This does not stop the cloud task'
+    const there = 'Stop it in the browser or the terminal.'
+    for (const [over, texts, not] of [
+      [{ status: 'running', cloudId: 'thread-1' }, [goesOn, 'cannot open or stop Codex tasks', 'thread-1'], there],
+      [{ status: 'unknown' }, [goesOn, 'cannot open or stop Codex tasks'], there],
+      [{ status: 'starting' }, ['This ends the local Codex command', 'It is not certain whether the task was already sent'], goesOn],
+      [{ status: 'running', provider: 'claude' }, [goesOn, there], 'Codex'],
+      [{ status: 'unknown', provider: 'antigravity' }, [goesOn, there], 'Codex'],
+      [{ status: 'done', cloudId: 'thread-1' }, ['Only the entry and the files on this computer are deleted.'], goesOn]
+    ] as const) {
+      const { panel, host } = await show(state([task(over)]), { 'tasks.forget': { ok: true } })
       await panel.press(button('Remove'))
-      assert.equal(says(panel, 'This does not stop the cloud task'), warns, status)
+      const asks = JSON.stringify(panel.find({ type: 'Callout' }))
+      for (const text of texts) assert.ok(asks.includes(text), `${JSON.stringify(over)}: ${text}`)
+      assert.ok(!asks.includes(not), `${JSON.stringify(over)}, not: ${not}`)
       assert.deepEqual(asked(host, 'tasks.forget'), [])
       await panel.press(button('Remove from the list'))
       assert.deepEqual(asked(host, 'tasks.forget'), [{ id: 't1' }])
@@ -246,7 +291,7 @@ describe('a task in the list', () => {
 test('the longest list that can be stored is still drawn, with the longest details open', async () => {
   const long = (i: number) =>
     record({
-      id: `t${i}`, provider: PROVIDERS[i % 3]!, status: 'needs_input', turns: 2, replyTurn: 1, prompt: '字'.repeat(MAX_PROMPT_CHARS), lastReply: '字'.repeat(MAX_REPLY_CHARS),
+      id: `t${i}`, provider: PROVIDERS[i % 3]!, status: 'needs_input', turns: 2, replyTurn: 1, prompt: '字'.repeat(MAX_PROMPT_CHARS), followUp: '字'.repeat(MAX_PROMPT_CHARS), lastReply: '字'.repeat(MAX_REPLY_CHARS),
       cloudId: '01234567-89ab-4cde-8f01-23456789abcd', link: `https://example.com/${'x'.repeat(60)}`, runDir: 'x', terminalId: 'x', checks: { count: 1, failures: 0, lastAt: 1, nextAt: 2 },
       evidence: Array.from({ length: MAX_EVIDENCE }, () => ({ at: 1, status: 'unknown' as const, code: 'codex_outcome_unknown' as const, detail: '字'.repeat(MAX_DETAIL_CHARS) }))
     })
@@ -254,7 +299,7 @@ test('the longest list that can be stored is still drawn, with the longest detai
   const { panel } = await show(state(tasks), { 'tasks.get': { task: detailOf(long(0), undefined) } })
   await panel.press(panel.findAll(button('Details'))[0]!)
   assert.equal(panel.findAll({ type: 'Card' }).length, MAX_STORED_TASKS + 1)
-  assert.equal(panel.findAll({ type: 'CodeView' }).length, 2)
+  assert.equal(panel.findAll({ type: 'CodeView' }).length, 3)
   assert.ok(JSON.stringify(panel.tree()).length > 100_000)
 })
 

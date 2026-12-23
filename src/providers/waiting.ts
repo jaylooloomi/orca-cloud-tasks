@@ -1,7 +1,6 @@
 // A turn that has not shown a cloud task yet.
 import type { Observation } from '../core/provider'
 import type { TaskRecord } from '../core/types'
-import type { RunView } from './runs'
 
 /** A slow shell profile can delay a terminal; after this the launcher is not coming. */
 export const LAUNCH_DEADLINE_MS = 90_000
@@ -15,11 +14,9 @@ export function isLate(task: TaskRecord, now: number): boolean {
  * Undefined while the launcher may still come. After the deadline the text is taken back: if that
  * works, nothing was sent and the task failed; if the launcher took it first, the outcome is unknown.
  */
-export function neverPickedUp(task: TaskRecord, run: RunView, now: number, withdraw: () => boolean): Observation | undefined {
+export function neverPickedUp(task: TaskRecord, now: number, withdraw: () => boolean): Observation | undefined {
   if (!isLate(task, now)) return undefined
-  return run.hasText && withdraw()
-    ? { status: 'failed', code: 'launcher_silent' }
-    : { status: 'unknown', code: 'launch_unclear' }
+  return withdraw() ? { status: 'failed', code: 'launcher_silent' } : { status: 'unknown', code: 'launch_unclear' }
 }
 
 
