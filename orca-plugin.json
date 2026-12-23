@@ -9,6 +9,11 @@
     "name": "jaylooloomi"
   },
   "repository": "https://github.com/jaylooloomi/orca-cloud-tasks",
+  "icon": "images/icon.png",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Illustration: three task cards for Codex, Claude and Antigravity, marked Turn finished, Running and Needs you."
+  },
   "engines": {
     "orca": ">=1.4.259"
   },

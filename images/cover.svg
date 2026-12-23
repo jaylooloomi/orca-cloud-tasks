@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" font-family="'Segoe UI', 'Noto Sans', 'Helvetica Neue', Arial, sans-serif">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d4e73"/>
+      <stop offset="1" stop-color="#0c2639"/>
+    </linearGradient>
+    <path id="cloud" d="M74 196a44 44 0 0 1-7-87.400 64 64 0 0 1 122.600-13.200A50.500 50.500 0 0 1 186 196z"/>
+    <g id="row">
+      <rect width="640" height="196" rx="24" fill="#f7fafc"/>
+      <rect x="40" y="110" width="430" height="14" rx="7" fill="#c9d5df"/>
+      <rect x="40" y="142" width="300" height="14" rx="7" fill="#dde5ec"/>
+    </g>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#sky)"/>
+  <g fill="#ffffff" fill-opacity=".05">
+    <use href="#cloud" transform="translate(820 -190) scale(4.200)"/>
+    <use href="#cloud" transform="translate(-190 520) scale(3.100)"/>
+  </g>
+
+  <g transform="translate(96 206)">
+    <use href="#cloud" fill="#f7fafc" transform="translate(-18 -62) scale(.8)"/>
+    <text y="216" font-size="118" font-weight="700" fill="#ffffff" letter-spacing="-2">Cloud Tasks</text>
+    <text y="306" font-size="42" fill="#d5e4ef">Send a task to Codex, Claude or</text>
+    <text y="362" font-size="42" fill="#d5e4ef">Antigravity. Follow it in one panel.</text>
+    <text y="470" font-size="29" fill="#a9c3d5">Nothing is sent before you confirm.</text>
+    <text y="512" font-size="29" fill="#a9c3d5">Uses the command-line tools and accounts</text>
+    <text y="554" font-size="29" fill="#a9c3d5">you already have.</text>
+    <text y="636" font-size="29" font-weight="600" fill="#ffffff">Unofficial plugin for Orca</text>
+  </g>
+
+  <g font-size="36" font-weight="600">
+    <g transform="translate(864 158)">
+      <use href="#row"/>
+      <text x="40" y="68" fill="#123b57">Codex</text>
+      <rect x="352" y="30" width="248" height="52" rx="26" fill="#dcefe5"/>
+      <text x="476" y="65" font-size="26" text-anchor="middle" fill="#1d6b49">Turn finished</text>
+    </g>
+    <g transform="translate(864 402)">
+      <use href="#row"/>
+      <text x="40" y="68" fill="#123b57">Claude</text>
+      <rect x="432" y="30" width="168" height="52" rx="26" fill="#dbe9f8"/>
+      <text x="516" y="65" font-size="26" text-anchor="middle" fill="#1f5c9c">Running</text>
+    </g>
+    <g transform="translate(864 646)">
+      <use href="#row"/>
+      <text x="40" y="68" fill="#123b57">Antigravity</text>
+      <rect x="410" y="30" width="190" height="52" rx="26" fill="#fbe8c9"/>
+      <text x="505" y="65" font-size="26" text-anchor="middle" fill="#8a5410">Needs you</text>
+    </g>
+  </g>
+</svg>
