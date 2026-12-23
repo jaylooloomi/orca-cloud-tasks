@@ -12,7 +12,7 @@
     "verify": "node scripts/verify.mjs",
     "verify:repeat": "node scripts/repeat-verify.mjs",
     "smoke": "node --import tsx scripts/smoke.mjs",
-    "test": "node --import tsx --test src/core/*.test.ts src/providers/*.test.ts"
+    "test": "node --import tsx --test --test-timeout=60000 --test-force-exit --test-reporter=spec src/core/*.test.ts src/providers/*.test.ts scripts/*.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

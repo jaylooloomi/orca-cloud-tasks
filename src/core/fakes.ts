@@ -75,6 +75,16 @@ export async function asAtStart(service: { reconcile(): Promise<void>; tick(): P
   await service.tick()
 }
 
+type Test = (name: string, run: () => unknown) => unknown
+
+/** For the tests that only Orca's test runner can run. It has no time limit, so a test that hangs would have no name. */
+export function limited(test: Test, seconds = 60): Test {
+  return (name, run) => test(name, () => Promise.race([
+    run(),
+    new Promise((_, fail) => setTimeout(fail, seconds * 1000, new Error(`not finished after ${seconds} s`)).unref())
+  ]))
+}
+
 export class FakeProvider implements Provider {
   supportsFollowUp = false
   launched: string[] = []

@@ -1,6 +1,6 @@
 // The panel, drawn by Orca's own test kit against stand-in answers of the worker.
-import { afterEach, assert, describe, hostError, mockHost, mount, test, type MockHost, type MockRequests, type TestPanel } from 'orca/testing'
-import { record } from './core/fakes'
+import { afterEach, assert, describe, hostError, mockHost, mount, test as anyTest, type MockHost, type MockRequests, type TestPanel } from 'orca/testing'
+import { limited, record } from './core/fakes'
 import type { Reason } from './core/state'
 import { MAX_STORED_TASKS } from './core/store'
 import { MAX_DETAIL_CHARS, MAX_EVIDENCE, MAX_PROMPT_CHARS, MAX_REPLY_CHARS, PROVIDERS, REASONS, STATUSES } from './core/types'
@@ -9,6 +9,7 @@ import { reasonText, statusText } from './i18n'
 import * as panelModule from './panel'
 import type { PanelState } from './protocol'
 
+const test = limited(anyTest)
 const task = (over: Partial<TaskSummary> = {}): TaskSummary => ({
   id: 't1', provider: 'codex', title: 'Fix the login test', status: 'pending', queued: false, workspaceName: 'demo / here',
   createdAt: 1, updatedAt: 1, turns: 1, can: { check: false, followUp: false, open: false }, ...over

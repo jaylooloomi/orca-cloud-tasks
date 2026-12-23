@@ -2,13 +2,14 @@
 // The home folder is replaced first, and CLIs may come from the test folder only, so no test can reach
 // your own files or a real CLI.
 import { settings } from 'orca'
-import { afterEach, assert, describe, hostError, mockHost, mount, mountWorker, test, type MockHost, type MockHostOptions, type TestWorker } from 'orca/testing'
+import { afterEach, assert, describe, hostError, mockHost, mount, mountWorker, test as anyTest, type MockHost, type MockHostOptions, type TestWorker } from 'orca/testing'
 import type { TaskDetail } from './core/view'
-import { record } from './core/fakes'
+import { limited, record } from './core/fakes'
 import { plain, type ProviderId, type TaskRecord } from './core/types'
 import { FakeTerminals, nodeOnly, tempDir, TEST_CLIS, until, world } from './providers/fixtures/kit'
 import * as main from './worker'
 
+const test = limited(anyTest)
 const w = world()
 const home = tempDir('home-')
 const project = tempDir('project-')
