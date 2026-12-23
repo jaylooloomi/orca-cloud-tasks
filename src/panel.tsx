@@ -354,6 +354,7 @@ function Review({ task, state }: { task: TaskSummary; state: PanelState }) {
       <KeyValue label={t('beforeSending')} items={items} />
       {task.provider === 'codex' && environment.state === 'none' ? <Text size="xs" tone="warning">{t('codexReadOnlyHelp')}</Text> : null}
       {task.provider === 'antigravity' ? <Text size="xs" tone="warning">{t('agyPermissions')}</Text> : null}
+      {!state.node ? <Text size="xs" tone="warning">{t(task.provider === 'codex' ? 'noNode' : 'noNodeHere')}</Text> : null}
     </Stack>
   )
 }

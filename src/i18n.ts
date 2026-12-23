@@ -130,6 +130,10 @@ const REASON: Record<ReasonCode, Both> = {
   agy_closed: [
     'The terminal no longer shows this conversation. The remote agent may still be working.',
     '終端機已不再顯示這段對話，遠端 agent 可能仍在執行。'
+  ],
+  agy_not_reopened: [
+    'The conversation could not be opened again. Its new terminal shows why. What was sent before is not affected.',
+    '無法重新開啟這段對話，原因請看新的終端機。先前送出的內容不受影響。'
   ]
 }
 
@@ -238,6 +242,14 @@ const UI = {
   agyPermissions: [
     'Remote agents run commands in the cloud without asking. To see a plan first, set "Agent Mode" to plan in Antigravity (/config).',
     '遠端 agent 會在雲端直接執行指令，不會先詢問。若要先看計畫，請在 Antigravity 的 /config 將「Agent Mode」設為 plan。'
+  ],
+  noNode: [
+    'Node.js was not found on the PATH that Orca gave this plugin. Without it this task cannot start. After you have installed it, start Orca again.',
+    '在 Orca 提供給外掛的 PATH 上找不到 Node.js，這個任務無法啟動。安裝後請重新啟動 Orca。'
+  ],
+  noNodeHere: [
+    'Node.js was not found on the PATH that Orca gave this plugin. If your terminal finds none either, the task cannot start: it is withdrawn after 90 seconds, and nothing is sent.',
+    '在 Orca 提供給外掛的 PATH 上找不到 Node.js。若終端機也找不到，任務就無法啟動：90 秒後會收回，不會送出任何內容。'
   ],
   checksOn: ['Automatic; each check uses a little more quota.', '自動檢查，每次會多用一點額度。'],
   checksOff: ['Off. Only when you press "Check now".', '已關閉，只在你按「立即檢查」時進行。'],

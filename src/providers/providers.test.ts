@@ -34,6 +34,8 @@ interface Setup {
   kv?: MemoryKv
   base?: string
   terminals?: FakeTerminals
+  /** What Orca gives its plugins. A terminal can have more, from the shell profile. */
+  env?: NodeJS.ProcessEnv
   options?: Partial<Options>
   autoCheck?: boolean
   check?: ClaudeCheck
@@ -48,10 +50,11 @@ async function setup(over: Setup = {}) {
   const now = () => Date.now() + clock.ahead
   const auto = { on: over.autoCheck ?? true }
   const runs = new RunFolders(base, over.clis ?? TEST_CLIS)
+  const env = over.env ?? w.env
   const providers: Record<ProviderId, Provider> = {
-    codex: new CodexProvider({ runs, env: w.env, now }),
-    claude: new ClaudeProvider({ runs, port: terminals, env: w.env, autoCheck: () => auto.on, now, check: over.check ?? new ClaudeChecks(TEST_CLIS).run }),
-    antigravity: new AntigravityProvider({ runs, port: terminals, env: w.env, now })
+    codex: new CodexProvider({ runs, env, now }),
+    claude: new ClaudeProvider({ runs, port: terminals, env, autoCheck: () => auto.on, now, check: over.check ?? new ClaudeChecks(TEST_CLIS).run }),
+    antigravity: new AntigravityProvider({ runs, port: terminals, env, now })
   }
   const store = new TaskStore(kv)
   await store.load()
@@ -72,7 +75,14 @@ async function setup(over: Setup = {}) {
   const task = (id: string): TaskRecord => service.get(id)!
   const reach = (id: string, status: TaskStatus, turns = 1): Promise<void> =>
     until(async () => (await service.tick(), task(id).status === status && task(id).turns === turns), `${status}, was ${task(id).status} ${JSON.stringify(task(id).evidence.at(-1))}`)
-  return { w, base, terminals, kv, clock, auto, runs, providers, store, service, workspace, send, task, reach, notices }
+  /** Time in which the computer is awake: the looks go on. */
+  const later = async (ms: number): Promise<void> => {
+    for (let left = ms; left > 0; left -= 30_000) {
+      clock.ahead += Math.min(left, 30_000)
+      await service.tick()
+    }
+  }
+  return { w, base, terminals, kv, clock, auto, runs, providers, store, service, workspace, send, task, reach, later, notices }
 }
 const last = (t: TaskRecord) => t.evidence.at(-1)!
 const isRunning = (pid: number): boolean => {
@@ -781,12 +791,15 @@ describe('antigravity', () => {
 describe('antigravity, with a CLI that the test plays', () => {
   const RULE = '─'.repeat(40)
   const answered = (asked: string, ...answer: string[]): string[] => [RULE, `> ${asked}`, ...answer.map((r) => `  ${r}`), RULE, '>', RULE, '? for shortcuts']
+  const BOX = ['Question', RULE, 'Question 1/1: Red or blue?', '> 1. Red', '  2. Blue', '  ↑/↓ Navigate · enter Select · esc Skip']
   const printed = (id: string): string[] => ['Resume with --remote-agent -c (or command below):', `agy --remote-agent --conversation=${id}`]
+  /** The start of this answer is above the rows that can be read. */
+  const LONG = [...Array.from({ length: 396 }, (_, i) => `  row ${i}`), RULE, '>', RULE, '? for shortcuts']
   const A = '01234567-89ab-4cde-8f01-aaaaaaaaaaaa'
   const B = '01234567-89ab-4cde-8f01-bbbbbbbbbbbb'
 
-  async function played(prompt = 'task A', options: Partial<Options> = {}) {
-    const s = await setup({ options })
+  async function played(prompt = 'task A', options: Partial<Options> = {}, over: Setup = {}) {
+    const s = await setup({ options, ...over })
     s.terminals.silent = true
     const id = await s.send('antigravity', prompt)
     const event = (type: string, more: object = {}): void =>
@@ -805,14 +818,35 @@ describe('antigravity, with a CLI that the test plays', () => {
       return `${s.task(id).status}/${last(s.task(id)).code}`
     }
     starts()
-    return { ...s, id, starts, says, shows, ends, now, t: () => s.task(id) }
+    return { ...s, id, event, starts, says, shows, ends, now, t: () => s.task(id) }
+  }
+
+  /** One that has worked, stopped and ended. Its conversation can be opened again. */
+  async function closed(options: Partial<Options> = {}, answer = 'answer of A') {
+    const s = await played('task A', options)
+    s.says('working', 'c1')
+    s.says('idle', 'c1')
+    s.shows(...answered('task A', answer), ...printed(A), ENDED)
+    s.ends()
+    assert.deepEqual([await s.now(), s.t().cloudId, s.t().lastReply], ['unknown/agy_stopped', A, answer])
+    s.clock.ahead += 1000
+    return s
+  }
+
+  /** The same one in its new terminal. */
+  async function reopened(...how: Parameters<typeof closed>) {
+    const s = await closed(...how)
+    assert.equal(await s.service.open(s.id), 'resumed')
+    s.shows()
+    s.starts()
+    return s
   }
 
   it('is not finished while its question is open, also when the agent has become idle', async () => {
     const s = await played()
     s.says('working', 'c1')
     s.says('tool_use', 'c1')
-    s.shows('Question', RULE, 'Question 1/1: Red or blue?', '> 1. Red', '  2. Blue', '  ↑/↓ Navigate · enter Select · esc Skip')
+    s.shows(...BOX)
     assert.equal(await s.now(), 'needs_input/agy_question')
     s.says('idle', 'c1')
     s.clock.ahead += 10 * MINUTE
@@ -877,6 +911,8 @@ describe('antigravity, with a CLI that the test plays', () => {
     s.shows(...answered('task A', 'answer of A'))
     assert.equal(await s.now(), 'unknown/agy_stopped')
     s.says('working', 'c2')
+    s.shows('> something else', '  Users who are not logged in see this page.', ...BOX)
+    assert.equal(await s.now(), 'unknown/agy_stopped', 'neither the question nor the words are ours')
     s.says('idle', 'c2')
     s.shows(...answered('something else', 'answer of B'))
     await s.now()
@@ -912,6 +948,202 @@ describe('antigravity, with a CLI that the test plays', () => {
     assert.deepEqual([s.t().cloudId, s.t().lastReply, s.t().status], [A, 'answer of A', 'unknown'])
   })
 
+  describe('opened again', () => {
+    /** Another task waits for the only slot. */
+    const slot = async (s: Awaited<ReturnType<typeof played>>): Promise<() => TaskStatus | 'queued'> => {
+      const next = await s.send('antigravity', 'the next one')
+      return () => (s.task(next).queued ? 'queued' : s.task(next).status)
+    }
+
+    it('gives its slot back when its question is left open and the terminal closed', async () => {
+      const s = await reopened({ maxLive: 1 })
+      s.says('idle', A)
+      s.shows(...BOX)
+      assert.equal(await s.now(), 'needs_input/agy_question')
+      const next = await slot(s)
+      s.shows(...BOX, ENDED)
+      s.ends()
+      assert.deepEqual([await s.now(), next()], ['unknown/agy_closed', 'starting'])
+    })
+
+    it('gives it back when the question is skipped and nothing runs after it', async () => {
+      const s = await reopened({ maxLive: 1 })
+      s.says('idle', A)
+      s.shows(...BOX)
+      assert.equal(await s.now(), 'needs_input/agy_question')
+      const next = await slot(s)
+      // Drawn again, it can be cut.
+      s.shows(...LONG)
+      assert.deepEqual([await s.now(), next()], ['unknown/agy_stopped', 'starting'])
+      assert.equal(s.t().lastReply, 'answer of A')
+    })
+
+    it('gives it back when the person has signed in and sends nothing', async () => {
+      const s = await reopened({ maxLive: 1 })
+      s.says('authenticating')
+      s.shows('Please sign in to continue')
+      assert.equal(await s.now(), 'needs_input/terminal_asks')
+      const next = await slot(s)
+      s.says('idle')
+      s.shows()
+      assert.deepEqual([await s.now(), next()], ['needs_input/terminal_asks', 'queued'], 'it is just starting')
+      s.says('idle', A)
+      s.shows(...answered('task A', 'answer of A'))
+      assert.deepEqual([await s.now(), next()], ['unknown/agy_stopped', 'starting'])
+    })
+
+    for (const [what, more, code] of [['is open', ['idle', A], 'agy_stopped'], ['never says anything', undefined, 'agy_silent']] as const) {
+      it(`gives it back when its command was run once more between two looks and ${what}`, async () => {
+        const s = await reopened({ maxLive: 1 })
+        s.says('working', A)
+        assert.equal(await s.now(), 'running/agy_working')
+        const next = await slot(s)
+        s.ends()
+        s.starts()
+        if (more) s.says(...more)
+        else await s.later(130_000)
+        assert.deepEqual([await s.now(), next()], [`unknown/${code}`, 'starting'])
+      })
+    }
+
+    it('gives it back when its new terminal never runs the command', async () => {
+      const s = await reopened({ maxLive: 1 })
+      s.says('working', A)
+      await s.now()
+      const next = await slot(s)
+      // Its terminal is gone, and the person opens it again before the next look.
+      s.ends()
+      s.clock.ahead += 1000
+      assert.equal(await s.service.open(s.id), 'resumed')
+      assert.deepEqual([await s.now(), next()], ['running/agy_working', 'queued'])
+      await s.later(100_000)
+      assert.deepEqual([await s.now(), next()], ['unknown/agy_not_reopened', 'starting'])
+    })
+
+    it('does not take an old answer on its screen for a prompt', async () => {
+      const words = 'Users who are not logged in see this page.'
+      const s = await reopened({}, words)
+      for (const rows of [answered('task A', words), [RULE, '> task A', `  ${words}`]]) {
+        s.shows(...rows)
+        assert.equal(await s.now(), 'unknown/agy_stopped')
+      }
+      s.shows('Antigravity CLI', 'Please sign in to continue')
+      assert.equal(await s.now(), 'needs_input/terminal_asks')
+    })
+
+    for (const [what, type, more] of [['is not found', 'refused', { reason: 'cli_missing', detail: 'agy' }], ['does not start', 'spawn_error', { code: 'EACCES' }]] as const) {
+      it(`has not failed when the CLI ${what}: it was sent long ago`, async () => {
+        const s = await closed()
+        const told = [...s.notices]
+        assert.equal(await s.service.open(s.id), 'resumed')
+        s.event(type, more)
+        await s.later(2 * MINUTE)
+        assert.deepEqual([await s.now(), last(s.t()).detail, s.notices], ['unknown/agy_not_reopened', undefined, told])
+        assert.equal(s.t().evidence.some((e) => e.status === 'failed'), false)
+        s.clock.ahead += 1000
+        assert.equal(await s.service.open(s.id), 'resumed', 'the next try')
+        s.starts()
+        s.says('working', A)
+        assert.equal(await s.now(), 'running/agy_working')
+      })
+    }
+
+    it('notices within seconds how the opening went, also for a task from last week', async () => {
+      const s = await closed()
+      s.clock.ahead += 7 * 24 * 60 * MINUTE
+      await s.now()
+      assert.equal(await s.service.open(s.id), 'resumed')
+      s.event('refused', { reason: 'cli_missing', detail: 'agy' })
+      assert.equal(await s.now(), 'unknown/agy_not_reopened')
+      s.clock.ahead += 1000
+      assert.equal(await s.service.open(s.id), 'resumed', 'the next try, at once')
+    })
+
+    it('keeps its reason while its new terminal says nothing', async () => {
+      const s = await reopened()
+      await s.later(130_000)
+      assert.equal(await s.now(), 'unknown/agy_stopped')
+    })
+
+    it('has one terminal, however often the person asks for it before its launcher comes', async () => {
+      const s = await closed()
+      assert.deepEqual([await s.service.open(s.id), await s.service.open(s.id)], ['resumed', 'focused'])
+      assert.equal(s.terminals.opened.length, 2)
+      s.clock.ahead += 2 * MINUTE
+      assert.equal(await s.service.open(s.id), 'resumed', 'it never came')
+    })
+
+    it('is followed in the terminal that was opened, also when Orca could not save it at once', async () => {
+      const s = await closed()
+      const before = s.t().runDir
+      s.kv.broken = true
+      assert.equal(await s.service.open(s.id), 'resumed')
+      await assert.rejects(s.service.open(s.id), StorageError, 'nothing more is opened')
+      assert.equal(s.terminals.opened.length, 2)
+      s.kv.broken = false
+      await s.service.tick()
+      assert.notEqual(s.t().runDir, before)
+      assert.deepEqual([s.t().terminalId, await s.service.open(s.id)], ['term-1', 'focused'])
+    })
+  })
+
+  it('shows no answer of another conversation that is on the screen before the status says so', async () => {
+    const s = await played()
+    s.says('working', 'c1')
+    s.says('idle', 'c1')
+    s.shows(...answered('task A', 'answer of A'))
+    assert.equal(await s.now(), 'unknown/agy_stopped')
+    await s.later(20_000)
+    s.shows(...answered('something else', 'answer of B'))
+    await s.now()
+    assert.equal(s.t().lastReply, 'answer of A')
+
+    const next = await setup({ w: s.w, base: s.base, kv: s.kv, terminals: s.terminals })
+    next.clock.ahead = s.clock.ahead
+    for (let i = 0; i < 3; i++) await next.service.tick()
+    assert.equal(next.task(s.id).lastReply, 'answer of A', 'a worker that has just started')
+
+    // Shorter than the time between two looks
+    s.says('working', 'c1')
+    s.says('idle', 'c1')
+    s.shows(...answered('and more', 'second answer of A'))
+    await s.now()
+    assert.equal(s.t().lastReply, 'second answer of A')
+  })
+
+  it('a worker that has just started says at once how a CLI has ended', async () => {
+    const s = await closed()
+    const next = await setup({ w: s.w, base: s.base, kv: s.kv, terminals: s.terminals })
+    assert.equal((await next.service.check(s.id)).seen?.code, 'agy_stopped')
+  })
+
+  it('shows no answer either that comes while the screen is read', async () => {
+    const s = await played()
+    s.says('working', 'c1')
+    s.says('idle', 'c1')
+    s.shows(...answered('task A', 'answer of A'))
+    await s.service.tick()
+    const read = s.terminals.read.bind(s.terminals)
+    s.terminals.read = async (id) => {
+      s.shows(...answered('something else', 'answer of B'))
+      s.says('idle', 'c2')
+      return read(id)
+    }
+    await s.now()
+    assert.equal(s.t().lastReply, undefined)
+  })
+
+  it('still works after the computer slept for two hours, and the next one waits', async () => {
+    const s = await played('first', { maxLive: 1 })
+    s.says('working', 'c1')
+    assert.equal(await s.now(), 'running/agy_working')
+    const next = await s.send('antigravity', 'second')
+    s.clock.ahead += 120 * MINUTE
+    assert.deepEqual([await s.now(), s.task(next).queued], ['running/agy_working', true])
+    await s.later(61 * MINUTE)
+    assert.deepEqual([await s.now(), s.task(next).queued], ['unknown/agy_silent', false], 'an hour in which it could have reported')
+  })
+
   it('does not count the work before its command was run again in the terminal', async () => {
     const s = await played()
     s.says('working', 'c1')
@@ -941,7 +1173,7 @@ describe('antigravity, with a CLI that the test plays', () => {
     assert.equal(s.t().lastReply, 'first answer')
     s.says('working', 'c1')
     s.says('idle', 'c1')
-    s.shows(...Array.from({ length: 396 }, (_, i) => `  row ${i}`), RULE, '>', RULE, '? for shortcuts')
+    s.shows(...LONG)
     await s.now()
     assert.equal(s.t().lastReply, undefined)
   })
@@ -995,14 +1227,46 @@ describe('a terminal that does not do its part', () => {
       if (provider === 'claude') await until(async () => (await s.service.check(id), s.task(id).status === 'running'), 'running')
     })
 
-    it(`${provider}: no terminal opens when Node.js is missing, which would only be seen there`, async () => {
-      const s = await setup()
+    it(`${provider}: a terminal opens also when the plugin finds no Node.js, because its PATH can be another one`, async () => {
+      const w = world()
       // A folder of that name is no program, and a relative path would mean the project.
-      s.w.env.PATH = [s.w.bin, 'relative', tempDir()].join(delimiter)
-      mkdirSync(join(s.w.bin, WINDOWS ? 'node.exe' : 'node'))
-      const id = await s.send(provider, 'x')
-      assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['failed', 'node_missing'])
-      assert.deepEqual([s.terminals.opened, s.w.calls()], [[], []])
+      const env = { ...w.env, PATH: [w.bin, 'relative', tempDir()].join(delimiter) }
+      mkdirSync(join(w.bin, WINDOWS ? 'node.exe' : 'node'))
+      const s = await setup({ w, env })
+      await s.send(provider, 'x')
+      await until(() => w.calls().length === 1, 'the CLI in the terminal')
+
+      s.terminals.silent = true
+      const id = await s.send(provider, 'y')
+      assert.equal(s.task(id).status, 'starting')
+      s.clock.ahead += 2 * MINUTE
+      await s.reach(id, 'failed')
+      assert.equal(last(s.task(id)).code, 'node_missing', 'the likely reason when nothing came of it')
+      assert.equal(s.w.calls().length, 1)
+    })
+
+    it(`${provider}: does not need the person for ever when its prompt is gone and nothing comes after it`, async () => {
+      const s = await setup({ options: { maxLive: 1 } })
+      s.terminals.silent = true
+      const [id, next] = [await s.send(provider, 'first'), await s.send(provider, 'second')]
+      appendFileSync(join(s.task(id).runDir!, 'events.jsonl'), `${JSON.stringify({ t: Date.now(), type: 'launcher', pid: process.pid, command: provider, args: [] })}\n`)
+      const shows = (...rows: string[]): void => void (s.terminals.opened[0]!.rows = rows)
+      shows('Please sign in to continue')
+      await s.later(5 * MINUTE)
+      assert.deepEqual([s.task(id).status, s.task(next).queued], ['needs_input', true], 'as long as it asks')
+      shows('Signed in.')
+      await s.later(MINUTE)
+      shows('Please sign in to continue')
+      await s.later(MINUTE)
+      shows('Signed in.')
+      await s.later(MINUTE)
+      assert.deepEqual([s.task(id).status, s.task(next).queued], ['needs_input', true], 'it may still begin')
+      // The person closes the lid. When the computer wakes, it gets the same time again.
+      s.clock.ahead += 60 * MINUTE
+      await s.later(MINUTE)
+      assert.equal(s.task(id).status, 'needs_input')
+      await s.later(MINUTE)
+      assert.deepEqual([s.task(id).status, last(s.task(id)).code, s.task(next).queued], ['unknown', provider === 'claude' ? 'cli_waits' : 'agy_silent', false])
     })
 
     it(`${provider}: a terminal that cannot be opened means failed, and nothing was sent`, async () => {

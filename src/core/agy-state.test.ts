@@ -25,7 +25,7 @@ const SEEN: AgyState[] = [
   row(118.7, 'idle', C)
 ]
 const view = (states: AgyState[], sec: number, more: Partial<AgyFacts> = {}) =>
-  decideAntigravity({ states: states.filter((r) => r.s <= sec * 1000), resumed: false, ended: false, now: sec * 1000, ...more })
+  decideAntigravity({ states: states.filter((r) => r.s <= sec * 1000), resumed: false, ended: false, live: false, now: sec * 1000, awakeSince: -Infinity, ...more })
 const look = (...args: Parameters<typeof view>) => {
   const { seen } = view(...args)
   return seen && `${seen.status}/${seen.code}`
@@ -54,17 +54,20 @@ describe('the recorded session', () => {
   })
 })
 
-it('is never done, whatever the CLI reports', () => {
+it('is never done, whatever the CLI reports, and never left running or waiting after its end', () => {
   const names = ['idle', 'working', 'tool_use', 'reviewing', 'authenticating', 'initializing', 'error', 'unnamed']
   const rows = names.flatMap((state) => [C, 'c2', undefined].map((conversation) => ({ state, ...(conversation ? { conversation } : {}) })))
-  const statuses = new Set<string | undefined>()
+  const [open, after] = [new Set<string | undefined>(), new Set<string | undefined>()]
   for (const a of rows) for (const b of rows) for (const c of rows) {
     const states = [a, b, c].map((r, i) => ({ ...r, s: i * 1000 }))
-    for (const ended of [false, true]) for (const resumed of [false, true]) for (const now of [3000, 24 * SILENT_MS]) {
-      statuses.add(decideAntigravity({ states, ended, resumed, now }).seen?.status)
+    for (const live of [false, true]) for (const resumed of [false, true]) for (const now of [3000, 24 * SILENT_MS]) {
+      const facts = { states, live, resumed, now, awakeSince: -Infinity }
+      open.add(decideAntigravity({ ...facts, ended: false }).seen?.status)
+      if (live) after.add(decideAntigravity({ ...facts, ended: true }).seen?.status)
     }
   }
-  assert.deepEqual([...statuses].sort(), ['running', 'unknown', undefined])
+  assert.deepEqual([...open].sort(), ['running', 'unknown', undefined])
+  assert.deepEqual([...after], ['unknown'])
 })
 
 describe('after work', () => {
@@ -90,12 +93,18 @@ describe('after work', () => {
     assert.equal(look([row(1, 'working', C)], SILENT_MS / 1000), RUNNING)
     assert.equal(look([row(1, 'working', C)], SILENT_MS / 1000 + 2), 'unknown/agy_silent')
   })
+
+  it('but while the computer slept there could be no news', () => {
+    const [woke, now] = [3 * SILENT_MS, (minutes: number) => 3 * SILENT_MS / 1000 + minutes * 60]
+    assert.equal(look([row(1, 'working', C)], now(1), { awakeSince: woke }), RUNNING)
+    assert.equal(look([row(1, 'working', C)], now(61), { awakeSince: woke }), 'unknown/agy_silent')
+  })
 })
 
 describe('after the clock was set back', () => {
   const HOUR = 3600
   const at = (states: AgyState[], sec: number) => {
-    const { seen } = decideAntigravity({ states, resumed: false, ended: false, now: sec * 1000 })
+    const { seen } = decideAntigravity({ states, resumed: false, ended: false, live: false, now: sec * 1000, awakeSince: -Infinity })
     return seen && `${seen.status}/${seen.code}`
   }
   const before = [row(9 * HOUR, 'idle', C), row(9 * HOUR + 1, 'working', C)]
@@ -122,6 +131,17 @@ describe('idle without work', () => {
     assert.equal(look([...resumed, row(110, 'working', C)], 111, { resumed: true }), RUNNING)
   })
 
+  it('but it says that nobody is waited for any more, when the task still counts as running or waiting', () => {
+    const live = { resumed: true, live: true }
+    const opened = [row(0, 'authenticating'), row(3, 'idle', C)]
+    assert.equal(look(opened, 2, live), undefined, 'it is not open yet')
+    assert.equal(look(opened, 9, live), STOPPED)
+    assert.equal(look(opened, 9, { ...live, asks: box }), ASKS)
+    assert.equal(look(opened, 9, { ...live, ended: true }), CLOSED, 'closed again')
+    assert.equal(look([...opened, row(5, 'error', C)], 9, live), ERROR)
+    assert.equal(look([...opened, row(5, 'idle', 'c2')], 9, live), CLOSED, 'left for another one')
+  })
+
   it('and work without a conversation is nobody\'s', () => {
     assert.equal(look([row(1, 'working'), row(2, 'idle')], 100), undefined)
   })
@@ -141,6 +161,11 @@ describe('another conversation in the same terminal', () => {
   it('and coming back to ours finishes nothing', () => {
     const back = [row(1, 'working', C), row(10, 'idle', 'c2'), row(20, 'idle', C)]
     assert.deepEqual([look(back, 100), view(back, 100).ours], [STOPPED, true])
+  })
+
+  it('knows when ours has worked last, which tells one stop from the next', () => {
+    for (const [sec, worked] of [[2, undefined], [42, 3.6], [97, 91.6], [119, 113.2]] as const) assert.equal(view(SEEN, sec).worked, worked && worked * 1000, `at ${sec} s`)
+    assert.equal(view([...SEEN, row(130, 'working', 'c2')], 131).worked, 113.2 * 1000, 'not that of another one')
   })
 
   it('the screen is ours only while the newest state says so', () => {

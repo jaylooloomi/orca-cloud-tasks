@@ -9,8 +9,8 @@ import { asksPerson, atEnd, claudeCodeNote, claudeSession, lastWords } from '../
 import type { ClaudeChecksMade, TaskRecord } from '../core/types'
 import type { ClaudeCheck } from './claude-check'
 import { isFolder, readRun, type RunFolders } from './runs'
-import { openTerminal, screenOf, type TerminalOptions } from './terminal'
-import { isLate, neverPickedUp } from './waiting'
+import { hasNode, openTerminal, screenOf, type TerminalOptions } from './terminal'
+import { neverPickedUp, Silence } from './waiting'
 
 export interface ClaudeOptions extends TerminalOptions {
   runs: RunFolders
@@ -33,6 +33,7 @@ export class ClaudeProvider implements Provider {
   private queue: Promise<unknown> = Promise.resolve()
   /** What this worker knows of each task's checks. A stored record that goes back must not bring checks back. */
   private readonly spent = new Map<string, ClaudeChecksMade>()
+  private readonly silence = new Silence()
 
   constructor(private readonly options: ClaudeOptions) {
     this.now = options.now ?? Date.now
@@ -54,11 +55,15 @@ export class ClaudeProvider implements Provider {
 
   withdraw(task: TaskRecord): boolean {
     this.spent.delete(task.id)
+    this.silence.end(task.id)
     return this.options.runs.withdraw(task.runDir)
   }
 
   async observe(task: TaskRecord, look: LookOptions): Promise<Observation | undefined> {
-    return task.cloudId === undefined ? this.observeStart(task) : this.observeSession(task, task.cloudId, look)
+    if (task.cloudId !== undefined) return this.observeSession(task, task.cloudId, look)
+    const seen = await this.observeStart(task, look)
+    if (seen) this.silence.end(task.id)
+    return seen
   }
 
   /** While another check is planned, which can take longer than unknown tasks are looked at. */
@@ -67,11 +72,11 @@ export class ClaudeProvider implements Provider {
   }
 
   /** From the terminal: was a session created? */
-  private async observeStart(task: TaskRecord): Promise<Observation | undefined> {
+  private async observeStart(task: TaskRecord, { awakeSince }: LookOptions): Promise<Observation | undefined> {
     const now = this.now()
     const run = readRun(task.runDir, now)
     if (run.notStarted) return { status: 'failed', ...run.notStarted }
-    if (!run.launcher) return neverPickedUp(task, now, () => this.withdraw(task))
+    if (!run.launcher) return neverPickedUp(task, now, () => this.withdraw(task), hasNode(this.options.env))
     if (run.unsure) return undefined
     const rows = await screenOf(this.options.port, task)
     const session = claudeSession(rows)
@@ -93,7 +98,7 @@ export class ClaudeProvider implements Provider {
     if (endedAt === undefined) {
       const asks = asksPerson(rows, task.prompt)
       if (asks !== undefined) return { status: 'needs_input', code: 'terminal_asks', detail: asks }
-      return isLate(task, now) ? { status: 'unknown', code: 'cli_waits' } : undefined
+      return this.silence.after(task, now, awakeSince, 'cli_waits')
     }
     if (since(endedAt, now) < SCREEN_LAG_MS) return undefined
     return { status: 'unknown', code: 'cli_no_session', detail: lastWords(atEnd(rows)) }

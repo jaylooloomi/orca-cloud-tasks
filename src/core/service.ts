@@ -322,16 +322,23 @@ export class TaskService {
   }
 
   private async openOnce(id: string): Promise<OpenResult> {
+    // Without what could not be saved before, the record names an older terminal.
+    const unsaved = this.unsaved.get(id)
+    if (unsaved) await this.settle(id, unsaved)
     const t = this.require(id)
     const provider = this.deps.providers[t.provider]
     if (!provider.open) return 'nothing'
     const { result, patch } = await provider.open(t)
     if (patch) {
-      await this.deps.store.mutate(() => {
-        const cur = this.get(id)
-        if (cur) this.deps.store.put({ ...cur, ...patch })
-      })
-      this.changed()
+      const save = async (): Promise<void> => {
+        await this.deps.store.mutate(() => {
+          const cur = this.get(id)
+          if (cur) this.deps.store.put({ ...cur, ...patch })
+        })
+        this.changed()
+      }
+      // The terminal is there, whether Orca can save that now or at the next look.
+      await this.settle(id, save).catch(() => undefined)
     }
     return result
   }

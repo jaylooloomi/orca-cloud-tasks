@@ -23,10 +23,8 @@ export interface TerminalOptions {
 const ROWS = 400
 
 /** Opens a terminal in the task's workspace that runs the launcher. */
-export async function openTerminal({ port, env = process.env }: TerminalOptions, task: TaskRecord, title: string, script: string): Promise<string> {
+export async function openTerminal({ port }: TerminalOptions, task: TaskRecord, title: string, script: string): Promise<string> {
   const command = terminalCommand(script)
-  // Without Node only the terminal would say so. The task would wait for its start and hold a slot.
-  if (!hasNode(env)) throw new LaunchError({ code: 'node_missing' })
   try {
     return await port.create({ workspaceId: task.workspace.id, title, command })
   } catch (err) {
@@ -34,8 +32,12 @@ export async function openTerminal({ port, env = process.env }: TerminalOptions,
   }
 }
 
-/** A relative folder on PATH is left out: it would mean one in the project. */
-function hasNode(env: NodeJS.ProcessEnv): boolean {
+/**
+ * Whether the plugin finds Node. A terminal can find it nevertheless: on macOS and Linux Orca starts its
+ * plugins without waiting for the PATH of the person's shell. So this warns and explains, and refuses nothing.
+ * A relative folder on PATH is left out: it would mean one in the project.
+ */
+export function hasNode(env: NodeJS.ProcessEnv = process.env): boolean {
   const names = process.platform === 'win32' ? ['node.exe', 'node.cmd', 'node.bat'] : ['node']
   const dirs = (env.PATH ?? '').split(delimiter).map((dir) => dir.replace(/^"(.*)"$/, '$1')).filter(isAbsolute)
   return dirs.some((dir) => names.some((name) => canRun(join(dir, name))))

@@ -147,9 +147,20 @@ describe('Antigravity', () => {
 
   it('asks for something where its input box should be, or before it has begun', () => {
     const signIn = [...HEADER, 'Please sign in to continue']
-    for (const begun of [true, false]) assert.equal(agyAsks(signIn, PROMPT, begun), 'Please sign in to continue')
+    for (const begun of [true, false]) for (const resumed of [true, false]) assert.equal(agyAsks(signIn, PROMPT, { begun, resumed }), 'Please sign in to continue')
     const answer = [...HEADER, ...ASKED, '  Accept the terms of service on that page.', ...BOX]
-    assert.equal(agyAsks(answer, PROMPT, true), undefined, 'words of an answer')
+    assert.equal(agyAsks(answer, PROMPT, { begun: true, resumed: false }), undefined, 'words of an answer')
+    assert.equal(agyAsks([...signIn, ...BOX], PROMPT, { begun: false, resumed: false }), 'Please sign in to continue', 'no answer can be there yet')
+  })
+
+  it('asks for nothing with the old answers that it draws when a conversation is opened again', () => {
+    const again = { begun: false, resumed: true }
+    const old = [...HEADER, ...ASKED, '  Users who are not logged in see this page.']
+    assert.equal(agyAsks([...old, ...BOX], PROMPT, again), undefined)
+    assert.equal(agyAsks(old, PROMPT, again), undefined, 'its input box is not there yet')
+    assert.equal(agyAsks([old.at(-1)!, ...BOX], PROMPT, again), undefined, 'what was asked is above the rows that can be read')
+    const choice = [...HEADER, 'Do you trust this folder?', '> 1. Yes', '  2. No']
+    assert.equal(agyAsks(choice, PROMPT, again), 'Do you trust this folder?', 'a choice is not a conversation')
   })
 
   it('has an open question only while its box is at the bottom', () => {

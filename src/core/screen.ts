@@ -124,10 +124,14 @@ export function agyQuestion(rows: readonly string[]): { question?: string } | un
 
 /**
  * asksPerson() for Antigravity. Once it has begun, the screen holds its answers too, and they can hold
- * any words; a real prompt then takes the place of the input box.
+ * any words; a real prompt then takes the place of the input box. A conversation that is opened again
+ * is drawn with its old answers, also before the box is there; a real prompt comes before all of that.
  */
-export function agyAsks(rows: readonly string[], own: string, begun: boolean): string | undefined {
-  return begun && inputBox(rows) >= 0 ? undefined : asksPerson(rows, own)
+export function agyAsks(rows: readonly string[], own: string, { begun, resumed }: { begun: boolean; resumed: boolean }): string | undefined {
+  if ((begun || resumed) && inputBox(rows) >= 0) return undefined
+  // Not the choices of a prompt: "> 1. Yes"
+  if (resumed && !begun && rows.some((r) => /^> (?!\d+\. )\S/.test(r))) return undefined
+  return asksPerson(rows, own)
 }
 
 /**

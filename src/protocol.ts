@@ -16,6 +16,8 @@ export interface PanelState {
   /** Codex environment setting: an id, or why there is none. Without one Codex cannot change files. */
   environment: { state: 'none' | 'invalid' | 'set'; id?: string }
   autoCheck: boolean
+  /** The plugin finds Node.js, which starts every task. A terminal can have another PATH and find it nevertheless. */
+  node: boolean
 }
 
 export interface WorkspaceRow {

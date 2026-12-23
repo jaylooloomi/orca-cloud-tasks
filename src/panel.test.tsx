@@ -16,7 +16,7 @@ const task = (over: Partial<TaskSummary> = {}): TaskSummary => ({
 })
 const draft = (over: Partial<TaskSummary> = {}): TaskSummary => task({ turns: 0, ...over })
 const state = (tasks: TaskSummary[] = [], over: Partial<PanelState> = {}): PanelState => ({
-  tasks, unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, ...over
+  tasks, unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, node: true, ...over
 })
 const PLACES = { workspaces: [{ id: 'here', name: 'demo / here', detail: '/work/demo' }], focusedId: 'here', hidden: 0 }
 
@@ -101,6 +101,16 @@ describe('before a task is sent', () => {
       assert.deepEqual(asked(host, 'tasks.confirm'), [{ id: 't1', ...(texts[0] === 'env_1' ? { environment: 'env_1' } : {}) }], 'with what was shown')
     })
   }
+
+  test('a missing Node.js is named before the person confirms, and refuses nothing', async () => {
+    for (const [provider, text] of [['codex', 'Without it this task cannot start.'], ['claude', 'If your terminal finds none either'], ['antigravity', 'If your terminal finds none either']] as const) {
+      const without = await show(state([draft({ provider })], { node: false }))
+      assert.ok(says(without.panel, 'Node.js was not found on the PATH that Orca gave this plugin.') && says(without.panel, text), provider)
+      assert.ok(!without.panel.find(button('Confirm and send'))!.disabled)
+      const { panel } = await show(state([draft({ provider })]))
+      assert.ok(!says(panel, 'Node.js'))
+    }
+  })
 
   test('a changed setting is shown before the task can be confirmed again', async () => {
     let id = 'env_A'

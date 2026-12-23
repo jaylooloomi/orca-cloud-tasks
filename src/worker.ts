@@ -18,7 +18,7 @@ import { ClaudeChecks } from './providers/claude-check'
 import { cliSource } from './providers/clis'
 import { CodexProvider } from './providers/codex'
 import { RunFolders } from './providers/runs'
-import type { TerminalPort } from './providers/terminal'
+import { hasNode, type TerminalPort } from './providers/terminal'
 
 const TICK_MS = 5_000
 const SURE_AFTER_MS = 2_000
@@ -216,7 +216,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       maxLive: o.maxLive,
       enabled: o.enabled,
       environment: o.environment === INVALID_ENVIRONMENT ? { state: 'invalid' as const } : environment ? { state: 'set' as const, id: environment } : { state: 'none' as const },
-      autoCheck: await autoCheck()
+      autoCheck: await autoCheck(),
+      node: hasNode()
     }
   })
   orca.panels.handle('tasks.get', async (input) => {

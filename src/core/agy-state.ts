@@ -10,7 +10,7 @@
 // unknown, and the person looks at its terminal.
 import type { Observation } from './provider'
 import { since } from './schedule'
-import type { TaskStatus } from './types'
+import type { ReasonCode, TaskStatus } from './types'
 
 /** One recorder run. `s` is when that process started: runs overlap, so file order is not time order. */
 export interface AgyState {
@@ -33,9 +33,13 @@ export interface AgyFacts {
   resumed: boolean
   /** The CLI has ended, or its terminal has gone away. */
   ended: boolean
+  /** The task still counts as running or waiting for the person. */
+  live: boolean
   /** The question box, when it is on the screen. */
   asks?: { question?: string }
   now: number
+  /** Nothing could be reported before this: the computer slept. */
+  awakeSince: number
 }
 
 export interface AgyView {
@@ -43,6 +47,8 @@ export interface AgyView {
   seen?: Observation & { status: Exclude<TaskStatus, 'done'> }
   /** The terminal shows our conversation, or did when the CLI ended: only then is its text about this task. */
   ours: boolean
+  /** When our conversation has worked last, in this run. It tells one stop from the next. */
+  worked?: number
 }
 
 function inOrder(states: readonly AgyState[]): AgyState[] {
@@ -59,7 +65,7 @@ function inOrder(states: readonly AgyState[]): AgyState[] {
   return rows.sort((a, b) => a.clock - b.clock || a.row.s - b.row.s).map(({ row }) => row)
 }
 
-export function decideAntigravity({ states, resumed, ended, asks, now }: AgyFacts): AgyView {
+export function decideAntigravity({ states, resumed, ended, live, asks, now, awakeSince }: AgyFacts): AgyView {
   const rows = inOrder(states)
   const newest = rows.at(-1)
   const conversation = rows.find((r) => r.conversation && (resumed || WORK.has(r.state)))?.conversation
@@ -72,13 +78,17 @@ export function decideAntigravity({ states, resumed, ended, asks, now }: AgyFact
   const left = ended || (newest.conversation !== undefined && !ours)
   const own = rows.filter((r) => r.conversation === conversation)
   const last = left ? own.at(-1)! : newest
+  const worked = own.filter((r) => WORK.has(r.state)).at(-1)?.s
+  const view = (status: 'running' | 'unknown', code: ReasonCode): AgyView => ({ seen: { status, code }, ours, worked })
   if (!left && (asks !== undefined || last.confirm)) {
-    return { seen: { status: 'needs_input', code: 'agy_question', ...(asks?.question ? { detail: asks.question } : {}) }, ours }
+    return { seen: { status: 'needs_input', code: 'agy_question', ...(asks?.question ? { detail: asks.question } : {}) }, ours, worked }
   }
-  if (!own.some((r) => WORK.has(r.state))) return { ours }
-  if (last.state === 'error') return { seen: { status: 'unknown', code: 'agy_error' }, ours }
-  if (!WORK.has(last.state) || last.conversation === undefined) return { seen: { status: 'unknown', code: 'agy_stopped' }, ours }
-  if (left) return { seen: { status: 'unknown', code: 'agy_closed' }, ours }
-  if (since(last.s, now) > SILENT_MS) return { seen: { status: 'unknown', code: 'agy_silent' }, ours }
-  return { seen: { status: 'running', code: 'agy_working' }, ours }
+  // Only opened again. That is no news, but nobody is waited for any more.
+  if (worked === undefined && !live) return { ours }
+  if (worked === undefined && left) return view('unknown', 'agy_closed')
+  if (last.state === 'error') return view('unknown', 'agy_error')
+  if (!WORK.has(last.state) || last.conversation === undefined) return view('unknown', 'agy_stopped')
+  if (left) return view('unknown', 'agy_closed')
+  if (Math.min(since(last.s, now), since(awakeSince, now)) > SILENT_MS) return view('unknown', 'agy_silent')
+  return view('running', 'agy_working')
 }

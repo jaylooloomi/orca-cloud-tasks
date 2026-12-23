@@ -6,14 +6,15 @@
 // list of trusted folders without asking (measured), which would also trust it for later local work.
 import { join } from 'node:path'
 import { decideAntigravity } from '../core/agy-state'
-import type { Observation, OpenResult, Provider } from '../core/provider'
+import type { LookOptions, Observation, OpenResult, Provider } from '../core/provider'
 import { agyAsks, agyQuestion, agyReply, agyResumeId, atEnd, lastWords } from '../core/screen'
 import { since } from '../core/schedule'
+import { isLive } from '../core/state'
 import type { TaskRecord } from '../core/types'
 import { quotePath, readRun, type RunFolders, type RunSpec } from './runs'
 import { STATUSLINE_SCRIPT } from './scripts'
-import { openTerminal, screenOf, type TerminalOptions } from './terminal'
-import { isLate, neverPickedUp } from './waiting'
+import { hasNode, openTerminal, screenOf, type TerminalOptions } from './terminal'
+import { LAUNCH_DEADLINE_MS, neverPickedUp, Silence } from './waiting'
 
 /**
  * Turns off a question that the CLI asks the terminal when it starts. The answer can arrive in pieces, and
@@ -22,6 +23,11 @@ import { isLate, neverPickedUp } from './waiting'
 const QUIET_START = { AGY_CLI_OSC7501: 'off' }
 /** How long after its exit the terminal is still read for the id. */
 const EXIT_WATCH_MS = 120_000
+/**
+ * How long after a stop its answer is read. The person can go to another conversation in the same terminal,
+ * and its answer can be on the screen before the status says so, if it says so at all.
+ */
+const READ_FOR_MS = 12_000
 
 export interface AntigravityOptions extends TerminalOptions {
   runs: RunFolders
@@ -33,8 +39,9 @@ export class AntigravityProvider implements Provider {
   /** The person goes on in the terminal, which stays open. */
   readonly supportsFollowUp = false
   private readonly now: () => number
-  /** Tasks whose agent was idle at the last look. */
-  private readonly idle = new Set<string>()
+  /** Tasks whose agent had stopped at the last look, after which work, and when that was reported first. */
+  private readonly stops = new Map<string, { worked?: number; reportedAt?: number }>()
+  private readonly silence = new Silence()
 
   constructor(private readonly options: AntigravityOptions) {
     this.now = options.now ?? Date.now
@@ -67,35 +74,55 @@ export class AntigravityProvider implements Provider {
   }
 
   withdraw(task: TaskRecord): boolean {
+    this.stops.delete(task.id)
+    this.silence.end(task.id)
     return this.options.runs.withdraw(task.runDir)
   }
 
-  async observe(task: TaskRecord): Promise<Observation | undefined> {
+  async observe(task: TaskRecord, { awakeSince }: LookOptions): Promise<Observation | undefined> {
+    const seen = await this.read(task, awakeSince)
+    if (seen) this.silence.end(task.id)
+    return seen
+  }
+
+  private async read(task: TaskRecord, awakeSince: number): Promise<Observation | undefined> {
     const now = this.now()
     const run = readRun(task.runDir, now)
-    if (run.notStarted) return { status: 'failed', ...run.notStarted }
-    if (!run.launcher) return neverPickedUp(task, now, () => this.withdraw(task))
+    const resumed = reopenedAt(task) !== undefined
+    // Its text was sent long ago, so a conversation that cannot be opened again has not failed.
+    if (run.notStarted) return resumed ? { status: 'unknown', code: 'agy_not_reopened' } : { status: 'failed', ...run.notStarted }
+    if (!run.launcher) {
+      if (resumed) return this.silence.after(task, now, awakeSince, 'agy_not_reopened')
+      return neverPickedUp(task, now, () => this.withdraw(task), hasNode(this.options.env))
+    }
     if (run.unsure) return undefined
     const ended = run.exit !== undefined || run.goneAt !== undefined
     const screen = await screenOf(this.options.port, task)
     const rows = ended ? atEnd(screen) : screen
     const begun = run.states.some((s) => s.conversation !== undefined)
-    const { seen, ours } = decideAntigravity({ states: run.states, resumed: isResume(task), ended, asks: agyQuestion(rows), now })
-    if (!ended && seen?.status !== 'needs_input') {
-      const asks = agyAsks(rows, task.prompt, begun)
+    const question = agyQuestion(rows)
+    const { seen, ours, worked } = decideAntigravity({ states: run.states, resumed, ended, live: isLive(task.status), asks: question, now, awakeSince })
+    if (!ended && question === undefined && seen?.status !== 'needs_input') {
+      const asks = agyAsks(rows, task.prompt, { begun, resumed })
       if (asks !== undefined) return { status: 'needs_input', code: 'terminal_asks', detail: asks }
     }
-    if (!seen) return isLate(task, now) ? { status: 'unknown', code: 'agy_silent' } : undefined
+    if (!seen) return this.silence.after(task, now, awakeSince, 'agy_silent')
     // One that does not know our options says so and ends.
     if (!begun) return ended ? { ...seen, detail: lastWords(rows) } : seen
 
-    // Between two steps an agent can be idle for a moment (0.3 s were recorded). So the next look decides.
-    const idleBefore = this.idle.has(task.id)
-    if (seen.code === 'agy_stopped') this.idle.add(task.id)
-    else this.idle.delete(task.id)
-    if (seen.code === 'agy_stopped' && !idleBefore && !ended) return undefined
-
-    const reply = ours && seen.code === 'agy_stopped' ? agyReply(rows, task.prompt) : undefined
+    let reply: string | undefined
+    if (seen.code !== 'agy_stopped') this.stops.delete(task.id)
+    else {
+      const before = this.stops.get(task.id)
+      const stop = before !== undefined && before.worked === worked ? before : { worked }
+      this.stops.set(task.id, stop)
+      // Between two steps an agent can be idle for a moment (0.3 s were recorded). So the next look decides.
+      if (stop !== before && !ended) return undefined
+      stop.reportedAt ??= reportedAt(task, worked) ?? now
+      // Not when it goes on, or shows another conversation, while the screen is read.
+      const same = readRun(task.runDir, now).states.at(-1)?.s === run.states.at(-1)?.s
+      if (ours && worked !== undefined && since(stop.reportedAt, now) < READ_FOR_MS && same) reply = agyReply(rows, task.prompt)
+    }
     const cloudId = ours && run.exit && task.cloudId === undefined ? agyResumeId(rows) : undefined
     // An answer that cannot be read takes the place of the one before it: that is no longer the newest.
     const patch = { ...(reply === undefined ? {} : { lastReply: reply || undefined }), ...(cloudId ? { cloudId } : {}) }
@@ -104,25 +131,39 @@ export class AntigravityProvider implements Provider {
 
   /** The person can go on in the terminal, and the exit of the CLI prints the id. */
   watches(task: TaskRecord): boolean {
-    const run = readRun(task.runDir, this.now())
-    return run.alive || (run.exit !== undefined && task.cloudId === undefined && since(run.exit.at, this.now()) < EXIT_WATCH_MS)
+    const now = this.now()
+    const run = readRun(task.runDir, now)
+    const opened = reopenedAt(task)
+    if (run.alive || (opened !== undefined && since(opened, now) < LAUNCH_DEADLINE_MS)) return true
+    return run.exit !== undefined && task.cloudId === undefined && since(run.exit.at, now) < EXIT_WATCH_MS
   }
 
   async open(task: TaskRecord): Promise<{ result: OpenResult; patch?: Partial<TaskRecord> }> {
     const { port, runs } = this.options
-    const alive = readRun(task.runDir, this.now()).alive
-    if ((alive || task.cloudId === undefined) && task.terminalId !== undefined && (await port.focus(task.terminalId))) {
+    const now = this.now()
+    const run = readRun(task.runDir, now)
+    const opened = reopenedAt(task)
+    // The launcher needs some seconds until it reports. A second press must not open a second terminal.
+    const opening = opened !== undefined && !run.launcher && !run.notStarted && since(opened, now) < LAUNCH_DEADLINE_MS
+    if ((run.alive || opening || task.cloudId === undefined) && task.terminalId !== undefined && (await port.focus(task.terminalId))) {
       return { result: 'focused' }
     }
     if (task.cloudId === undefined) return { result: 'nothing' }
     // Opening a conversation again sends nothing and uses no quota.
-    const runDir = runs.pathOf(task.id, task.turns, this.now().toString(36))
+    const runDir = runs.pathOf(task.id, task.turns, now.toString(36))
     const started = await this.start(task, runDir, { prompt: 'none' })
     return { result: 'resumed', patch: { runDir, ...started } }
   }
 }
 
-/** Run folders of a reopened conversation end in "-r<time>". */
-function isResume(task: TaskRecord): boolean {
-  return /-r[a-z0-9]+$/.test(task.runDir ?? '')
+/** Run folders of a conversation that was opened again end in "-r<time>". */
+function reopenedAt(task: TaskRecord): number | undefined {
+  const time = /-r([a-z0-9]+)$/.exec(task.runDir ?? '')?.[1]
+  return time === undefined ? undefined : parseInt(time, 36)
+}
+
+/** When this stop was stored, if a worker before this one did it. */
+function reportedAt(task: TaskRecord, worked: number | undefined): number | undefined {
+  const last = task.evidence.at(-1)
+  return last?.code === 'agy_stopped' && worked !== undefined && last.at >= worked ? last.at : undefined
 }

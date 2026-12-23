@@ -85,7 +85,7 @@ describe('the worker', () => {
   test('starts empty, with the settings of the manifest and its item in the status bar', async () => {
     const { worker, host } = await start()
     assert.deepEqual(await worker.request('tasks.list', { locale: 'en' }), {
-      tasks: [], unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true
+      tasks: [], unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, node: true
     })
     assert.equal(bar(host).text, 'Cloud 0')
     assert.deepEqual(worker.logs, [])
@@ -98,6 +98,18 @@ describe('the worker', () => {
     } finally {
       process.env.CLOUD_TASKS_CLIS_WITHIN = TEST_CLIS.within
     }
+  })
+
+  test('says when it finds no Node.js', async () => {
+    const { worker } = await start()
+    const { PATH } = process.env
+    process.env.PATH = tempDir()
+    try {
+      assert.equal((await list(worker)).node, false)
+    } finally {
+      process.env.PATH = PATH
+    }
+    assert.equal((await list(worker)).node, true)
   })
 
   test('offers workspaces on this computer only', async () => {
