@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { AGY_ENDED } from '../src/core/screen.ts'
+import { ENDED } from '../src/core/screen.ts'
 import { tempDir, until, WINDOWS } from '../src/providers/fixtures/kit.ts'
 import { terminalCommand } from '../src/providers/runs.ts'
 import { OrcaTerminals } from './orca-terminals.mjs'
@@ -71,7 +71,7 @@ describe('ending the CLI of Antigravity', () => {
 
   it('types nothing where no input box is: when the CLI asks something, or has ended, or never came', async () => {
     const asks = [RULE, '> the task', '? Red or blue?', 'Question', RULE, 'Question 1/1: Red or blue?', '> 1. Red', '  2. Blue', '  ↑/↓ Navigate · enter Select · esc Skip']
-    const ended = [RULE, '>', RULE, 'Resume with --remote-agent -c (or command below):', 'agy --remote-agent --conversation=01234567', AGY_ENDED, 'PS C:\\work>']
+    const ended = [RULE, '>', RULE, 'Resume with --remote-agent -c (or command below):', 'agy --remote-agent --conversation=01234567', ENDED, 'PS C:\\work>']
     for (const above of [asks, ended, ended.slice(0, 5), ['PS C:\\work>']]) {
       const s = screen({ box: null, above })
       await assert.rejects(s.exit(), /no input box/)

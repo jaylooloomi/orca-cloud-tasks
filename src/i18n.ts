@@ -51,8 +51,8 @@ const REASON: Record<ReasonCode, Both> = {
   cli_start_failed: ['The command-line tool could not be started. Nothing was sent.', '無法啟動命令列工具，沒有送出任何內容。'],
   folder_missing: ['The workspace folder does not exist. Nothing was sent.', '工作區的資料夾不存在，沒有送出任何內容。'],
   unsafe_path: [
-    'The path of your home folder has a character that cannot be passed to a terminal safely. Nothing was sent.',
-    '家目錄的路徑含有無法安全傳給終端機的字元，沒有送出任何內容。'
+    'The path of your home folder has a character that cannot be passed on safely. Nothing was sent.',
+    '家目錄的路徑含有無法安全傳遞的字元，沒有送出任何內容。'
   ],
   launch_failed: ['The task could not be started. Nothing was sent.', '無法啟動任務，沒有送出任何內容。'],
   launcher_silent: [

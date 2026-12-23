@@ -105,6 +105,11 @@ describe('decideCodex', () => {
     }
   })
 
+  it('and shows the number when it ended without a word, in a form that needs no translation', () => {
+    assert.equal(decideCodex(facts('', { exit: { code: 3 } }))?.detail, 'exit 3')
+    assert.equal(decideCodex(facts('', { exit: { code: 0 } }))?.detail, undefined)
+  })
+
   it('is failed when Codex reports that the turn failed', () => {
     const seen = decideCodex(facts(`${STARTED}\n${line({ type: 'turn.failed', error: { message: 'model error' } })}`, { exit: { code: 1 } }))
     assert.deepEqual([seen?.status, seen?.code, seen?.detail], ['failed', 'codex_turn_failed', 'model error'])

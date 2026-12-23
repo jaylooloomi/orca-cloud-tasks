@@ -2,7 +2,7 @@
 // and folders were replaced and long rules shortened (docs/verification-log.md).
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { AGY_ENDED, agyAsks, agyAtEnd, agyQuestion, agyReply, agyResumeId, asksPerson, claudeCodeNote, claudeSession, lastWords } from './screen'
+import { agyAsks, agyQuestion, agyReply, agyResumeId, asksPerson, atEnd, claudeCodeNote, claudeSession, ENDED, lastWords, STARTS } from './screen'
 
 const SHELL = 'PS C:\\work> node "C:/Users/<user>/.orca-cloud-tasks/runs/t-1/run.cjs"'
 const RULE = '─'.repeat(60)
@@ -74,10 +74,23 @@ describe('prompts for the person', () => {
   })
 })
 
-it('the last words of a CLI leave out the shell prompt', () => {
-  assert.equal(lastWords([SHELL, 'Error: no network', '', 'PS C:\\work>']), 'Error: no network')
-  assert.equal(lastWords(['error: x', 'user@host:~$'.replace('user@host', 'me')]), 'error: x')
-  assert.equal(lastWords(['', 'PS C:\\work>']), undefined)
+it('the last words of a CLI are what it wrote itself, whatever the shell looks like', () => {
+  const words = (...rows: string[]) => lastWords(atEnd([SHELL, ...rows, 'me@BOX MINGW64 /d/work (main)', '$']))
+  assert.equal(words(STARTS, 'Error: no network', '', ENDED), 'Error: no network')
+  assert.equal(words(STARTS, 'Error: no network >', ENDED), 'Error: no network >')
+  assert.equal(words(STARTS, ENDED), undefined, 'it wrote nothing')
+  assert.equal(words(STARTS, 'Error: no network'), undefined, 'the launcher did not see the end')
+  assert.equal(words('runs/t-1/run.cjs"', ENDED), undefined, 'its start is not there')
+})
+
+it('an address that the terminal has cut into two rows is not kept in part', () => {
+  const whole = 'jane.doe@example.com'
+  for (let at = 1; at < whole.length; at++) {
+    const [first, second] = [whole.slice(0, at), whole.slice(at)]
+    assert.equal(asksPerson(['', `Please sign in to continue as ${first}`, `${second} or choose another`], 'do it'), 'Please sign in to continue as <e-mail>')
+    assert.equal(lastWords(atEnd([STARTS, `Error: no access for ${first}`, `${second} here`, ENDED])), '<e-mail> here')
+  }
+  assert.equal(asksPerson(['Please sign in to continue: jane@box'], 'do it'), 'Please sign in to continue: <e-mail>', 'nor the name of the computer')
 })
 
 describe('Antigravity', () => {
@@ -110,7 +123,7 @@ describe('Antigravity', () => {
   const ID = '01234567-89ab-4cde-8f01-23456789abcd'
   const PRINTED = ['Resume with --remote-agent -c (or command below):', `agy --remote-agent --conversation=${ID}`]
   // Recorded, but for our own last line
-  const EXITED = [...FINISHED.slice(0, -1), ...PRINTED, AGY_ENDED, 'PS C:\\work>']
+  const EXITED = [...FINISHED.slice(0, -1), ...PRINTED, ENDED, 'PS C:\\work>']
 
   it('shows its answer without our prompt and the steps before it', () => {
     assert.equal(agyReply(FINISHED, PROMPT), 'Linux\nd63ef75afc75')
@@ -146,24 +159,24 @@ describe('Antigravity', () => {
   })
 
   it('prints the id that can be resumed only when it exits', () => {
-    const id = (rows: string[]) => agyResumeId(agyAtEnd(rows))
+    const id = (rows: string[]) => agyResumeId(atEnd(rows))
     assert.equal(id(EXITED), ID)
     assert.equal(id(FINISHED), undefined)
-    for (const width of [36, 40, 48, 50]) {
+    for (const width of [32, 36, 40, 48, 50]) {
       assert.equal(id(EXITED.flatMap((row) => row.match(new RegExp(`.{1,${width}}`, 'g')) ?? [])), ID, `${width} columns`)
     }
-    assert.equal(id([PRINTED[1]!, AGY_ENDED]), undefined, 'without the line before it')
-    assert.equal(id([PRINTED[0]!, 'agy --remote-agent --conversation=01234567-89ab', AGY_ENDED]), undefined, 'not complete')
+    assert.equal(id([PRINTED[1]!, ENDED]), undefined, 'without the line before it')
+    assert.equal(id([PRINTED[0]!, 'agy --remote-agent --conversation=01234567-89ab', ENDED]), undefined, 'not complete')
   })
 
   it('an id is not taken from an answer, or from what the person started later', () => {
-    const id = (rows: string[]) => agyResumeId(agyAtEnd(rows))
+    const id = (rows: string[]) => agyResumeId(atEnd(rows))
     const inAnswer = [...HEADER, ...ASKED, ...PRINTED.map((r) => `  ${r}`), ...BOX.slice(0, 3)]
-    assert.equal(id([...inAnswer, AGY_ENDED]), undefined, 'the CLI ended without printing one')
+    assert.equal(id([...inAnswer, ENDED]), undefined, 'the CLI ended without printing one')
     assert.equal(id(inAnswer), undefined)
     const later = [...EXITED, 'PS C:\\work> agy --remote-agent', ...HEADER, '> something else', '  another answer', ...BOX.slice(0, 3), PRINTED[0]!, PRINTED[1]!.replace(/0/g, '1'), 'PS C:\\work>']
     assert.equal(id(later), ID)
-    assert.equal(agyReply(agyAtEnd(later), PROMPT), 'Linux\nd63ef75afc75')
-    assert.deepEqual(agyAtEnd(later.filter((r) => r !== AGY_ENDED)), [], 'the launcher did not see the end')
+    assert.equal(agyReply(atEnd(later), PROMPT), 'Linux\nd63ef75afc75')
+    assert.deepEqual(atEnd(later.filter((r) => r !== ENDED)), [], 'the launcher did not see the end')
   })
 })

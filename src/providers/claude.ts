@@ -5,7 +5,7 @@ import { decideClaude, readTranscript, type ClaudeReading } from '../core/claude
 import { LaunchError, type LookOptions, type Observation, type OpenResult, type Provider } from '../core/provider'
 import { delayAfter, isDue, MAX_CHECKS, since } from '../core/schedule'
 import { holdsSlot } from '../core/scheduler'
-import { asksPerson, claudeCodeNote, claudeSession, lastWords } from '../core/screen'
+import { asksPerson, atEnd, claudeCodeNote, claudeSession, lastWords } from '../core/screen'
 import type { ClaudeChecksMade, TaskRecord } from '../core/types'
 import type { ClaudeCheck } from './claude-check'
 import { isFolder, readRun, type RunFolders } from './runs'
@@ -96,7 +96,7 @@ export class ClaudeProvider implements Provider {
       return isLate(task, now) ? { status: 'unknown', code: 'cli_waits' } : undefined
     }
     if (since(endedAt, now) < SCREEN_LAG_MS) return undefined
-    return { status: 'unknown', code: 'cli_no_session', detail: lastWords(rows) }
+    return { status: 'unknown', code: 'cli_no_session', detail: lastWords(atEnd(rows)) }
   }
 
   /** From the session's transcript, when a check is due or the person asked for one. */

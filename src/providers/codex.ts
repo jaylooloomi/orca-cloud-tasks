@@ -6,12 +6,13 @@ import { join } from 'node:path'
 import { decideCodex, isSafeCloudId, parseCodexJsonl } from '../core/codex-jsonl'
 import { LaunchError, type Observation, type Provider } from '../core/provider'
 import type { TaskRecord } from '../core/types'
-import { endRun, isFolder, readEnds, readRun, type RunFolders } from './runs'
+import { readEnds, readRun, refuseUnsafe, type RunFolders } from './runs'
 import { isLate, neverPickedUp } from './waiting'
 
 /**
  * Without it Codex refuses folders that it does not trust, for a new task and for a follow-up (seen
- * live). The folder does not matter here: a cloud task does not get it.
+ * live). It starts in our own empty folder: in a project its default cloud environment can take that
+ * project's GitHub repository (text in the program of 0.179.0), and the person was told "None".
  */
 const ANY_FOLDER = '--skip-git-repo-check'
 const HEAD_BYTES = 64 * 1024
@@ -51,10 +52,11 @@ export class CodexProvider implements Provider {
 
   async launch(task: TaskRecord, prompt: string): Promise<Partial<TaskRecord>> {
     const { runs, env = process.env } = this.options
-    if (!isFolder(task.workspace.path)) throw new LaunchError({ code: 'folder_missing', detail: task.workspace.path })
     const args = task.cloudId ? resumeArgs(task.cloudId) : startArgs(task.environment)
     const dir = task.runDir!
-    const script = runs.create(dir, { cli: 'codex', args, prompt: 'stdin', cwd: task.workspace.path }, prompt)
+    // No terminal here, but the "node" of a version manager can hand this path to cmd.exe without quotes.
+    refuseUnsafe(dir)
+    const script = runs.create(dir, { cli: 'codex', args, prompt: 'stdin', cwd: runs.ensureNeutral() }, prompt)
     // "detach": the launcher goes on in a process of its own, because Orca may stop this worker at any
     // time and Windows kills a child together with its parent (measured). It opens its files itself: a
     // detached Codex with handed-over files printed nothing (measured). It starts in its own folder,
@@ -78,7 +80,7 @@ export class CodexProvider implements Provider {
   abandon(task: TaskRecord): void {
     if (task.runDir === undefined) return
     const { head, tail } = readEnds(join(task.runDir, 'out.jsonl'), HEAD_BYTES, TAIL_BYTES)
-    if (parseCodexJsonl(head, tail).threadId === undefined) endRun(task.runDir, this.now())
+    if (parseCodexJsonl(head, tail).threadId === undefined) this.options.runs.stop(task.runDir)
   }
 
   async observe(task: TaskRecord): Promise<Observation | undefined> {

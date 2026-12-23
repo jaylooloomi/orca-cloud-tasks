@@ -139,5 +139,5 @@ export function decideCodex(facts: CodexFacts): Observation | undefined {
   if (refusal !== undefined && parsed.threadId === undefined && exit?.code) {
     return { status: 'failed', code: 'codex_refused', detail: refusal }
   }
-  return { status: 'unknown', code: 'codex_ended_early', detail: error ?? (exit?.code ? `exit code ${exit.code}` : undefined), patch }
+  return { status: 'unknown', code: 'codex_ended_early', detail: error ?? (exit?.code ? `exit ${exit.code}` : undefined), patch }
 }

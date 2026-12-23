@@ -1,3 +1,5 @@
+import { ENDED, STARTS } from '../core/screen'
+
 // The two small scripts that are written into each run folder. They run outside the worker (in an
 // Orca terminal, or detached), so they are plain Node without imports from this plugin. The tests run
 // the generated files.
@@ -17,10 +19,14 @@ const path = require('path')
 
 const WINDOWS = process.platform === 'win32'
 const file = (name) => path.join(__dirname, name)
-const say = (text) => process.stderr.write('Cloud Tasks: ' + text + '\n')
+// At once: this process may end right after it. A terminal that was closed takes nothing any more.
+const print = (line) => { try { fs.writeSync(2, line + '\n') } catch {} }
+const say = (text) => print('Cloud Tasks: ' + text)
 const note = (type, data) =>
   fs.appendFileSync(file('events.jsonl'), JSON.stringify({ t: Date.now(), type, ...data }) + '\n', { mode: 0o600 })
 const drop = () => { try { fs.unlinkSync(file('prompt.txt')) } catch {} }
+/** Stays undefined when a conversation is only opened again. */
+let prompt
 
 function is(kind, p) {
   try { return fs.statSync(p)[kind]() } catch { return false }
@@ -92,7 +98,7 @@ function isAllowed(clis, program) {
 function refuse(reason, detail, text) {
   drop()
   note('refused', { reason, detail })
-  say(text + ' Nothing was sent.')
+  say(text + (prompt === undefined ? '' : ' Nothing was sent.'))
   process.exit(4)
 }
 
@@ -108,14 +114,28 @@ function notStarted(what, err) {
 // cmd.exe. Detached, that one shows a window for as long as the task runs, and closing it ends the
 // task (seen with Volta). This process is Node itself.
 function detach() {
-  const next = spawn(process.execPath, [__filename], { cwd: __dirname, detached: true, stdio: 'ignore', windowsHide: true })
+  const next = spawn(process.execPath, [__filename, 'alone'], { cwd: __dirname, detached: true, stdio: 'ignore', windowsHide: true })
   next.on('error', (err) => notStarted('Node', err))
   next.unref()
 }
 
+// Ends the CLI when the plugin has written the file "stop", because the task was removed. The plugin ends no
+// process itself: it only knows a number, and after a restart of the computer that can be any program.
+function endWhenTold(child) {
+  const look = setInterval(() => {
+    if (!is('isFile', file('stop'))) return
+    clearInterval(look)
+    note('stopped')
+    // Alone means that this process leads a group of its own, with everything that was started in it.
+    if (!WINDOWS) return process.kill(0, 'SIGKILL')
+    // Not only the child: what a .cmd file has started would go on without it.
+    const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe')
+    spawn(taskkill, ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill())
+  }, 1000)
+}
+
 function main() {
   const spec = JSON.parse(fs.readFileSync(file('run.json'), 'utf8'))
-  let prompt
   if (spec.prompt !== 'none') {
     // This file can be created only once: by the first run of this command, or by the plugin when it
     // takes the text back. A rename would not do: on Windows several can succeed at the same moment.
@@ -143,7 +163,7 @@ function main() {
 
   // cmd.exe looks for a command in the current folder first, and that is a project: what lies there must
   // not run. A CLI, or the shim it is started through, can look for other programs with cmd.exe.
-  const env = { ...process.env, ...spec.env, ...(WINDOWS ? { NoDefaultCurrentDirectoryInExePath: '1' } : {}) }
+  const env = { ...process.env, ...spec.env, ...(WINDOWS ? { NoDefaultCurrentDirectoryInExePath: '1' } : { PWD: spec.cwd }) }
   let child
   if (spec.prompt === 'stdin') {
     const stdio = [fs.openSync(file('prompt.txt'), 'r'), fs.openSync(file('out.jsonl'), 'a', 0o600), fs.openSync(file('err.txt'), 'a', 0o600)]
@@ -155,14 +175,19 @@ function main() {
     // One argument, as in --cloud=<text>: text that starts with a dash cannot become an option.
     if (spec.prompt === 'argument') args.push(spec.prefix + prompt)
     drop()
+    print(${JSON.stringify(STARTS)})
     child = spawn(cli.command, args, { cwd: spec.cwd, env, stdio: 'inherit' })
   }
-  child.on('spawn', () => note('spawned', { pid: child.pid }))
-  child.on('error', (err) => notStarted(spec.cli, err))
+  child.on('spawn', () => {
+    note('spawned', { pid: child.pid })
+    if (process.argv[2] === 'alone') endWhenTold(child)
+  })
+  // Later errors are about ending it, for example when its terminal was closed. It has started then.
+  child.on('error', (err) => { if (child.pid === undefined) notStarted(spec.cli, err) })
   child.on('exit', (code, signal) => {
     drop()
     note('exit', { code, signal })
-    if (spec.farewell) fs.writeSync(2, spec.farewell + '\n')
+    print(${JSON.stringify(ENDED)})
     process.exit(code === null ? 1 : code)
   })
   // Ctrl+C belongs to the CLI, which shares this terminal. A closed terminal is recorded and passed on.

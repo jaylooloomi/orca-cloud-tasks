@@ -1,7 +1,6 @@
 // Run folders: one per turn, under ~/.orca-cloud-tasks/runs. A folder holds the launcher, the task
 // text until the launcher takes it, what the launcher recorded, and the output. Everything a status
 // is based on is in there, so a restarted worker sees exactly what the old one saw.
-import { spawn } from 'node:child_process'
 import {
   closeSync,
   existsSync,
@@ -17,7 +16,7 @@ import {
   unlinkSync,
   writeFileSync
 } from 'node:fs'
-import { isAbsolute, join, win32 } from 'node:path'
+import { isAbsolute, join, posix, win32 } from 'node:path'
 import type { AgyState } from '../core/agy-state'
 import { LaunchError } from '../core/provider'
 import { since } from '../core/schedule'
@@ -34,8 +33,6 @@ export interface RunSpec {
   prefix?: string
   /** Added to the environment of the CLI. */
   env?: Record<string, string>
-  /** Printed after the CLI has ended. */
-  farewell?: string
   cwd: string
 }
 
@@ -48,8 +45,6 @@ export interface RunView {
   /** When the launcher was last known to run, if it is gone without recording an exit. */
   goneAt?: number
   alive: boolean
-  /** Process id of the launcher, when it is sure that it runs. */
-  pid?: number
   /** It may have ended: a process has its id, but its last sign of life is old. The next one tells. */
   unsure?: true
   states: AgyState[]
@@ -112,10 +107,11 @@ export class RunFolders {
     if (dir === undefined) return false
     const taken = join(dir, 'taken')
     try {
+      // Without the folder there was nothing to take. But a start that Orca is still saving can come yet,
+      // and it refuses a folder that is there.
+      mkdirSync(dir, PRIVATE_DIR)
       writeFileSync(taken, WITHDRAWN, { mode: 0o600, flag: 'wx' })
     } catch {
-      // No folder means that it was never created, so there was nothing to take either.
-      if (!existsSync(dir)) return true
       try {
         return readFileSync(taken, 'utf8') === WITHDRAWN
       } catch {
@@ -124,6 +120,18 @@ export class RunFolders {
     }
     unlinkQuietly(join(dir, 'prompt.txt'))
     return true
+  }
+
+  /**
+   * Asks a launcher that has no terminal to end its CLI. The plugin ends no process itself: it knows only a
+   * number, and after a restart of the computer that can belong to any program.
+   */
+  stop(dir: string): void {
+    try {
+      writeFileSync(join(dir, 'stop'), '', { mode: 0o600 })
+    } catch {
+      // Without its folder there is no launcher either.
+    }
   }
 
   /**
@@ -205,7 +213,6 @@ export function readRun(dir: string | undefined, now: number): RunView {
     view.alive = running && (oldFor === undefined || oldFor < NEXT_SIGN_MS)
     if (!view.alive) view.goneAt = sign ?? now
     else if (oldFor !== undefined) view.unsure = true
-    else view.pid = pid
   }
   return view
 }
@@ -219,23 +226,6 @@ function timeSinceFoundOld(dir: string, sign: number, now: number): number | und
   if (since(sign, now) < STALE_MS) return undefined
   oldSigns.set(dir, { sign, foundAt: now })
   return 0
-}
-
-/** Ends a launcher that runs on its own, and everything that it has started. */
-export function endRun(dir: string, now: number): void {
-  const { pid } = readRun(dir, now)
-  if (pid === undefined) return
-  if (process.platform === 'win32') {
-    // Not only the launcher: what a .cmd file has started would go on without it.
-    spawn(`${systemRoot()}\\System32\\taskkill.exe`, ['/pid', String(pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true }).on('error', () => undefined)
-    return
-  }
-  try {
-    // It leads a process group of its own.
-    process.kill(-pid, 'SIGKILL')
-  } catch {
-    // It has just ended.
-  }
 }
 
 /** The start and the end of a file; `tail` is empty when `head` is all of it. */
@@ -262,22 +252,23 @@ export function readEnds(file: string, headBytes: number, tailBytes: number): { 
 /**
  * The one line a terminal runs. It holds the launcher's path and nothing else.
  *
- * A terminal starts in the project, and on Windows a plain `node` could run a file that lies there:
- * cmd.exe looks in the current folder first, and so does a version manager that starts Node through
- * cmd.exe, even when it is called by its full path (Volta; measured). So the line goes to the launcher's
- * own folder before it starts Node. PowerShell does that, because it is the one program that
- * PowerShell, cmd.exe and Git Bash all start by the same full path: there is never a space in it.
+ * A terminal starts in the project, and a plain `node` could run a file that lies there: in every shell
+ * when PATH has a relative entry, and on Windows without one. cmd.exe looks in the current folder first,
+ * and so does a version manager that starts Node through cmd.exe, even when it is called by its full path
+ * (Volta; measured). So another shell goes to the launcher's own folder before it starts Node, and the
+ * person's own stays in the project.
+ *
+ * On Windows that is PowerShell, the one program that PowerShell, cmd.exe and Git Bash all start by the
+ * same full path: there is never a space in it. It has two current folders. For a PATH entry such as
+ * node_modules\.bin it looks in the one of its process, which Set-Location does not change (measured, 5.1).
  */
 export function terminalCommand(script: string, platform: NodeJS.Platform = process.platform): string {
-  if (platform !== 'win32') return `node ${quotePath(script, platform)}`
+  if (platform !== 'win32') return `/bin/sh -c 'cd "$1" && exec node run.cjs' sh ${quotePath(posix.dirname(script), platform)}`
   refuseUnsafe(script, platform)
+  const systemRoot = /^[A-Za-z]:\\[\w.-]+$/.exec(process.env.SystemRoot ?? '')?.[0] ?? 'C:\\Windows'
   const literal = (path: string): string => `'${path.replace(/\\/g, '/').replace(/'/g, "''")}'`
-  const powershell = `${systemRoot().replace('\\', '/')}/System32/WindowsPowerShell/v1.0/powershell.exe`
-  return `${powershell} -NoProfile -Command "Set-Location -LiteralPath ${literal(win32.dirname(script))} -ErrorAction Stop; node ${literal(script)}"`
-}
-
-function systemRoot(): string {
-  return /^[A-Za-z]:\\[\w.-]+$/.exec(process.env.SystemRoot ?? '')?.[0] ?? 'C:\\Windows'
+  const powershell = `${systemRoot.replace('\\', '/')}/System32/WindowsPowerShell/v1.0/powershell.exe`
+  return `${powershell} -NoProfile -Command "Set-Location -LiteralPath ${literal(win32.dirname(script))} -ErrorAction Stop; [Environment]::CurrentDirectory = (Get-Location).ProviderPath; node ${literal(script)}"`
 }
 
 /** Quotes a path for a command that a CLI runs for us, in the same way for every shell it may use. */
@@ -287,7 +278,7 @@ export function quotePath(path: string, platform: NodeJS.Platform = process.plat
 }
 
 /** Refuses what a shell would interpret inside quotes. PowerShell ends a string at curly quotes too. */
-function refuseUnsafe(path: string, platform: NodeJS.Platform): void {
+export function refuseUnsafe(path: string, platform: NodeJS.Platform = process.platform): void {
   const found = (platform === 'win32' ? /["`$%&^|<>!;\u2018-\u201e\r\n\0]/ : /[\r\n\0]/).exec(path)?.[0]
   if (found === undefined) return
   const code = `U+${found.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`

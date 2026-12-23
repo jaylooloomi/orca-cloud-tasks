@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
@@ -94,6 +94,22 @@ describe('the launcher', () => {
     assert.deepEqual(w.calls(), [])
   })
 
+  it('sends nothing after the text was taken back before its folder was there', () => {
+    const runs = new RunFolders(tempDir(), TEST_CLIS)
+    const dir = runs.pathOf('task', 1)
+    assert.equal(runs.withdraw(dir), true)
+    assert.throws(() => runs.create(dir, { cli: 'claude', args: [], prompt: 'argument', cwd: runs.base }, 'x'), /EEXIST/)
+    assert.deepEqual(readdirSync(dir), ['taken'])
+    assert.deepEqual([runs.removeTask('task'), existsSync(dir)], [true, false])
+  })
+
+  it('and does not say so when the folder cannot be made', () => {
+    const file = join(tempDir(), 'a file')
+    writeFileSync(file, '')
+    const runs = new RunFolders(file, TEST_CLIS)
+    assert.equal(runs.withdraw(runs.pathOf('task', 1)), false)
+  })
+
   it('and the text cannot be taken back after it was sent', () => {
     const { runs, script, dir } = prepare('x')
     start(script, world())
@@ -109,6 +125,24 @@ describe('the launcher', () => {
     const nowhere = prepare('x', { cwd: join(tempDir(), 'gone') })
     assert.equal(start(nowhere.script, world()).status, 4)
     assert.equal(nowhere.view().notStarted?.code, 'folder_missing')
+  })
+
+  it('says that nothing was sent only when there was something to send', () => {
+    for (const [prompt, what] of [['x', 'a new task'], [undefined, 'a conversation that is opened again']] as const) {
+      const { script } = prepare(prompt, { cli: 'agy', prompt: prompt ? 'argument' : 'none' })
+      const { status, stderr } = start(script, world([]))
+      assert.deepEqual([status, stderr.includes('"agy" command was not found'), stderr.includes('Nothing was sent')], [4, true, prompt !== undefined], what)
+    }
+  })
+
+  it('does not take an error after the start of the CLI for a CLI that did not start', () => {
+    // Node reports one when the CLI cannot be ended together with its terminal.
+    const preload = join(tempDir(), 'late-error.cjs')
+    writeFileSync(preload, `const cp = require('child_process'); const { spawn } = cp
+      cp.spawn = (...args) => { const child = spawn(...args); child.on('spawn', () => child.emit('error', Object.assign(new Error('kill EPERM'), { code: 'EPERM' }))); return child }`)
+    const { script, view } = prepare('x')
+    const r = spawnSync(process.execPath, ['--require', preload, script], { env: world().env, encoding: 'utf8', timeout: 30_000 })
+    assert.deepEqual([r.status, view().notStarted, view().exit?.code], [0, undefined, 0], r.stderr)
   })
 
   it('never starts a program that lies in the project folder', () => {
@@ -172,8 +206,8 @@ describe('a launcher that runs, with an old sign of life', () => {
     return {
       sign: (at: number) => utimesSync(join(dir, 'alive'), new Date(at), new Date(at)),
       look: (at: number): string => {
-        const { alive, unsure, pid, goneAt } = readRun(dir, at)
-        return `${alive ? 'alive' : 'gone'}${unsure ? ', unsure' : ''}${pid === undefined ? '' : ', known pid'}${goneAt === undefined ? '' : ` since ${goneAt - start}`}`
+        const { alive, unsure, goneAt } = readRun(dir, at)
+        return `${alive ? 'alive' : 'gone'}${unsure ? ', unsure' : ''}${goneAt === undefined ? '' : ` since ${goneAt - start}`}`
       }
     }
   }
@@ -183,12 +217,12 @@ describe('a launcher that runs, with an old sign of life', () => {
     it(`may still run when ${how}: the next sign tells`, () => {
       const { sign, look } = signed()
       sign(start)
-      assert.equal(look(start + 20 * SECOND), 'alive, known pid')
+      assert.equal(look(start + 20 * SECOND), 'alive')
       const wake = start + after
       assert.equal(look(wake), 'alive, unsure')
       assert.equal(look(wake + 20 * SECOND), 'alive, unsure')
       sign(wake + 21 * SECOND)
-      assert.equal(look(wake + 22 * SECOND), 'alive, known pid')
+      assert.equal(look(wake + 22 * SECOND), 'alive')
     })
 
     it(`is gone when ${how} and no other sign follows: its process id belongs to another program`, () => {
@@ -286,21 +320,33 @@ describe('the terminal command', () => {
         ['cmd.exe', (line) => [system('cmd.exe'), ['/d', '/s', '/c', `"${line}"`], { windowsVerbatimArguments: true }]],
         ['Git Bash', (line) => [BASH, ['--noprofile', '--norc', '-c', line]], !existsSync(BASH) && 'Git Bash is not installed here']
       ]
-    : [['sh', (line) => ['/bin/sh', ['-c', line]]]]
+    : [
+        ['sh', (line) => ['/bin/sh', ['-c', line]]],
+        ['bash', (line) => ['/bin/bash', ['--noprofile', '--norc', '-c', line]]],
+        ...(process.platform === 'darwin' ? [['zsh', (line: string) => ['/bin/zsh', ['-f', '-c', line]]] as (typeof SHELLS)[number]] : [])
+      ]
   /** Every kind of character that a path may hold and that is not refused. */
   const FOLDER = WINDOWS ? "it's 王 (1) {b} #[c] @=,+~-_. \u201f " : `it's 王 "q" $(x) \`y\` %z% !&|;<>*?\\ `
 
-  /** Runs the command as the terminal does: in the project, with a shell that shows what it does by default. */
+  /**
+   * Runs the command as the terminal does: in the project, with a shell that shows what it does by default.
+   * PATH begins with two places in the project, as in some people's profiles.
+   */
   function inProject(shell: (typeof SHELLS)[number][1], w: World, launcher: 'there' | 'gone' = 'there') {
     const project = tempDir('project-')
-    const planted = plant(project, 'node', 'powershell', 'claude')
+    const bin = join(project, 'node_modules', '.bin')
+    mkdirSync(bin, { recursive: true })
+    const planted = [project, bin].map((folder) => plant(folder, 'node', 'powershell', 'sh', 'claude'))
+    const env = { ...w.env, PATH: [join('.', 'node_modules', '.bin'), '', w.env.PATH].join(delimiter) }
     const { runs, script } = prepare(TRICKY, { cwd: project }, tempDir(FOLDER))
     if (launcher === 'gone') assert.equal(runs.removeTask('task'), true)
     const line = terminalCommand(script)
     assert.equal(line.includes('tick'), false, 'the task text is not in it')
     const [program, args, more] = shell(line)
-    const r = spawnSync(program, args, { cwd: project, env: w.env, encoding: 'utf8', timeout: 30_000, ...more })
-    return { ran: planted.ran(), sent: w.calls().map((c) => c.args), said: `${r.stdout}${r.stderr}` }
+    const r = spawnSync(program, args, { cwd: project, env, encoding: 'utf8', timeout: 30_000, ...more })
+    // A shell goes to the launcher's folder first. The CLI must not be told that folder.
+    if (!WINDOWS) for (const call of w.calls()) assert.deepEqual([call.cwd, call.pwd], [project, project])
+    return { ran: planted.flatMap((p) => p.ran()), sent: w.calls().map((c) => c.args), said: `${r.stdout}${r.stderr}` }
   }
 
   for (const [name, shell, skip] of SHELLS) {

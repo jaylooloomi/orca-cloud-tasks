@@ -7,7 +7,7 @@
 import { join } from 'node:path'
 import { decideAntigravity } from '../core/agy-state'
 import type { Observation, OpenResult, Provider } from '../core/provider'
-import { AGY_ENDED, agyAsks, agyAtEnd, agyQuestion, agyReply, agyResumeId, lastWords } from '../core/screen'
+import { agyAsks, agyQuestion, agyReply, agyResumeId, atEnd, lastWords } from '../core/screen'
 import { since } from '../core/schedule'
 import type { TaskRecord } from '../core/types'
 import { quotePath, readRun, type RunFolders, type RunSpec } from './runs'
@@ -59,7 +59,7 @@ export class AntigravityProvider implements Provider {
     const resume = how.prompt === 'none' && task.cloudId ? [`--conversation=${task.cloudId}`] : []
     const script = runs.create(
       dir,
-      { cli: 'agy', args: ['--remote-agent', '--settings', join(dir, 'settings.json'), ...resume], env: QUIET_START, farewell: AGY_ENDED, cwd: neutral, ...how },
+      { cli: 'agy', args: ['--remote-agent', '--settings', join(dir, 'settings.json'), ...resume], env: QUIET_START, cwd: neutral, ...how },
       prompt,
       { 'statusline.cjs': STATUSLINE_SCRIPT, 'settings.json': JSON.stringify(settings) }
     )
@@ -78,7 +78,7 @@ export class AntigravityProvider implements Provider {
     if (run.unsure) return undefined
     const ended = run.exit !== undefined || run.goneAt !== undefined
     const screen = await screenOf(this.options.port, task)
-    const rows = ended ? agyAtEnd(screen) : screen
+    const rows = ended ? atEnd(screen) : screen
     const begun = run.states.some((s) => s.conversation !== undefined)
     const { seen, ours } = decideAntigravity({ states: run.states, resumed: isResume(task), ended, asks: agyQuestion(rows), now })
     if (!ended && seen?.status !== 'needs_input') {
@@ -87,7 +87,7 @@ export class AntigravityProvider implements Provider {
     }
     if (!seen) return isLate(task, now) ? { status: 'unknown', code: 'agy_silent' } : undefined
     // One that does not know our options says so and ends.
-    if (!begun) return { ...seen, detail: lastWords(rows) }
+    if (!begun) return ended ? { ...seen, detail: lastWords(rows) } : seen
 
     // Between two steps an agent can be idle for a moment (0.3 s were recorded). So the next look decides.
     const idleBefore = this.idle.has(task.id)

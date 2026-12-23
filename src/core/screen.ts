@@ -2,6 +2,8 @@
 // A screen is never evidence that a task is done. It is used for the session address that Claude prints
 // and what it says about the code, for prompts that wait for the person, for the id that Antigravity
 // prints when it exits, and for the reply text to show.
+//
+// What the shell itself shows is never kept: its prompt holds the names of the person and the computer.
 import { scrub } from './private'
 import { clip, lastIndex, MAX_REPLY_CHARS } from './types'
 
@@ -10,6 +12,18 @@ const squeeze = (s: string): string => s.replace(/\s+/g, '')
 /** Rows are cut at the terminal's width, so one printed line can continue on the next rows. */
 function joinFrom(rows: readonly string[], start: number, count = 6): string {
   return rows.slice(start, start + count).map((r) => r.trim()).join('')
+}
+
+/**
+ * One row, as it may be kept. The terminal can have cut an address at either end of it, and half an address
+ * does not look like one. So a word goes that may be one together with its neighbour in the other row.
+ */
+function rowAt(rows: readonly string[], i: number): string {
+  const words = (row = ''): string[] => row.trim().split(/\s+/)
+  const kept = words(rows[i])
+  if ((words(rows[i - 1]).at(-1)! + kept[0]!).includes('@')) kept[0] = '<e-mail>'
+  if ((kept.at(-1)! + words(rows[i + 1])[0]!).includes('@')) kept[kept.length - 1] = '<e-mail>'
+  return kept.join(' ')
 }
 
 /** The address of the new session, or undefined when it is missing, cut off, or not unambiguous. */
@@ -58,20 +72,24 @@ const ASKS = [
  */
 export function asksPerson(rows: readonly string[], own: string): string | undefined {
   const repeats = (row: string): boolean => squeeze(own).includes(squeeze(row.replace(/^\s*>\s/, '')))
-  return rows.find((r) => ASKS.some((re) => re.test(r)) && !repeats(r))?.trim()
+  const at = rows.findIndex((r) => ASKS.some((re) => re.test(r)) && !repeats(r))
+  return at < 0 ? undefined : rowAt(rows, at)
 }
 
-/** The last row with text, without the shell prompt that follows when a CLI has ended. */
-export function lastWords(rows: readonly string[]): string | undefined {
-  return rows.map((r) => r.trim()).filter((r) => r !== '' && !/^PS [^>]*>$|^\S*[$%#>]$/.test(r)).at(-1)
+/** Our launcher prints these lines before and after a CLI. Short, because a narrow terminal cuts a row in two. */
+export const STARTS = 'Cloud Tasks: the CLI starts.'
+export const ENDED = 'Cloud Tasks: the CLI has ended.'
+
+/** The rows before its end. The person can go on in this terminal, and what follows is not ours. */
+export function atEnd(rows: readonly string[]): readonly string[] {
+  return rows.slice(0, Math.max(0, lastIndex(rows, (r) => r.trimEnd() === ENDED)))
 }
 
-/** Our launcher prints this after Antigravity has ended. */
-export const AGY_ENDED = 'Cloud Tasks: Antigravity has ended.'
-
-/** The rows before that line. The person can go on in this terminal, and what follows is not ours. */
-export function agyAtEnd(rows: readonly string[]): readonly string[] {
-  return rows.slice(0, Math.max(0, lastIndex(rows, (r) => r.trimEnd() === AGY_ENDED)))
+/** The last row that a CLI wrote before its end, if it wrote any. */
+export function lastWords(ended: readonly string[]): string | undefined {
+  const from = lastIndex(ended, (r) => r.trimEnd() === STARTS)
+  const at = lastIndex(ended, (r) => r.trim() !== '')
+  return from < 0 || at === from ? undefined : rowAt(ended, at)
 }
 
 /**
@@ -79,10 +97,10 @@ export function agyAtEnd(rows: readonly string[]): readonly string[] {
  * the status data belongs to the local session ("Remote agent conversation ... not found"). The words
  * can also be part of an answer, but answers are indented.
  */
-export function agyResumeId(atEnd: readonly string[]): string | undefined {
-  const from = lastIndex(atEnd, (r) => r.startsWith('Resume with '))
+export function agyResumeId(ended: readonly string[]): string | undefined {
+  const from = lastIndex(ended, (r) => r.startsWith('Resume with '))
   if (from < 0) return undefined
-  const words = atEnd.slice(from).map((r) => r.trimEnd()).join('')
+  const words = ended.slice(from).map((r) => r.trimEnd()).join('')
   return /^Resume with [^:]*:\s*agy --remote-agent\s*--conversation=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(words)?.[1]
 }
 
@@ -100,9 +118,8 @@ function inputBox(rows: readonly string[]): number {
 export function agyQuestion(rows: readonly string[]): { question?: string } | undefined {
   const bottom = rows.filter((r) => r.trim() !== '').slice(-24)
   if (!bottom.some((r) => /enter Select · esc Skip/.test(r))) return undefined
-  const row = bottom[lastIndex(bottom, (r) => /^\s*Question \d+\/\d+: /.test(r))]
-  if (row === undefined) return undefined
-  return { question: row.trim().replace(/^Question \d+\/\d+: /, '') }
+  const at = lastIndex(bottom, (r) => /^\s*Question \d+\/\d+: /.test(r))
+  return at < 0 ? undefined : { question: rowAt(bottom, at).replace(/^Question \d+\/\d+: /, '') }
 }
 
 /**

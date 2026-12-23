@@ -18,7 +18,7 @@ const fail = (text, code) => { process.stderr.write(`${text}\n`); process.exitCo
 const when = (n, then) => { const t = setInterval(() => { if (fs.existsSync(file(n))) { clearInterval(t); then() } }, 25) }
 // A test that fails may leave this waiting. It ends together with the folder of that test.
 setInterval(() => fs.existsSync(world) || process.exit(), 100).unref()
-const log = (more) => fs.appendFileSync(file('calls.jsonl'), `${JSON.stringify({ name, args, pid: process.pid, cwd: process.cwd(), tty: !!process.stdout.isTTY, ...more })}\n`)
+const log = (more) => fs.appendFileSync(file('calls.jsonl'), `${JSON.stringify({ name, args, pid: process.pid, cwd: process.cwd(), pwd: process.env.PWD, tty: !!process.stdout.isTTY, ...more })}\n`)
 
 /** The real answer. A follow-up asks for the one before it too. */
 const solve = (text) => {
@@ -68,6 +68,7 @@ const roles = {
         fs.writeFileSync(file('transcript.txt'), rows.join('\n'))
       }
       if (mode === 'no-session') return fail(setting.says || 'Error: no network', 1)
+      if (mode === 'quiet-end') return
       if (mode === 'silent') return when('go', session)
       // Recorded from a profile that had not been set up yet.
       if (mode === 'first-run') { print("Let's get started.", 'Choose the text style that looks best with your terminal', 'To change this later, run /theme', '❯ ✔ Dark mode'); return when('go', session) }

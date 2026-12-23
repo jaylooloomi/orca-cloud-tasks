@@ -60,6 +60,8 @@ export interface Call {
   args: string[]
   pid: number
   cwd: string
+  /** The folder as a shell names it for the programs that it starts. */
+  pwd?: string
   stdin?: string
   check?: boolean
   env?: string[]
@@ -104,10 +106,13 @@ export function versionManager(w: World, more: NodeJS.ProcessEnv = {}): string {
   return log
 }
 
-/** Files that cmd.exe would run instead of a program on PATH, because it looks in the current folder first. */
+/** Programs in a project folder. cmd.exe looks there first, and so does every shell with a relative entry on PATH. */
 export function plant(project: string, ...names: string[]): { ran(): string[] } {
   const log = join(project, 'planted.txt')
-  for (const name of names) for (const ext of ['.cmd', '.bat']) writeFileSync(join(project, name + ext), '@echo %~n0>>"%~dp0planted.txt"\r\n')
+  for (const name of names) {
+    if (WINDOWS) for (const ext of ['.cmd', '.bat']) writeFileSync(join(project, name + ext), '@echo %~n0>>"%~dp0planted.txt"\r\n')
+    else writeFileSync(join(project, name), `#!/bin/sh\necho ${name} >> '${log}'\n`, { mode: 0o755 })
+  }
   return { ran: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split(/\r?\n/) : []) }
 }
 
@@ -196,10 +201,10 @@ export class FakeTerminals implements TerminalPort {
   /** Runs the terminal's command (again). */
   run(index: number): ChildProcess {
     const terminal = this.opened[index]!
-    const script = /; node '((?:[^']|'')+)'"$|^node '([^']+)'$/.exec(terminal.command)
-    if (!script) throw new Error(`unexpected command: ${terminal.command}`)
+    const path = /(?:; node| sh) '((?:[^']|'')+)'"?$/.exec(terminal.command)?.[1]
+    if (path === undefined) throw new Error(`unexpected command: ${terminal.command}`)
     // Outside Windows a terminal is a process group of its own, which is hung up as a whole.
-    const child = spawn(process.execPath, [script[1]?.replace(/''/g, "'") ?? script[2]!], { env: this.env, stdio: ['ignore', 'pipe', 'pipe'], detached: !WINDOWS })
+    const child = spawn(process.execPath, [WINDOWS ? path.replace(/''/g, "'") : join(path, 'run.cjs')], { env: this.env, stdio: ['ignore', 'pipe', 'pipe'], detached: !WINDOWS })
     terminal.child = child
     let text = ''
     const add = (d: string): void => {

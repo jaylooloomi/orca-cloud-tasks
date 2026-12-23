@@ -317,7 +317,7 @@ export class TaskService {
   }
 
   /** Removes the local record and files only. The cloud task may keep running; the panel says so. */
-  async forget(id: string): Promise<void> {
+  async forget(id: string, _warned = false): Promise<void> {
     const gone = await this.deps.store.mutate(() => {
       const t = this.get(id)
       if (t) this.deps.store.remove(id)

@@ -1,17 +1,17 @@
 // The three providers through the real TaskService and the generated launcher, with fake CLIs.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { asAtStart, memoryKv, type MemoryKv } from '../core/fakes'
+import { asAtStart, memoryKv, record, type MemoryKv } from '../core/fakes'
 import { scrub } from '../core/private'
-import { AGY_ENDED } from '../core/screen'
+import { ENDED, STARTS } from '../core/screen'
 import type { Provider } from '../core/provider'
 import { TaskService, type Options } from '../core/service'
 import { StorageError, TaskStore } from '../core/store'
-import type { ProviderId, TaskRecord, TaskStatus } from '../core/types'
+import { PROVIDERS, type ProviderId, type TaskRecord, type TaskStatus } from '../core/types'
 import { AntigravityProvider } from './antigravity'
 import { ClaudeProvider } from './claude'
 import { checkEnv, ClaudeChecks, type ClaudeCheck } from './claude-check'
@@ -75,6 +75,13 @@ async function setup(over: Setup = {}) {
   return { w, base, terminals, kv, clock, auto, runs, providers, store, service, workspace, send, task, reach, notices }
 }
 const last = (t: TaskRecord) => t.evidence.at(-1)!
+const isRunning = (pid: number): boolean => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
 
 describe('codex', () => {
   it('has constant arguments, and ids only in a safe shape', () => {
@@ -87,14 +94,15 @@ describe('codex', () => {
     }
   })
 
-  it('sends the text unchanged, from the workspace folder, and reports the answer', async () => {
+  it('sends the text unchanged, from an empty folder and not from the project, and reports the answer', async () => {
     const s = await setup({ options: { environment: 'env_123' } })
     const prompt = '--quote " tick ` dollar $(date) pct %PATH% newline\nline2 你好 back\\slash'
     const id = await s.send('codex', prompt)
     await s.reach(id, 'done')
     const [call] = s.w.calls('codex')
     assert.equal(call!.stdin, prompt)
-    assert.equal(call!.cwd, s.workspace.path)
+    assert.equal(call!.cwd, s.runs.neutral)
+    assert.deepEqual(readdirSync(s.runs.neutral), [])
     assert.deepEqual(call!.args.slice(-3), ['--env', 'env_123', '-'])
     assert.deepEqual([s.task(id).cloudId, s.task(id).lastReply, s.task(id).environment], ['thread-1', `ECHO:${prompt}`, 'env_123'])
   })
@@ -206,30 +214,45 @@ describe('codex', () => {
         const events = readFileSync(join(s.base, 'runs', `${id}-1`, 'events.jsonl'), 'utf8').trim().split('\n')
         return [(JSON.parse(events[0]!) as { pid: number }).pid, s.w.calls('codex').at(-1)!.pid]
       }
-      const runs = (pid: number): boolean => {
-        try {
-          return process.kill(pid, 0)
-        } catch {
-          return false
-        }
-      }
       s.w.set('codex', { mode: 'silent' })
-      const early = await s.send('codex', 'early')
-      await until(() => s.w.calls('codex').length === 1, 'the CLI')
-      const ends = processes(early)
-      assert.deepEqual(ends.map(runs), [true, true])
-      await s.service.forget(early)
-      await until(() => !ends.some(runs), 'the end of the launcher and of the CLI', 5000)
+      for (const sign of ['new', 'old, as after a sleep of the computer']) {
+        const before = s.w.calls('codex').length
+        const early = await s.send('codex', `early, last sign of life ${sign}`)
+        await until(() => s.w.calls('codex').length > before, 'the CLI')
+        const ends = processes(early)
+        assert.deepEqual(ends.map(isRunning), [true, true])
+        const at = new Date(Date.now() - 10 * MINUTE)
+        if (sign !== 'new') utimesSync(join(s.task(early).runDir!, 'alive'), at, at)
+        await s.service.forget(early, true)
+        await until(() => !ends.some(isRunning), `the end of the launcher and of the CLI, sign ${sign}`, 5000)
+      }
 
       s.w.set('codex', { mode: 'wait' })
       const late = await s.send('codex', 'late')
       await s.reach(late, 'running')
-      const stays = processes(late)
-      await s.service.forget(late)
-      await new Promise((r) => setTimeout(r, 500))
-      assert.deepEqual(stays.map(runs), [true, true], 'its cloud task exists already')
+      const { runDir } = s.task(late)
+      await s.service.forget(late, true)
+      assert.deepEqual([existsSync(join(runDir!, 'stop')), ...processes(late).map(isRunning)], [false, true, true], 'its cloud task exists already')
     })
   }
+
+  it('ends no program by its number: after a restart of the computer that can be any program', async () => {
+    const runs = new RunFolders(tempDir('home-'), TEST_CLIS)
+    const dir = runs.pathOf('job', 1)
+    runs.create(dir, { cli: 'codex', args: startArgs(), prompt: 'stdin', cwd: runs.base }, 'x')
+    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: !WINDOWS })
+    try {
+      writeFileSync(join(dir, 'events.jsonl'), `${JSON.stringify({ t: Date.now(), type: 'launcher', pid: other.pid, command: 'codex', args: [] })}\n`)
+      writeFileSync(join(dir, 'alive'), '')
+      const at = new Date(Date.now() - 200_000)
+      utimesSync(join(dir, 'alive'), at, at)
+      new CodexProvider({ runs }).abandon(record({ runDir: dir }))
+      await new Promise((r) => setTimeout(r, 1000))
+      assert.deepEqual([other.exitCode, other.signalCode], [null, null])
+    } finally {
+      other.kill('SIGKILL')
+    }
+  })
 
   it('goes on when the worker is killed, and a new worker finds the result', async () => {
     // A second process plays the worker. It is killed as soon as Codex has started.
@@ -281,6 +304,17 @@ describe('claude', () => {
     assert.equal(s.w.calls('claude')[0]!.cwd, s.workspace.path)
     assert.equal(s.terminals.opened[0]!.workspaceId, 'ws-1')
     assert.equal(s.terminals.opened[0]!.command.includes('dangerously'), false)
+  })
+
+  it('is not sent when the workspace folder is gone; the other two do not get its files', async () => {
+    const s = await setup()
+    rmdirSync(s.workspace.path)
+    for (const [provider, cli, status] of [['claude', 'claude', 'failed'], ['codex', 'codex', 'done'], ['antigravity', 'agy', 'running']] as const) {
+      await s.reach(await s.send(provider, 'x'), status)
+      assert.equal(s.w.calls(cli).length, status === 'failed' ? 0 : 1, cli)
+    }
+    const claude = s.store.list().find((t) => t.provider === 'claude')!
+    assert.deepEqual([last(claude).code, last(claude).detail], ['folder_missing', scrub(s.workspace.path)])
   })
 
   it('shows what the CLI says about the code that it uses', async () => {
@@ -346,15 +380,26 @@ describe('claude', () => {
     assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail], ['cli_no_session', 'Error: no network'])
   })
 
-  it('keeps no private things from the screen', async () => {
-    const s = await setup()
-    s.w.set('claude', { mode: 'no-session', says: 'Error: person@example.com may not do this' })
-    const id = await s.send('claude', 'x')
-    await until(() => s.terminals.opened[0]!.child!.exitCode !== null, 'the exit')
-    s.clock.ahead += 6000
-    await s.reach(id, 'unknown')
-    assert.equal(last(s.task(id)).detail, 'Error: <e-mail> may not do this')
-    assert.equal(JSON.stringify([...s.kv.data]).includes('person@'), false)
+  it('keeps no private things from the screen, and never the prompt of the shell, which names person and computer', async () => {
+    const prompts = {
+      'PowerShell': ['PS C:\\work\\secret>'],
+      'Git Bash': ['person@BOX MINGW64 /d/work/secret (main)', '$'],
+      'zsh of macOS': ['person@Box-of-a-person secret %'],
+      'fish': ['person@box ~/secret (main)>'],
+      'cmd.exe': ['C:\\my work\\secret>']
+    }
+    for (const [shell, prompt] of Object.entries(prompts)) for (const says of ['Error: person@example.com may not do this', undefined]) {
+      const s = await setup()
+      s.w.set('claude', { mode: says ? 'no-session' : 'quiet-end', says })
+      const id = await s.send('claude', 'x')
+      const terminal = s.terminals.opened[0]!
+      await ended(terminal.child!)
+      terminal.rows = [`${prompt[0]} the command`, ...terminal.rows, ...prompt]
+      s.clock.ahead += 6000
+      await s.reach(id, 'unknown')
+      assert.equal(last(s.task(id)).detail, says && 'Error: <e-mail> may not do this', shell)
+      assert.equal(/person@|secret/.test(JSON.stringify([...s.kv.data])), false)
+    }
   })
 
   const scripted = (...texts: string[]) => {
@@ -836,7 +881,7 @@ describe('antigravity, with a CLI that the test plays', () => {
     s.shows(...answered('something else', 'answer of B'))
     await s.now()
     assert.equal(s.t().lastReply, 'answer of A')
-    s.shows(...answered('something else', 'answer of B'), ...printed(B), AGY_ENDED)
+    s.shows(...answered('something else', 'answer of B'), ...printed(B), ENDED)
     s.ends()
     await s.now()
     assert.deepEqual([s.t().lastReply, s.t().cloudId], ['answer of A', undefined])
@@ -846,7 +891,7 @@ describe('antigravity, with a CLI that the test plays', () => {
     const s = await played()
     s.says('working', 'c1')
     s.says('idle', 'c1')
-    const atEnd = [...answered('task A', 'answer of A'), ...printed(A), AGY_ENDED]
+    const atEnd = [...answered('task A', 'answer of A'), ...printed(A), ENDED]
     s.shows(...atEnd)
     s.ends()
     await s.now()
@@ -861,7 +906,7 @@ describe('antigravity, with a CLI that the test plays', () => {
     s.says('idle', A)
     s.says('working', B)
     s.says('idle', B)
-    s.shows(...answered('in B', 'answer of B'), ...printed(B), AGY_ENDED)
+    s.shows(...answered('in B', 'answer of B'), ...printed(B), ENDED)
     s.ends()
     await s.now()
     assert.deepEqual([s.t().cloudId, s.t().lastReply, s.t().status], [A, 'answer of A', 'unknown'])
@@ -881,7 +926,7 @@ describe('antigravity, with a CLI that the test plays', () => {
   it('takes no id from the words of an answer', async () => {
     const s = await played()
     s.says('working', 'c1')
-    s.shows(...answered('task A', ...printed(B)), AGY_ENDED)
+    s.shows(...answered('task A', ...printed(B)), ENDED)
     s.ends()
     await s.now()
     assert.equal(s.t().cloudId, undefined)
@@ -903,11 +948,34 @@ describe('antigravity, with a CLI that the test plays', () => {
 
   it('says why when the CLI ended before anything began, as one without this option does', async () => {
     const s = await played()
-    s.shows('flags provided but not defined: -remote-agent', AGY_ENDED)
+    s.shows('$ the command', STARTS, 'flags provided but not defined: -remote-agent', ENDED, '$')
     s.ends()
     assert.equal(await s.now(), 'unknown/agy_closed')
     assert.equal(last(s.t()).detail, 'flags provided but not defined: -remote-agent')
   })
+
+  it('keeps no row of a screen that is in use, because the last one names the computer', async () => {
+    const s = await played()
+    s.says('error')
+    s.shows('$ the command', STARTS, RULE, '>', RULE, '? for shortcuts      name-of-the-computer')
+    assert.equal(await s.now(), 'unknown/agy_error')
+    assert.equal(last(s.t()).detail, undefined)
+  })
+})
+
+describe('a home folder that a shell would interpret', { skip: !WINDOWS && 'Windows only' }, () => {
+  // Codex gets no terminal, but the "node" of a version manager hands its arguments to cmd.exe.
+  for (const provider of PROVIDERS) {
+    it(`${provider}: is refused at once, with the reason, before anything is sent`, async () => {
+      for (const [name, sign] of [['R&D-', '& (U+0026)'], ['a^b-', '^ (U+005E)'], ['%OS%-', '% (U+0025)'], ['a\u201d b-', '\u201d (U+201D)']] as const) {
+        const s = await setup({ base: tempDir(name) })
+        if (CAN_COMPILE) versionManager(s.w)
+        const id = await s.send(provider, 'x')
+        assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['failed', 'unsafe_path', sign])
+        assert.deepEqual([s.terminals.opened, s.w.calls()], [[], []])
+      }
+    })
+  }
 })
 
 describe('a terminal that does not do its part', () => {
@@ -925,13 +993,6 @@ describe('a terminal that does not do its part', () => {
       assert.deepEqual(s.notices, [last(s.task(id)).code], 'somebody has to look')
       s.w.signal('go')
       if (provider === 'claude') await until(async () => (await s.service.check(id), s.task(id).status === 'running'), 'running')
-    })
-
-    it(`${provider}: a home folder that a shell would interpret is refused before anything is sent`, { skip: !WINDOWS && 'Windows only' }, async () => {
-      const s = await setup({ base: tempDir('a\u201d b-') })
-      const id = await s.send(provider, 'x')
-      assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['failed', 'unsafe_path', '\u201d (U+201D)'])
-      assert.deepEqual([s.terminals.opened, s.w.calls()], [[], []])
     })
 
     it(`${provider}: no terminal opens when Node.js is missing, which would only be seen there`, async () => {
@@ -963,6 +1024,29 @@ describe('a terminal that does not do its part', () => {
       assert.equal(last(s.task(id)).code, 'launcher_silent')
       assert.equal(await ended(s.terminals.run(0)), 3)
       assert.deepEqual(s.w.calls(), [])
+    })
+  }
+
+  for (const provider of PROVIDERS) {
+    it(`${provider}: a start that Orca needs too long to save is given up, and sends nothing afterwards`, async () => {
+      const s = await setup()
+      const t = await s.service.create({ provider, prompt: 'x', idempotencyKey: 'x', workspace: s.workspace })
+      const { set } = s.kv
+      let release: (() => void) | undefined
+      s.kv.set = async (key, value) => {
+        if ((value as TaskRecord).status === 'starting') await new Promise<void>((r) => (release = r))
+        return set(key, value)
+      }
+      const confirmed = s.service.confirm(t.id)
+      await until(() => release !== undefined, 'the save')
+      s.clock.ahead += 2 * MINUTE
+      const look = s.service.tick()
+      await new Promise((r) => setTimeout(r, 50))
+      release!()
+      await Promise.all([confirmed, look])
+      assert.deepEqual([s.task(t.id).status, last(s.task(t.id)).code], ['failed', 'launcher_silent'])
+      await new Promise((r) => setTimeout(r, 500))
+      assert.deepEqual([s.terminals.opened, s.w.calls()], [[], []])
     })
   }
 

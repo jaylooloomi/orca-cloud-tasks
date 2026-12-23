@@ -4,7 +4,7 @@
 // Only this script types into a terminal, for the smoke test. The plugin cannot (terminal.ts).
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { AGY_ENDED, agyQuestion } from '../src/core/screen.ts'
+import { agyQuestion, ENDED } from '../src/core/screen.ts'
 
 /** Orca's CLI finds its app and this workspace with these. smoke.mjs takes them away from the plugin's code. */
 const env = { ...process.env }
@@ -35,7 +35,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 function inputBox(rows) {
   const [top, bottom] = rows.flatMap((row, i) => (/^─{8,}$/.test(row.trim()) ? [i] : [])).slice(-2)
   if (bottom === undefined || agyQuestion(rows)) return undefined
-  if (rows.slice(bottom).some((row) => row.trimEnd() === AGY_ENDED || row.startsWith('Resume with '))) return undefined
+  if (rows.slice(bottom).some((row) => row.trimEnd() === ENDED || row.startsWith('Resume with '))) return undefined
   const [first = '', ...more] = rows.slice(top + 1, bottom).map((row) => row.trim())
   return first.startsWith('>') ? [first.slice(1).trim(), ...more].join('') : undefined
 }
