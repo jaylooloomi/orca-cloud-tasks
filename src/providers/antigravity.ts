@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { decideAntigravity } from '../core/agy-state'
 import type { Observation, OpenResult, Provider } from '../core/provider'
 import { AGY_ENDED, agyAsks, agyAtEnd, agyQuestion, agyReply, agyResumeId, lastWords } from '../core/screen'
+import { since } from '../core/schedule'
 import type { TaskRecord } from '../core/types'
 import { quotePath, readRun, type RunFolders, type RunSpec } from './runs'
 import { STATUSLINE_SCRIPT } from './scripts'
@@ -76,6 +77,7 @@ export class AntigravityProvider implements Provider {
     const run = readRun(task.runDir, now)
     if (run.notStarted) return { status: 'failed', ...run.notStarted }
     if (!run.launcher) return neverPickedUp(task, now, () => this.withdraw(task))
+    if (run.unsure) return undefined
     const ended = run.exit !== undefined || run.goneAt !== undefined
     const screen = await screenOf(this.options.port, task)
     const rows = ended ? agyAtEnd(screen) : screen
@@ -105,7 +107,7 @@ export class AntigravityProvider implements Provider {
   /** The person can go on in the terminal, and the exit of the CLI prints the id. */
   watches(task: TaskRecord): boolean {
     const run = readRun(task.runDir, this.now())
-    return run.alive || (run.exit !== undefined && task.cloudId === undefined && this.now() - run.exit.at < EXIT_WATCH_MS)
+    return run.alive || (run.exit !== undefined && task.cloudId === undefined && since(run.exit.at, this.now()) < EXIT_WATCH_MS)
   }
 
   async open(task: TaskRecord): Promise<{ result: OpenResult; patch?: Partial<TaskRecord> }> {

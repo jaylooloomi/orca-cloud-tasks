@@ -20,6 +20,7 @@ import {
 import { isAbsolute, join, win32 } from 'node:path'
 import type { AgyState } from '../core/agy-state'
 import { LaunchError } from '../core/provider'
+import { since } from '../core/schedule'
 import { REASONS, type ReasonCode } from '../core/types'
 import { checkSource, type CliSource } from './clis'
 import { RUN_SCRIPT } from './scripts'
@@ -46,17 +47,21 @@ export interface RunView {
   exit?: { at: number; code: number | null }
   /** When the launcher was last known to run, if it is gone without recording an exit. */
   goneAt?: number
-  /** Process id of the launcher, while it runs. */
-  pid?: number
   alive: boolean
+  /** Process id of the launcher, when it is sure that it runs. */
+  pid?: number
+  /** It may have ended: a process has its id, but its last sign of life is old. The next one tells. */
+  unsure?: true
   states: AgyState[]
 }
 
 const TASK_ID = /^[A-Za-z0-9-]{1,64}$/
 /** What follows the task id in the name of a run folder. */
 const TURN = /^-\d{1,4}(-r[a-z0-9]{1,16})?$/
-/** The launcher marks itself alive every 10 s. The margin allows for a computer that slept. */
+/** The launcher gives a sign of life every 10 s. One this old does not prove any more that it runs. */
 const STALE_MS = 5 * 60_000
+/** After a sleep of the computer the next sign comes within this time, or the launcher has ended. */
+const NEXT_SIGN_MS = 30_000
 const MAX_EVENTS_BYTES = 1024 * 1024
 const PRIVATE_DIR = { recursive: true, mode: 0o700 } as const
 const WITHDRAWN = 'withdrawn'
@@ -193,13 +198,27 @@ export function readRun(dir: string | undefined, now: number): RunView {
     }
   }
   if (pid !== undefined && !view.exit && !view.notStarted) {
-    const seen = modifiedAt(join(dir, 'alive'))
+    const sign = modifiedAt(join(dir, 'alive'))
+    const running = isRunning(pid)
     // The process id alone is not enough: Windows gives it to another program soon.
-    view.alive = isRunning(pid) && (seen === undefined || now - seen < STALE_MS)
-    if (view.alive) view.pid = pid
-    else view.goneAt = seen ?? now
+    const oldFor = running && sign !== undefined ? timeSinceFoundOld(dir, sign, now) : undefined
+    view.alive = running && (oldFor === undefined || oldFor < NEXT_SIGN_MS)
+    if (!view.alive) view.goneAt = sign ?? now
+    else if (oldFor !== undefined) view.unsure = true
+    else view.pid = pid
   }
   return view
+}
+
+/** Signs of life that were found old, and when. They stay old, whatever the clock does. */
+const oldSigns = new Map<string, { sign: number; foundAt: number }>()
+
+function timeSinceFoundOld(dir: string, sign: number, now: number): number | undefined {
+  const known = oldSigns.get(dir)
+  if (known?.sign === sign) return since(known.foundAt, now)
+  if (since(sign, now) < STALE_MS) return undefined
+  oldSigns.set(dir, { sign, foundAt: now })
+  return 0
 }
 
 /** Ends a launcher that runs on its own, and everything that it has started. */

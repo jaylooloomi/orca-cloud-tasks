@@ -1,8 +1,13 @@
-// When a Claude session is checked again. Each check costs a little quota, so the gaps grow and the
-// automatic ones end after a while; the person can always check by hand.
+// Time: how long ago something was, and when a Claude session is checked again. Each check costs a
+// little quota, so the gaps grow and the automatic ones end after a while; the person can always check by hand.
 const MINUTE = 60_000
 const DELAYS = [1, 1.5, 2, 3, 4, 6, 8, 10].map((m) => m * MINUTE)
 const RARELY = 60 * MINUTE
+
+/** After the clock was set back, a stored time lies in the future. As far away as that counts as long ago. */
+export function since(then: number, now: number): number {
+  return Math.abs(now - then)
+}
 
 /** Automatic checks for one task: about three and a half hours, when all of them can be read. */
 export const MAX_CHECKS = 24

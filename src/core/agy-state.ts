@@ -9,6 +9,7 @@
 // failed, or that waits for an answer. So nothing here leads to `done`. A task whose agent has stopped is
 // unknown, and the person looks at its terminal.
 import type { Observation } from './provider'
+import { since } from './schedule'
 import type { TaskStatus } from './types'
 
 /** One recorder run. `s` is when that process started: runs overlap, so file order is not time order. */
@@ -23,6 +24,8 @@ export interface AgyState {
 const WORK: ReadonlySet<string> = new Set(['working', 'tool_use', 'reviewing'])
 /** After this time without any news, "working" is no longer believed. */
 export const SILENT_MS = 60 * 60_000
+/** Recorder runs overlap by seconds. A state that is this much older than the one before it: the clock was set back. */
+const SET_BACK_MS = 60_000
 
 export interface AgyFacts {
   states: readonly AgyState[]
@@ -42,8 +45,22 @@ export interface AgyView {
   ours: boolean
 }
 
+function inOrder(states: readonly AgyState[]): AgyState[] {
+  let latest = -Infinity
+  let clock = 0
+  const rows = states.map((row) => {
+    if (row.s < latest - SET_BACK_MS) {
+      clock++
+      latest = row.s
+    }
+    latest = Math.max(latest, row.s)
+    return { row, clock }
+  })
+  return rows.sort((a, b) => a.clock - b.clock || a.row.s - b.row.s).map(({ row }) => row)
+}
+
 export function decideAntigravity({ states, resumed, ended, asks, now }: AgyFacts): AgyView {
-  const rows = [...states].sort((a, b) => a.s - b.s)
+  const rows = inOrder(states)
   const newest = rows.at(-1)
   const conversation = rows.find((r) => r.conversation && (resumed || WORK.has(r.state)))?.conversation
   const ours = newest?.conversation !== undefined && newest.conversation === conversation
@@ -62,6 +79,6 @@ export function decideAntigravity({ states, resumed, ended, asks, now }: AgyFact
   if (last.state === 'error') return { seen: { status: 'unknown', code: 'agy_error' }, ours }
   if (!WORK.has(last.state) || last.conversation === undefined) return { seen: { status: 'unknown', code: 'agy_stopped' }, ours }
   if (left) return { seen: { status: 'unknown', code: 'agy_closed' }, ours }
-  if (now - last.s > SILENT_MS) return { seen: { status: 'unknown', code: 'agy_silent' }, ours }
+  if (since(last.s, now) > SILENT_MS) return { seen: { status: 'unknown', code: 'agy_silent' }, ours }
   return { seen: { status: 'running', code: 'agy_working' }, ours }
 }

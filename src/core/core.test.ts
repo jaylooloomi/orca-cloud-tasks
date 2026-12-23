@@ -114,6 +114,11 @@ describe('TaskStore', () => {
     assert.deepEqual([store.list(), store.removed()], [[], ['a']])
     await store.filesDeleted('a')
     assert.deepEqual([...after.data.keys()].filter((k) => k.endsWith('.a')), [])
+    for (const copy of after.copies) {
+      const again = new TaskStore(memoryKv(copy))
+      await again.load()
+      assert.deepEqual(again.list(), [], 'nor after a crash while the rest was deleted')
+    }
   })
 
   it('undoes a change that could not be saved, and goes on', async () => {

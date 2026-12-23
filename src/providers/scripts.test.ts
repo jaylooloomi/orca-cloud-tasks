@@ -1,7 +1,7 @@
 // The generated scripts, run as files with fake CLIs. Nothing here needs a network or an account.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -158,6 +158,47 @@ describe('the launcher', () => {
     assert.ok(killed.view().goneAt)
     w.signal('go')
   })
+})
+
+describe('a launcher that runs, with an old sign of life', () => {
+  const SECOND = 1000
+  const HOUR = 3600 * SECOND
+  const start = Date.parse('2026-01-01T00:00:00Z')
+
+  function signed() {
+    const dir = tempDir()
+    writeFileSync(join(dir, 'events.jsonl'), `${JSON.stringify({ t: start, type: 'launcher', pid: process.pid, command: 'x', args: [] })}\n`)
+    writeFileSync(join(dir, 'alive'), '')
+    return {
+      sign: (at: number) => utimesSync(join(dir, 'alive'), new Date(at), new Date(at)),
+      look: (at: number): string => {
+        const { alive, unsure, pid, goneAt } = readRun(dir, at)
+        return `${alive ? 'alive' : 'gone'}${unsure ? ', unsure' : ''}${pid === undefined ? '' : ', known pid'}${goneAt === undefined ? '' : ` since ${goneAt - start}`}`
+      }
+    }
+  }
+
+  // After a sleep of the computer, or when its clock was moved, the next sign is seconds away.
+  for (const [how, after] of [['the computer slept', HOUR], ['the clock was set back', -HOUR]] as const) {
+    it(`may still run when ${how}: the next sign tells`, () => {
+      const { sign, look } = signed()
+      sign(start)
+      assert.equal(look(start + 20 * SECOND), 'alive, known pid')
+      const wake = start + after
+      assert.equal(look(wake), 'alive, unsure')
+      assert.equal(look(wake + 20 * SECOND), 'alive, unsure')
+      sign(wake + 21 * SECOND)
+      assert.equal(look(wake + 22 * SECOND), 'alive, known pid')
+    })
+
+    it(`is gone when ${how} and no other sign follows: its process id belongs to another program`, () => {
+      const { sign, look } = signed()
+      sign(start)
+      const wake = start + after
+      assert.equal(look(wake), 'alive, unsure')
+      for (const later of [30, 60, 3600]) assert.equal(look(wake + later * SECOND), 'gone since 0')
+    })
+  }
 })
 
 describe('finding the CLI on Windows', { skip: WINDOWS ? false : 'Windows only' }, () => {

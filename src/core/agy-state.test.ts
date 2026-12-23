@@ -92,6 +92,28 @@ describe('after work', () => {
   })
 })
 
+describe('after the clock was set back', () => {
+  const HOUR = 3600
+  const at = (states: AgyState[], sec: number) => {
+    const { seen } = decideAntigravity({ states, resumed: false, ended: false, now: sec * 1000 })
+    return seen && `${seen.status}/${seen.code}`
+  }
+  const before = [row(9 * HOUR, 'idle', C), row(9 * HOUR + 1, 'working', C)]
+
+  it('the state that was written last is the newest, not the one with the latest time', () => {
+    assert.equal(at([...before, row(HOUR, 'idle', C)], HOUR + 5), STOPPED)
+    assert.equal(at([...before, row(HOUR, 'idle', C), row(HOUR + 9, 'working', C)], HOUR + 10), RUNNING)
+  })
+
+  it('but one that was only slower than the next one is still the older one', () => {
+    assert.equal(at([row(1, 'working', C), row(8, 'idle', C), row(5, 'working', C)], 10), STOPPED)
+  })
+
+  it('and work of which nothing was heard since is no longer believed', () => {
+    assert.equal(at(before, HOUR), 'unknown/agy_silent')
+  })
+})
+
 describe('idle without work', () => {
   it('says nothing, as after a conversation was opened again', () => {
     const resumed = [row(0, 'authenticating'), row(0.3, 'idle'), row(3, 'idle', C)]

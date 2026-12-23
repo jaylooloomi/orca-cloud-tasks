@@ -3,7 +3,7 @@
 import { isSessionId } from '../core/claude-stream'
 import { decideClaude, readTranscript, type ClaudeReading } from '../core/claude-transcript'
 import { LaunchError, type LookOptions, type Observation, type OpenResult, type Provider } from '../core/provider'
-import { delayAfter, isDue, MAX_CHECKS } from '../core/schedule'
+import { delayAfter, isDue, MAX_CHECKS, since } from '../core/schedule'
 import { holdsSlot } from '../core/scheduler'
 import { asksPerson, claudeCodeNote, claudeSession, lastWords } from '../core/screen'
 import type { ClaudeChecksMade, TaskRecord } from '../core/types'
@@ -75,6 +75,7 @@ export class ClaudeProvider implements Provider {
     const run = readRun(task.runDir, now)
     if (run.notStarted) return { status: 'failed', ...run.notStarted }
     if (!run.launcher) return neverPickedUp(task, now, () => this.withdraw(task))
+    if (run.unsure) return undefined
     const rows = await screenOf(this.options.port, task)
     const session = claudeSession(rows)
     if (session) {
@@ -97,7 +98,7 @@ export class ClaudeProvider implements Provider {
       if (asks !== undefined) return { status: 'needs_input', code: 'terminal_asks', detail: asks }
       return isLate(task, now) ? { status: 'unknown', code: 'cli_waits' } : undefined
     }
-    if (now - endedAt < SCREEN_LAG_MS) return undefined
+    if (since(endedAt, now) < SCREEN_LAG_MS) return undefined
     return { status: 'unknown', code: 'cli_no_session', detail: lastWords(rows) }
   }
 

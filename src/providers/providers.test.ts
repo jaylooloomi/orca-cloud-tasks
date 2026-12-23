@@ -1,7 +1,7 @@
 // The three providers through the real TaskService and the generated launcher, with fake CLIs.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -18,7 +18,7 @@ import { checkEnv, ClaudeChecks, type ClaudeCheck } from './claude-check'
 import type { CliSource } from './clis'
 import { CodexProvider, resumeArgs, startArgs } from './codex'
 import { CAN_COMPILE, ended, FakeTerminals, forwarded, tempDir, TEST_CLIS, until, versionManager, WINDOWS, world, type World } from './fixtures/kit'
-import { RunFolders } from './runs'
+import { readRun, RunFolders } from './runs'
 
 const at = '2026-12-23 15:26 UTC'
 const page = (...rows: string[]): string =>
@@ -968,6 +968,62 @@ describe('a terminal that does not do its part', () => {
     }
     const id = await s.send('claude', 'x')
     assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'launch_unclear'])
+  })
+})
+
+describe('after the computer slept', () => {
+  for (const [provider, cli, mode, status, code] of [
+    ['codex', 'codex', 'wait', 'running', 'codex_ended_early'],
+    ['claude', 'claude', 'trust', 'needs_input', 'cli_no_session'],
+    ['antigravity', 'agy', 'work', 'running', 'agy_closed']
+  ] as const) {
+    it(`${provider}: a turn that still runs keeps its state and its slot until its next sign of life is late`, async () => {
+      const s = await setup({ options: { maxLive: 1 } })
+      s.w.set(cli, { mode })
+      const id = await s.send(provider, 'first')
+      await s.reach(id, status)
+      const next = await s.send(provider, 'second')
+      const told = s.notices.length
+      const lastSign = (ago: number): void => {
+        const at = new Date(Date.now() - ago)
+        utimesSync(join(s.task(id).runDir!, 'alive'), at, at)
+      }
+      lastSign(10 * MINUTE)
+      await s.service.tick()
+      assert.deepEqual([s.task(id).status, s.task(next).queued, s.notices.length], [status, true, told])
+      s.clock.ahead += MINUTE
+      await s.service.tick()
+      assert.deepEqual([s.task(id).status, last(s.task(id)).code, s.task(next).queued], ['unknown', code, false])
+
+      // A worker that starts later knows nothing of this, and the process id can belong to another program.
+      lastSign(20 * MINUTE)
+      s.clock.ahead += 2 * MINUTE
+      await s.service.tick()
+      assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', code])
+    })
+  }
+})
+
+describe('after the clock was set back', () => {
+  const BACK = -8 * 60 * MINUTE
+
+  it('a terminal that never runs the command is given up nevertheless', async () => {
+    const s = await setup()
+    s.terminals.silent = true
+    const id = await s.send('claude', 'x')
+    s.clock.ahead = BACK
+    await s.service.tick()
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['failed', 'launcher_silent'])
+  })
+
+  it('a CLI that ended without a session is noticed nevertheless', async () => {
+    const s = await setup()
+    s.w.set('claude', { mode: 'no-session' })
+    const id = await s.send('claude', 'x')
+    await until(() => readRun(s.task(id).runDir, Date.now()).exit !== undefined, 'the end of the CLI')
+    s.clock.ahead = BACK
+    await s.service.tick()
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'cli_no_session'])
   })
 })
 

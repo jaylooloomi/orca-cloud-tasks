@@ -167,9 +167,10 @@ export class TaskStore {
         const task = this.tasks.get(id)
         if (task) await this.kv.set(PREFIX + id, plain(task))
         else {
-          // The mark comes first: a crash in between must not leave files that nobody knows of.
+          // The mark is the removal: a record that has one is not loaded. So a crash or an error after it
+          // brings nothing back, and leaves no files that nobody knows of. filesDeleted() deletes the rest.
           await this.kv.set(REMOVED + id, true)
-          await this.kv.delete(PREFIX + id)
+          await this.kv.delete(PREFIX + id).catch(() => undefined)
         }
       }
     } catch (err) {

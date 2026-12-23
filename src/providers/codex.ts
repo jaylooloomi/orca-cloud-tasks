@@ -86,6 +86,7 @@ export class CodexProvider implements Provider {
     const run = readRun(task.runDir, now)
     if (run.notStarted) return { status: 'failed', ...run.notStarted }
     if (!run.launcher) return neverPickedUp(task, now, () => this.withdraw(task))
+    if (run.unsure) return undefined
     const output = readEnds(join(task.runDir!, 'out.jsonl'), HEAD_BYTES, TAIL_BYTES)
     const errors = readEnds(join(task.runDir!, 'err.txt'), 2048, 2048)
     const seen = decideCodex({

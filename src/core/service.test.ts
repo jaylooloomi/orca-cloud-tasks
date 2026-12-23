@@ -385,6 +385,19 @@ describe('observing', () => {
     assert.equal(await looks(), 1)
   })
 
+  it('goes on looking at unknown ones after the clock was set back', async () => {
+    const { service, add, claude, clock } = await build()
+    clock.now = Date.parse('2026-01-01T12:00:00Z')
+    const t = await add('a')
+    await service.confirm(t.id)
+    claude.seen = { status: 'unknown', code: 'cli_no_session' }
+    await service.tick()
+    const looks = claude.manual.length
+    clock.now -= 8 * 60 * 60_000
+    await service.tick()
+    assert.equal(claude.manual.length, looks + 1)
+  })
+
   it('keeps and shows no private things of what a tool printed', async () => {
     const { service, add, claude } = await build()
     const seen = await add('a')
@@ -605,6 +618,19 @@ describe('removing', () => {
     await again.service.cleanUp(0)
     assert.deepEqual(again.files.deleted, [t.id])
     assert.equal((await build({}, kv)).store.removed().length, 1)
+  })
+
+  it('is done as soon as that is saved, also when what is left has to wait', async () => {
+    const kv = memoryKv()
+    const { service, store, add } = await build({}, kv)
+    const t = await add('a')
+    const works = kv.delete
+    kv.delete = async () => { throw new Error('disk full') }
+    await service.forget(t.id)
+    assert.deepEqual([service.list(), store.removed()], [[], [t.id]])
+    kv.delete = works
+    await service.cleanUp(0)
+    assert.deepEqual([store.removed(), [...kv.data.keys()].filter((key) => key.includes(t.id))], [[], []])
   })
 
   it('never deletes files of a task it does not know', async () => {

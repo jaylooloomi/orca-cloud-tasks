@@ -2,6 +2,7 @@
 // It has no Orca or Node imports, so every rule here is tested with fake providers.
 import { promptProblem, type PromptProblem } from './prompt'
 import { LaunchError, type Observation, type OpenResult, type Provider } from './provider'
+import { since } from './schedule'
 import { liveCount, nextQueued } from './scheduler'
 import { canTransition, isLive, presentable, transition, withReason, type Reason } from './state'
 import { StorageError, type TaskStore } from './store'
@@ -287,7 +288,7 @@ export class TaskService {
       // One that is being looked at can take minutes (a Claude check). Nobody waits for it.
       if (t.status === 'pending' || this.looking.has(t.id)) return false
       if (this.isFollowed(t)) return true
-      return t.status === 'unknown' && now - t.updatedAt < UNKNOWN_FOR_MS && now - (this.lookedAt.get(t.id) ?? 0) >= UNKNOWN_EVERY_MS
+      return t.status === 'unknown' && now - t.updatedAt < UNKNOWN_FOR_MS && since(this.lookedAt.get(t.id) ?? 0, now) >= UNKNOWN_EVERY_MS
     })
     await Promise.all(due.map((t) => this.observe(t.id)))
     await this.pump()
@@ -327,7 +328,8 @@ export class TaskService {
       if (!provider.withdraw(gone)) provider.abandon?.(gone)
     }
     this.changed()
-    await this.cleanRemoved()
+    // The task is removed. What cannot be deleted now goes with the next clean-up.
+    await this.cleanRemoved().catch(() => undefined)
   }
 
   /**
