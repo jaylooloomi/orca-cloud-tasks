@@ -229,9 +229,10 @@ const UI = {
     'None. The remote agent does not get the files of this workspace; its terminal opens there.',
     '不會取得此工作區的檔案，只在此開啟終端機。'
   ],
+  // Its changelog: since 1.5.26 both permission presets of remote agents go ahead; 1.5.14 added the plan mode.
   agyPermissions: [
-    'By default, remote agents run commands without asking. You can change this in Antigravity.',
-    '遠端 agent 預設會直接執行指令，不會先詢問。可在 Antigravity 中更改。'
+    'Remote agents run commands in the cloud without asking. To see a plan first, set "Agent Mode" to plan in Antigravity (/config).',
+    '遠端 agent 會在雲端直接執行指令，不會先詢問。若要先看計畫，請在 Antigravity 的 /config 將「Agent Mode」設為 plan。'
   ],
   checksOn: ['Automatic; each check uses a little more quota.', '自動檢查，每次會多用一點額度。'],
   checksOff: ['Off. Only when you press "Check now".', '已關閉，只在你按「立即檢查」時進行。'],

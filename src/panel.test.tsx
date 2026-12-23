@@ -91,7 +91,7 @@ describe('before a task is sent', () => {
     ['Codex with a wrong one', { provider: 'codex' }, { environment: { state: 'invalid' } }, ['The id in the settings is not valid'], [readOnly]],
     ['Claude', { provider: 'claude' }, {}, ['all branches', 'uncommitted changes to tracked files', 'not pushed', 'each check uses a little more quota', claudeAccount, 'under another account'], [readOnly]],
     ['Claude without checks', { provider: 'claude' }, { autoCheck: false }, ['Only when you press "Check now"'], []],
-    ['Antigravity', { provider: 'antigravity' }, {}, ['does not get the files of this workspace', 'run commands without asking', 'the account that agy is signed in to'], [readOnly]]
+    ['Antigravity', { provider: 'antigravity' }, {}, ['does not get the files of this workspace', 'run commands in the cloud without asking', 'the account that agy is signed in to'], [readOnly]]
   ] as const) {
     test(`${name}: the panel says what it gets, what it may do and who pays`, async () => {
       const { panel, host } = await show(state([draft(shown)], over as Partial<PanelState>), { 'tasks.confirm': { ok: true } })
