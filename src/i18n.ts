@@ -182,6 +182,10 @@ const ERROR: Record<ErrorCode, Both> = {
     '清單已滿，而且都是尚未結束或狀態不明的任務，請先移除一些。'
   ],
   storage_failed: ['Orca could not save this, so nothing was started.', 'Orca 無法儲存，因此沒有啟動任何任務。'],
+  settings_unread: [
+    'Orca cannot read the settings of this plugin, so nothing was sent. Try again in a moment. If it stays like this, set one of the settings again.',
+    'Orca 讀不到本外掛的設定，因此沒有送出任何內容。請稍後再試；若一直如此，請到外掛設定把其中一項重新設定一次。'
+  ],
   launch_unsaved: [
     'It is not known whether this was sent: Orca could not save what came after the start. Wait for the list to show it, or look at the service, before you send it again.',
     '無法確定是否已送出：Orca 無法儲存啟動後的結果。再次送出前，請等清單更新，或先到該服務確認。'
@@ -200,6 +204,11 @@ const UI = {
   loading: ['Loading tasks', '正在載入任務'],
   loadFailed: ['The tasks could not be loaded.', '無法載入任務。'],
   tryAgain: ['Try again', '重試'],
+  settingsUnread: ['The settings of this plugin could not be read', '讀不到本外掛的設定'],
+  settingsUnreadHelp: [
+    'Until Orca can read them, nothing is sent, and nothing is checked or deleted by itself. What you see here about the settings can be out of date. If it stays like this, set one of the settings again.',
+    '在 Orca 讀到設定之前，不會送出任務，也不會自動檢查或刪除。這裡顯示的設定可能不是最新的。若一直如此，請到外掛設定把其中一項重新設定一次。'
+  ],
   newTask: ['New task', '新任務'],
   service: ['Service', '服務'],
   workspace: ['Workspace', '工作區'],

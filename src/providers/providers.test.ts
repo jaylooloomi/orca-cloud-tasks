@@ -17,7 +17,7 @@ import { ClaudeProvider } from './claude'
 import { checkEnv, ClaudeChecks, type ClaudeCheck } from './claude-check'
 import type { CliSource } from './clis'
 import { CodexProvider, resumeArgs, startArgs } from './codex'
-import { CAN_COMPILE, ended, FakeTerminals, forwarded, tempDir, TEST_CLIS, until, versionManager, WINDOWS, world, type World } from './fixtures/kit'
+import { CAN_COMPILE, ended, FakeTerminals, forwarded, isRunning, tempDir, TEST_CLIS, until, versionManager, WINDOWS, world, type World } from './fixtures/kit'
 import { readRun, RunFolders } from './runs'
 
 const at = '2026-12-23 15:26 UTC'
@@ -86,13 +86,6 @@ async function setup(over: Setup = {}) {
   return { w, base, terminals, kv, clock, auto, runs, providers, store, service, workspace, send, task, reach, later, notices }
 }
 const last = (t: TaskRecord) => t.evidence.at(-1)!
-const isRunning = (pid: number): boolean => {
-  try {
-    return process.kill(pid, 0)
-  } catch {
-    return false
-  }
-}
 
 describe('codex', () => {
   it('has constant arguments, and ids only in a safe shape', () => {

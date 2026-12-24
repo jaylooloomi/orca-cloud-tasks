@@ -16,7 +16,7 @@ const task = (over: Partial<TaskSummary> = {}): TaskSummary => ({
 })
 const draft = (over: Partial<TaskSummary> = {}): TaskSummary => task({ turns: 0, ...over })
 const state = (tasks: TaskSummary[] = [], over: Partial<PanelState> = {}): PanelState => ({
-  tasks, unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, node: true, ...over
+  tasks, unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, settingsRead: true, node: true, ...over
 })
 const PLACES = { workspaces: [{ id: 'here', name: 'demo / here', detail: '/work/demo' }], focusedId: 'here', hidden: 0 }
 
@@ -163,6 +163,15 @@ describe('a task in the list', () => {
     assert.ok(says(panel, '2 stored tasks'), 'and those that cannot be shown are counted')
     await panel.press(button('Details'))
     assert.ok(says(panel, 'History'))
+  })
+
+  test('is not sent while the settings cannot be read, and the panel says why nothing goes on by itself', async () => {
+    const title = 'The settings of this plugin could not be read'
+    assert.ok(!says((await show(state([draft()]))).panel, title))
+    const { panel } = await show(state([draft(), task({ id: 't2', queued: true, turns: 0 })], { settingsRead: false }), { 'tasks.confirm': { ok: false, code: 'settings_unread' } })
+    assert.ok(says(panel, title) && says(panel, 'nothing is sent, and nothing is checked or deleted by itself'))
+    await panel.press(button('Confirm and send'))
+    assert.ok(says(panel, 'so nothing was sent') && says(panel, 'set one of the settings again'))
   })
 
   test('is told to be checked only while that is possible here', async () => {

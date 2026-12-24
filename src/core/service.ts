@@ -24,8 +24,8 @@ export type ServiceErrorCode =
   | 'too_many'
   | 'launch_unsaved'
 
-/** Everything the panel can be told: the rules above, or that the worker itself had a problem. */
-export type ErrorCode = ServiceErrorCode | 'storage_failed' | 'internal'
+/** Everything the panel can be told: the rules above, or that Orca or the worker itself had a problem. */
+export type ErrorCode = ServiceErrorCode | 'storage_failed' | 'settings_unread' | 'internal'
 
 export class ServiceError extends Error {
   constructor(readonly code: ServiceErrorCode) {
@@ -52,7 +52,7 @@ export const INVALID_ENVIRONMENT = 'invalid'
 export interface ServiceDeps {
   store: TaskStore
   providers: Record<ProviderId, Provider>
-  /** `sure`: rejects when one answer may be wrong for a moment, which is no reason to start something. */
+  /** `sure`: rejects when it is not certain that these are the person's. Then nothing is started. */
   options: (sure?: boolean) => Options | Promise<Options>
   now?: () => number
   newId?: () => string
@@ -172,7 +172,10 @@ export class TaskService {
    * in the queue and starts when a slot is free, with what was confirmed: `shown` is what the person saw.
    */
   async confirm(id: string, shown: { environment?: string } = {}): Promise<TaskRecord> {
-    const options = await this.deps.options()
+    // A second press does not need the settings. "Nothing was sent" would be wrong for it.
+    const before = this.require(id)
+    if (before.status !== 'pending' || before.queued) return before
+    const options = await this.deps.options(true)
     const started = await this.deps.store.mutate(() => {
       let t = this.require(id)
       if (t.status !== 'pending' || t.queued) return undefined
@@ -199,14 +202,16 @@ export class TaskService {
    * is repeated, because its answer was lost, finds the turn that is there and starts no other.
    */
   async followUp(id: string, text: string, after: number): Promise<TaskRecord> {
-    const options = await this.deps.options()
     const prompt = text.trim()
+    const isThere = (t: TaskRecord): boolean => t.turns === after + 1 && t.followUp === prompt
+    if (isThere(this.require(id))) return this.require(id)
+    const options = await this.deps.options(true)
     const started = await this.deps.store.mutate(() => {
       const t = this.require(id)
       const problem = promptProblem(t.provider, prompt)
       if (problem) throw new ServiceError(problem)
       if (!this.deps.providers[t.provider].supportsFollowUp) throw new ServiceError('not_supported')
-      if (t.turns === after + 1 && t.followUp === prompt) return undefined
+      if (isThere(t)) return undefined
       if (t.turns !== after) throw new ServiceError('turn_changed')
       if (t.status !== 'done' || !t.cloudId) throw new ServiceError('not_done')
       if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
@@ -409,7 +414,6 @@ export class TaskService {
   private async pump(): Promise<void> {
     for (let guard = 0; guard < 50; guard++) {
       if (!this.list().some((t) => t.queued)) return
-      if (!nextQueued(this.list(), (await this.deps.options()).maxLive)) return
       const options = await this.deps.options(true)
       const next = await this.deps.store.mutate(() => {
         const q = nextQueued(this.list(), options.maxLive)

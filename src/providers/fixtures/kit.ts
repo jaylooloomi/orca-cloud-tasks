@@ -243,6 +243,14 @@ export class FakeTerminals implements TerminalPort {
   }
 }
 
+export function isRunning(pid: number): boolean {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
 /** Waits for the end of a process. A test that waits without a limit hangs instead of failing. */
 export async function ended(child: ChildProcess): Promise<number | null> {
   await until(() => child.exitCode !== null || child.signalCode !== null, 'the end of a process')

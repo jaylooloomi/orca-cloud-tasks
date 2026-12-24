@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { memoryKv, record } from './fakes'
 import { clampMaxLive, liveCount, nextQueued } from './scheduler'
-import { twice } from './settings'
 import { isDue } from './schedule'
 import { canTransition, IllegalTransition, transition } from './state'
 import { MAX_STORED_TASKS, StorageError, TaskStore } from './store'
@@ -248,19 +247,6 @@ describe('scheduler', () => {
   it('clamps the configured limit', () => {
     assert.deepEqual([undefined, 0, 99, 2.5, 3].map(clampMaxLive), [2, 1, 4, 2, 3])
   })
-})
-
-it('an answer about the settings counts only when it is given twice, whichever of the two is the wrong one', async () => {
-  const [own, defaults] = [{ maxLive: 1 }, { maxLive: 2 }]
-  const order: unknown[] = []
-  const ask = (...answers: object[]) => {
-    order.length = 0
-    return twice(async () => (order.push(answers[0]), answers.shift()), async () => order.push('pause'))
-  }
-  assert.deepEqual(await ask(own, { ...own }), own)
-  assert.deepEqual(order, [own, 'pause', own])
-  await assert.rejects(ask(own, defaults), /not the same/)
-  await assert.rejects(ask(defaults, own), /not the same/)
 })
 
 it('a check is due at its time, and also when it is planned further ahead than any: the clock was set back', () => {

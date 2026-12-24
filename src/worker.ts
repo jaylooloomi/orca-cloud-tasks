@@ -6,8 +6,8 @@ import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { isSafeCloudId } from './core/codex-jsonl'
 import { clampMaxLive, liveCount } from './core/scheduler'
 import { INVALID_ENVIRONMENT, ServiceError, TaskService, type ErrorCode, type Options } from './core/service'
-import { twice } from './core/settings'
-import { StorageError, TaskStore } from './core/store'
+import { Settings, SettingsError, type Values } from './core/settings'
+import { StorageError, TaskStore, type KeyValue } from './core/store'
 import { plain, type ProviderId, type TaskWorkspace } from './core/types'
 import { detailOf, summaryOf } from './core/view'
 import { langOf, ui, worker as text, type Lang } from './i18n'
@@ -21,7 +21,6 @@ import { RunFolders } from './providers/runs'
 import { hasNode, type TerminalPort } from './providers/terminal'
 
 const TICK_MS = 5_000
-const SURE_AFTER_MS = 2_000
 const CLEAN_UP_MS = 60 * 60_000
 const DAY_MS = 24 * 60 * 60_000
 const STATUS_ITEM = 'tasks'
@@ -57,33 +56,20 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     )
   }
-  const store = new TaskStore({
+  const storage: KeyValue = {
     get: (key) => orca.storage.get(key),
     set: (key, value) => orca.storage.set(key, value as JsonValue),
     delete: (key) => orca.storage.delete(key),
     keys: () => orca.storage.keys()
-  })
+  }
+  const store = new TaskStore(storage)
+  const settings = new Settings({ get: () => orca.settings.get(), set: (key, value) => orca.settings.set(key, value) }, storage)
+  const personal = async (sure = false): Promise<Values> => (sure ? settings.sure() : (await settings.known()).values)
   const port: TerminalPort = {
     create: async (input) => (await orca.host.call('terminal.create', input)).terminalId,
     read: (terminalId, maxLines) =>
       orca.host.call('terminal.read', { terminalId, maxLines }).then((r) => r.lines, () => undefined),
     focus: (terminalId) => orca.host.call('terminal.focus', { terminalId }).then((r) => r.focused, () => false)
-  }
-  const personal = (sure = false) =>
-    sure ? twice(() => orca.settings.get(), () => new Promise((r) => setTimeout(r, SURE_AFTER_MS))) : orca.settings.get()
-  const options = async (sure?: boolean): Promise<Options> => {
-    const s = await personal(sure)
-    const environment = typeof s.codexEnvironment === 'string' ? s.codexEnvironment.trim() : ''
-    return {
-      maxLive: clampMaxLive(s.maxLive),
-      enabled: { codex: s.codexEnabled !== false, claude: s.claudeEnabled !== false, antigravity: s.antigravityEnabled !== false },
-      environment: environment === '' ? undefined : isSafeCloudId(environment) ? environment : INVALID_ENVIRONMENT
-    }
-  }
-  /** A service that is turned off uses no quota either. */
-  const autoCheck = async (sure?: boolean): Promise<boolean> => {
-    const s = await personal(sure)
-    return s.claudeAutoCheck !== false && s.claudeEnabled !== false
   }
   let lang: Lang = 'en'
   const clis = cliSource()
@@ -99,16 +85,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     store,
     providers: {
       codex: new CodexProvider({ runs }),
-      claude: new ClaudeProvider({ runs, port, autoCheck, check: claudeChecks.run, log: (line) => orca.log(line) }),
+      claude: new ClaudeProvider({ runs, port, autoCheck: async (sure) => checksBySelf(await personal(sure)), check: claudeChecks.run, log: (line) => orca.log(line) }),
       antigravity: new AntigravityProvider({ runs, port })
     },
-    options,
+    options: async (sure) => optionsOf(await personal(sure)),
     removeFiles: (id) => runs.removeTask(id),
     changed,
     notify: (task) => {
       background(
         'notification',
-        orca.settings.get('notifications').then((on) => (on === false ? undefined : orca.host.call('notifications.show', text.notice(lang, task))))
+        personal().then((s) => (s.notifications === false ? undefined : orca.host.call('notifications.show', text.notice(lang, task))))
       )
     }
   })
@@ -172,12 +158,22 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** The list can be shown also while Orca cannot save. */
   const listed = (): Promise<void> => ready().catch(loaded)
 
+  /** The panel was told that the settings cannot be read. It asks again only when it hears of something. */
+  let toldUnread = false
+  const tellWhenRead = async (): Promise<void> => {
+    if (!toldUnread || !(await settings.known()).sure) return
+    toldUnread = false
+    changed()
+  }
   // Not awaited by the panel: a look can take minutes, when several Claude checks are due.
-  const look = (): void => background('look', ready().then(() => service.tick()))
+  const look = (): void => background('look', ready().then(tellWhenRead).then(() => service.tick()))
   const clean = (): void => background('clean-up', ready().then(cleanUp))
   look()
   clean()
-  orca.settings.onDidChange(() => background('settings', loaded().then(changed)))
+  orca.settings.onDidChange(({ key }) => {
+    settings.changed(key)
+    background('settings', loaded().then(changed))
+  })
   const ticker = setInterval(look, TICK_MS)
   const cleaner = setInterval(clean, CLEAN_UP_MS)
   stop = () => {
@@ -192,7 +188,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       await ready()
       return { ok: true, ...(await work()) }
     } catch (err) {
-      const code: ErrorCode = err instanceof ServiceError ? err.code : err instanceof StorageError ? 'storage_failed' : 'internal'
+      const code: ErrorCode =
+        err instanceof ServiceError ? err.code : err instanceof StorageError ? 'storage_failed' : err instanceof SettingsError ? 'settings_unread' : 'internal'
       if (!(err instanceof ServiceError)) orca.log(`${what} failed: ${String((err as Error)?.message ?? err)}`)
       return { ok: false, code }
     }
@@ -206,7 +203,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       background('language', orca.storage.set(LOCALE_KEY, wanted))
       showCount()
     }
-    const o = await options()
+    const { values, sure } = await settings.known()
+    toldUnread = !sure
+    const o = optionsOf(values)
     const environment = o.environment === INVALID_ENVIRONMENT ? undefined : o.environment
     const tasks = service.list()
     return {
@@ -216,14 +215,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       maxLive: o.maxLive,
       enabled: o.enabled,
       environment: o.environment === INVALID_ENVIRONMENT ? { state: 'invalid' as const } : environment ? { state: 'set' as const, id: environment } : { state: 'none' as const },
-      autoCheck: await autoCheck(),
+      autoCheck: checksBySelf(values),
+      settingsRead: sure,
       node: hasNode()
     }
   })
   orca.panels.handle('tasks.get', async (input) => {
     await listed()
     const task = service.get(idOf(input))
-    const { environment } = await options()
+    const { environment } = optionsOf(await personal())
     return { task: task ? plain(detailOf(task, environment === INVALID_ENVIRONMENT ? undefined : environment)) : null }
   })
   orca.panels.handle('workspaces.list', async () => {
@@ -255,6 +255,20 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
   orca.panels.handle('tasks.open', (input) => answer('open', async () => ({ result: await service.open(idOf(input)) })))
   orca.panels.handle('tasks.forget', (input) => answer('remove', async () => (await service.forget(idOf(input), input?.warned === true), {})))
+}
+
+function optionsOf(s: Values): Options {
+  const environment = typeof s.codexEnvironment === 'string' ? s.codexEnvironment.trim() : ''
+  return {
+    maxLive: clampMaxLive(s.maxLive),
+    enabled: { codex: s.codexEnabled !== false, claude: s.claudeEnabled !== false, antigravity: s.antigravityEnabled !== false },
+    environment: environment === '' ? undefined : isSafeCloudId(environment) ? environment : INVALID_ENVIRONMENT
+  }
+}
+
+/** Claude checks without being asked. A service that is turned off uses no quota either. */
+function checksBySelf(s: Values): boolean {
+  return s.claudeAutoCheck !== false && s.claudeEnabled !== false
 }
 
 function idOf(input: { id?: unknown } | undefined): string {

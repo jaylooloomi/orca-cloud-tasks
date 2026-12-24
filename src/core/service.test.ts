@@ -17,16 +17,15 @@ async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv()) {
   const providers = { codex: new FakeProvider('codex'), claude: new FakeProvider('claude'), antigravity: new FakeProvider('antigravity') }
   providers.codex.supportsFollowUp = true
   const notified: string[] = []
-  /** Whether the settings had to be sure, each time. Set `fail` to let them say that they are not. */
-  const asked: boolean[] & { fail?: boolean } = []
+  /** Orca cannot read the settings: what it answers may not be the person's. */
+  const settings = { unread: false }
   const store = new TaskStore(kv)
   await store.load()
   const service = new TaskService({
     store,
     providers,
     options: (sure = false) => {
-      asked.push(sure)
-      if (sure && asked.fail) throw new Error('not sure')
+      if (sure && settings.unread) throw new Error('not sure')
       return options
     },
     now: () => (clock.now += 1),
@@ -36,7 +35,7 @@ async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv()) {
   })
   const add = (key: string, provider: ProviderId = 'claude', prompt = 'do it') =>
     service.create({ provider, prompt, idempotencyKey: key, workspace: WORKSPACE })
-  return { service, store, options, asked, clock, files, notified, add, ...providers }
+  return { service, store, options, settings, clock, files, notified, add, ...providers }
 }
 
 const refusedWith = (code: ServiceErrorCode) => (err: unknown) => err instanceof ServiceError && err.code === code
@@ -188,20 +187,37 @@ describe('confirming', () => {
     assert.deepEqual(codex.launched, [t.id])
   })
 
-  it('starts a waiting one only when the settings say the same twice', async () => {
-    const { service, add, claude, options, asked } = await build({ maxLive: 1 })
+  it('starts a waiting one only while the settings are certain', async () => {
+    const { service, add, claude, options, settings } = await build({ maxLive: 1 })
     const [a, b] = [await add('a'), await add('b')]
     for (const t of [a, b]) await service.confirm(t.id)
-    asked.length = 0
-    await service.tick()
-    assert.deepEqual([...asked], [false], 'no slot, so there is nothing to make sure of')
     options.maxLive = 2
-    asked.fail = true
+    settings.unread = true
     await assert.rejects(service.tick(), /not sure/)
     assert.deepEqual(claude.launched, [a.id])
-    asked.fail = false
+    settings.unread = false
     await service.tick()
-    assert.deepEqual([claude.launched, [...asked]], [[a.id, b.id], [false, false, true, false, true]])
+    assert.deepEqual(claude.launched, [a.id, b.id])
+  })
+
+  it('sends nothing at a press either while they are not certain. A second press is not told that nothing was sent', async () => {
+    const { service, add, codex, settings } = await build()
+    const [first, draft] = [await add('a', 'codex'), await add('b', 'codex')]
+    await service.confirm(first.id)
+    codex.seen = { status: 'done', code: 'codex_done', patch: { cloudId: 'abc' } }
+    await service.observe(first.id)
+    codex.seen = undefined
+    settings.unread = true
+    await assert.rejects(service.confirm(draft.id), /not sure/)
+    await assert.rejects(service.followUp(first.id, 'more', 1), /not sure/)
+    assert.equal((await service.confirm(first.id)).status, 'done')
+    assert.deepEqual([codex.sent, service.get(draft.id)!.status], [['do it'], 'pending'])
+
+    settings.unread = false
+    await service.followUp(first.id, 'more', 1)
+    settings.unread = true
+    assert.equal((await service.followUp(first.id, 'more', 1)).turns, 2)
+    assert.deepEqual(codex.sent, ['do it', 'more'])
   })
 
   it('puts a queued task back to a draft when its service was turned off', async () => {

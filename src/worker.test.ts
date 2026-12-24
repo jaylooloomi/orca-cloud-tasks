@@ -6,7 +6,7 @@ import { afterEach, assert, describe, hostError, mockHost, mount, mountWorker, t
 import type { TaskDetail } from './core/view'
 import { limited, record } from './core/fakes'
 import { plain, type ProviderId, type TaskRecord } from './core/types'
-import { FakeTerminals, nodeOnly, tempDir, TEST_CLIS, until, world } from './providers/fixtures/kit'
+import { FakeTerminals, isRunning, nodeOnly, tempDir, TEST_CLIS, until, world } from './providers/fixtures/kit'
 import * as main from './worker'
 
 const test = limited(anyTest)
@@ -71,12 +71,49 @@ function storage(data: Record<string, unknown> = {}) {
   }
   return kept
 }
-/** The person's settings, and Orca's answer while it cannot read its file: the defaults, without an error. */
-function answers(own: Record<string, unknown>) {
-  const file = { lockedUntil: 0, results: {} as Record<string, unknown> }
-  const defaults = { maxLive: 2, retentionDays: 7, claudeAutoCheck: true, claudeEnabled: true }
-  file.results = { 'settings.get': () => ({ settings: Date.now() < file.lockedUntil ? defaults : { ...defaults, ...own } }) }
+/**
+ * The file with the person's settings. While another program holds it, Orca answers with the defaults of
+ * the manifest and no error, and refuses to write (measured with the class from its program, 1.4.320).
+ */
+function settingsFile(own: Record<string, unknown>) {
+  const defaults = { maxLive: 2, codexEnabled: true, codexEnvironment: '', claudeEnabled: true, claudeAutoCheck: true, antigravityEnabled: true, notifications: true, retentionDays: 7 }
+  const file = { own, held: false, results: {} as Record<string, unknown> }
+  file.results = {
+    'settings.get': () => ({ settings: { ...defaults, ...(file.held ? {} : file.own) } }),
+    'settings.set': (p: { key: string; value: unknown }) => {
+      if (file.held) throw hostError('action_failed', 'storage file exists but could not be read; refusing to overwrite it')
+      file.own[p.key] = p.value
+      return { ok: true }
+    }
+  }
   return file
+}
+/** A Claude task that is due for a check, a Codex task that ended ten days ago, and a task in the queue. */
+async function threeTasks() {
+  const { existsSync, readFileSync } = await import('node:fs')
+  const first = await start()
+  const [due, old] = [await send(first.worker, 'claude', 'a check is due'), await send(first.worker, 'codex', 'ended long ago')]
+  await reach(first.worker, due, 'running')
+  await reach(first.worker, old, 'done')
+  await first.worker.deactivate()
+  const { [`task.${due}`]: one, [`task.${old}`]: two } = first.host.data().storage as unknown as Record<string, TaskRecord>
+  const tasks = [
+    { ...one!, checks: { count: 1, failures: 0, nextAt: Date.now() - 1000 } },
+    { ...two!, updatedAt: Date.now() - 10 * 24 * 60 * 60_000 },
+    record({ id: globalThis.crypto.randomUUID(), provider: 'claude', queued: true, workspace: { id: 'here', name: 'here', path: project } })
+  ]
+  // The launcher ends a moment after its task, and files that are in use are not deleted.
+  const { pid } = JSON.parse(readFileSync(`${two!.runDir!}/events.jsonl`, 'utf8').split('\n')[0]!) as { pid: number }
+  await until(() => !isRunning(pid), 'the end of the launcher')
+  const checks = () => w.calls('claude').filter((c) => c.check).length
+  const before = checks()
+  return {
+    due,
+    /** The settings have been read before: the storage says so. */
+    stored: { format: 1, settings: true, ...Object.fromEntries(tasks.map((t) => [`task.${t.id}`, plain(t)])) },
+    /** What was done without being asked: checks, whether the old files are still there, and started tasks. */
+    done: (host: MockHost) => [checks() - before, existsSync(two!.runDir!), host.callsOf('terminal.create').length]
+  }
 }
 const list = (on: TestWorker) => on.request('tasks.list', { locale: 'en' })
 const bar = (host: MockHost) => host.callsOf('statusBar.update').at(-1) as { text: string; tone: string; tooltip: string }
@@ -85,7 +122,7 @@ describe('the worker', () => {
   test('starts empty, with the settings of the manifest and its item in the status bar', async () => {
     const { worker, host } = await start()
     assert.deepEqual(await worker.request('tasks.list', { locale: 'en' }), {
-      tasks: [], unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, node: true
+      tasks: [], unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, settingsRead: true, node: true
     })
     assert.equal(bar(host).text, 'Cloud 0')
     assert.deepEqual(worker.logs, [])
@@ -184,30 +221,60 @@ describe('the worker', () => {
     assert.equal(w.calls().length, before)
   })
 
-  test('uses no quota and deletes nothing because of wrong answers about the settings, as while their file is locked', async () => {
-    const { existsSync } = await import('node:fs')
-    const first = await start()
-    const [due, old] = [await send(first.worker, 'claude', 'a check is due'), await send(first.worker, 'codex', 'ended long ago')]
-    await reach(first.worker, due, 'running')
-    await reach(first.worker, old, 'done')
-    await first.worker.deactivate()
-    const { [`task.${due}`]: one, [`task.${old}`]: two } = first.host.data().storage as unknown as Record<string, TaskRecord>
-    const tasks = [
-      { ...one!, checks: { count: 1, failures: 0, nextAt: Date.now() - 1000 } },
-      { ...two!, updatedAt: Date.now() - 10 * 24 * 60 * 60_000 },
-      record({ id: 'waits', provider: 'claude', queued: true, workspace: { id: 'here', name: 'here', path: project } })
-    ]
-    const checks = () => w.calls('claude').filter((c) => c.check).length
-    const before = checks()
-    const own = answers({ claudeAutoCheck: false, retentionDays: 90, maxLive: 1 })
-    const kept = storage({ format: 1, ...Object.fromEntries(tasks.map((t) => [`task.${t.id}`, plain(t)])) })
-    // The look and the clean-up both ask as soon as the worker starts.
-    own.lockedUntil = Date.now() + 1000
-    const { worker, host } = await start({ results: { ...kept.results, ...own.results } })
-    const reason = async () => (await list(worker)).tasks.find((t) => t.id === due)?.reason?.code
-    await until(async () => (await reason()) === 'claude_checks_off', 'the look after the wrong answers', 20_000)
-    await until(() => host.callsOf('terminal.create').length === 1, 'the task that waits: its slot is free now', 20_000)
-    assert.deepEqual([checks() - before, existsSync(two!.runDir!)], [0, true])
+  describe('when Orca cannot read the settings', () => {
+    test('deletes, checks and sends nothing, however long that lasts, and goes on by the settings after it', async () => {
+      const { due, stored, done } = await threeTasks()
+      const file = settingsFile({ claudeAutoCheck: false, retentionDays: 90, maxLive: 1, format: 1 })
+      file.held = true
+      const { worker, host } = await start({ results: { ...storage(stored).results, ...file.results } })
+      // Two equal answers, two seconds apart, were once taken for enough.
+      await new Promise((r) => setTimeout(r, 3000))
+      assert.deepEqual(done(host), [0, true, 0])
+      assert.equal((await list(worker)).settingsRead, false)
+      const made = await worker.request('tasks.create', { provider: 'codex', prompt: 'now', workspaceId: 'here', key: 'while-locked' })
+      assert.ok(made.ok)
+      const calls = w.calls('codex').length
+      assert.deepEqual(await worker.request('tasks.confirm', { id: made.id }), { ok: false, code: 'settings_unread' })
+      assert.deepEqual([w.calls('codex').length, (await worker.request('tasks.get', { id: made.id })).task?.status], [calls, 'pending'])
+
+      file.held = false
+      const reason = async () => (await list(worker)).tasks.find((t) => t.id === due)?.reason?.code
+      await until(async () => (await reason()) === 'claude_checks_off', 'the look by the settings', 20_000)
+      await until(() => host.callsOf('terminal.create').length === 1, 'the task that waits: its slot is free now', 20_000)
+      assert.deepEqual([done(host), (await list(worker)).settingsRead], [[0, true, 1], true])
+    })
+
+    test('tells an open panel when it can read them again', async () => {
+      const file = settingsFile({ format: 1, maxLive: 3 })
+      const { worker } = await start({ results: file.results })
+      assert.deepEqual([(await list(worker)).maxLive, (await list(worker)).settingsRead], [3, true])
+      file.held = true
+      assert.deepEqual([(await list(worker)).maxLive, (await list(worker)).settingsRead], [3, false], 'what was read last')
+      const { length } = worker.posts
+      file.held = false
+      await until(() => worker.posts.length > length, 'the news')
+      assert.equal((await list(worker)).settingsRead, true)
+    })
+
+    test('goes by the defaults when they are what the person wants, also when it did not run when they were set', async () => {
+      const { stored, done } = await threeTasks()
+      // "Back to default" on Orca's page takes a setting out of the file, so only the plugin's own mark is left.
+      const { worker, host } = await start({ results: { ...storage(stored).results, ...settingsFile({ format: 1 }).results } })
+      await until(() => JSON.stringify(done(host)) === '[1,false,1]', 'the check, the clean-up and the start', 20_000)
+      assert.equal((await list(worker)).settingsRead, true)
+    })
+
+    test('does not take lost settings for the defaults, and leaves their file alone, until the person sets one again', async () => {
+      const { stored, done } = await threeTasks()
+      // What a damaged file looks like: Orca takes it for an empty one, and would write over it.
+      const { worker, host } = await start({ storage: stored as never })
+      await new Promise((r) => setTimeout(r, 3000))
+      assert.deepEqual([done(host), (await list(worker)).settingsRead, host.data().settings], [[0, true, 0], false, {}])
+      const person = await mount({ default: () => null, setup: () => void settings.set('retentionDays', 90) }, { host })
+      await until(() => host.callsOf('terminal.create').length === 1, 'the task that waits', 20_000)
+      assert.deepEqual([done(host)[1], (await list(worker)).settingsRead, host.data().settings], [true, true, { retentionDays: 90, format: 1 }])
+      await person.unmount()
+    })
   })
 
   test('uses the language of the panel for its own texts, also after a restart', async () => {
@@ -330,13 +397,14 @@ describe('the worker', () => {
     const id = await send(first.worker, 'claude', 'takes long')
     await reach(first.worker, id, 'running')
     await first.worker.deactivate()
-    const saved = first.host.data().storage as unknown as Record<string, TaskRecord>
+    const { storage: kept, settings: own } = first.host.data()
+    const saved = kept as unknown as Record<string, TaskRecord>
     const due = { ...saved[`task.${id}`]!, checks: { count: 1, failures: 0, nextAt: Date.now() - 1000 } }
     const checks = () => w.calls('claude').filter((c) => c.check).length
     const before = checks()
     w.set('claude', { mode: 'hang' })
     try {
-      const { worker } = await start({ storage: { ...saved, [`task.${id}`]: plain(due) } as never })
+      const { worker } = await start({ storage: { ...saved, [`task.${id}`]: plain(due) } as never, settings: own as never })
       const late = new Promise<never>((_, no) => setTimeout(no, 5000, new Error('no answer within 5 s')))
       assert.equal((await Promise.race([list(worker), late])).tasks[0]!.status, 'running')
       await until(() => checks() > before, 'the check')

@@ -58,6 +58,21 @@ function storageError(err: unknown): StorageError {
   return new StorageError(String((err as Error)?.message ?? err))
 }
 
+/**
+ * While Orca cannot read its file, it answers that nothing is stored, and refuses only to write. So an
+ * answer without our own key in it is believed only after that key could be written.
+ */
+export async function storedKeys(kv: KeyValue): Promise<string[]> {
+  const keys = await kv.keys()
+  if (keys.includes(FORMAT)) return keys
+  await kv.set(FORMAT, 1).catch((err: unknown) => {
+    throw storageError(err)
+  })
+  const again = await kv.keys()
+  if (!again.includes(FORMAT)) throw new StorageError('the stored tasks could not be read')
+  return again
+}
+
 export class TaskStore {
   private tasks = new Map<string, TaskRecord>()
   private gone = new Set<string>()
@@ -70,7 +85,7 @@ export class TaskStore {
 
   /** Loads everything, or rejects and changes nothing. */
   async load(): Promise<void> {
-    const keys = await this.readKeys()
+    const keys = await storedKeys(this.kv)
     const gone = new Set(keys.filter((k) => k.startsWith(REMOVED)).map((k) => k.slice(REMOVED.length)))
     const ids = keys.filter((k) => k.startsWith(PREFIX)).map((k) => k.slice(PREFIX.length)).filter((id) => !gone.has(id))
     const values = await Promise.all(ids.map((id) => this.kv.get(PREFIX + id)))
@@ -82,21 +97,6 @@ export class TaskStore {
       if (isTaskRecord(value) && value.id === ids[i]) this.tasks.set(value.id, value)
       else this.droppedOnLoad += 1
     })
-  }
-
-  /**
-   * While Orca cannot read its file, it answers that nothing is stored, and refuses only to write. So an
-   * answer without our own key in it is believed only after that key could be written.
-   */
-  private async readKeys(): Promise<string[]> {
-    const keys = await this.kv.keys()
-    if (keys.includes(FORMAT)) return keys
-    await this.kv.set(FORMAT, 1).catch((err: unknown) => {
-      throw storageError(err)
-    })
-    const again = await this.kv.keys()
-    if (!again.includes(FORMAT)) throw new StorageError('the stored tasks could not be read')
-    return again
   }
 
   /** Newest first. */

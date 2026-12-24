@@ -207,6 +207,11 @@ export default function Panel() {
       ) : null}
       {!state && !read(failed) ? <Skeleton lines={4} label={t('loading')} /> : null}
       {state && state.unreadable > 0 ? <Callout tone="warning">{counted.unreadable(l, state.unreadable)}</Callout> : null}
+      {state && !state.settingsRead ? (
+        <Callout tone="warning" title={t('settingsUnread')}>
+          <Text size="sm">{t('settingsUnreadHelp')}</Text>
+        </Callout>
+      ) : null}
       {state ? <NewTask state={state} /> : null}
       {state ? <TaskList state={state} /> : null}
     </Stack>
