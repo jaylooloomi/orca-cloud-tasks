@@ -35,6 +35,8 @@ export const REASONS = [
   'launch_unclear',
   'restart_unconfirmed',
   'restart_unsent',
+  // Its files on this computer
+  'files_unusable',
   // The CLI in the terminal
   'terminal_asks',
   'cli_waits',

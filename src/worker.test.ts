@@ -211,7 +211,7 @@ describe('the worker', () => {
   test('makes no automatic Claude check while Claude is turned off', async () => {
     const before = w.calls().length
     const task = record({
-      id: 'off', provider: 'claude', status: 'running', turns: 1, runDir: `${home}/none`, cloudId: 'session_A1',
+      id: 'off', provider: 'claude', status: 'running', turns: 1, runDir: `${home}/.orca-cloud-tasks/runs/off-1`, cloudId: 'session_A1',
       updatedAt: Date.now(), checks: { count: 1, failures: 0, nextAt: Date.now() - 1000 }, evidence: [{ at: 1, status: 'running', code: 'claude_working' }]
     })
     const { worker } = await start({ settings: { claudeEnabled: false }, storage: { 'task.off': task as never } })
@@ -323,7 +323,7 @@ describe('the worker', () => {
 
     test('does not show a terminal for a question that is answered in the browser', async () => {
       const asks = record({
-        id: 'asks', provider: 'claude', status: 'needs_input', turns: 1, runDir: `${home}/none`, cloudId: 'session_A1', link: 'https://claude.ai/code/session_A1', terminalId: 'term-0',
+        id: 'asks', provider: 'claude', status: 'needs_input', turns: 1, runDir: `${home}/.orca-cloud-tasks/runs/asks-1`, cloudId: 'session_A1', link: 'https://claude.ai/code/session_A1', terminalId: 'term-0',
         updatedAt: Date.now(), checks: { count: 1, failures: 0, nextAt: Date.now() + 60_000 }, evidence: [{ at: 1, status: 'needs_input', code: 'claude_question' }]
       })
       const { worker, host } = await start({ storage: { 'task.asks': plain(asks) as never } })
@@ -380,7 +380,7 @@ describe('the worker', () => {
   })
 
   test('goes on by itself after Orca could not save at the start', async () => {
-    const half = record({ id: 'half', provider: 'claude', status: 'starting', turns: 1, startedAt: Date.now(), runDir: 'C:/nowhere/half-1' })
+    const half = record({ id: 'half', provider: 'claude', status: 'starting', turns: 1, startedAt: Date.now(), runDir: `${home}/.orca-cloud-tasks/runs/half-1` })
     const kept = storage({ format: 1, 'task.half': plain(half) })
     kept.broken = true
     const { worker } = await start({ results: kept.results })
@@ -426,7 +426,7 @@ describe('the worker', () => {
 
   test('does not send a turn again that was being started when it stopped', async () => {
     const before = w.calls().length
-    const stopped: TaskRecord = record({ id: 'half', provider: 'claude', status: 'starting', turns: 1, startedAt: Date.now(), runDir: 'C:/nowhere/half-1' })
+    const stopped: TaskRecord = record({ id: 'half', provider: 'claude', status: 'starting', turns: 1, startedAt: Date.now(), runDir: `${home}/.orca-cloud-tasks/runs/half-1` })
     const { worker, host } = await start({ storage: { 'task.half': JSON.parse(JSON.stringify(stopped)) } })
     const { task } = await worker.request('tasks.get', { id: 'half' })
     assert.equal(task?.status, 'unknown')

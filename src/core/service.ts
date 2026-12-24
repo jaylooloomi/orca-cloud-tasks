@@ -73,6 +73,7 @@ const UNKNOWN_FOR_MS = 24 * 60 * 60_000
 /** An unknown task is worth a notice when the plugin cannot find out more and somebody has to look. */
 const LOOK_YOURSELF: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'launch_unclear',
+  'files_unusable',
   'cli_waits',
   'cli_no_session',
   'codex_ended_early',

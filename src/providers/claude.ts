@@ -8,7 +8,7 @@ import { holdsSlot } from '../core/scheduler'
 import { asksPerson, atEnd, claudeCodeNote, claudeSession, lastWords } from '../core/screen'
 import type { ClaudeChecksMade, ReasonCode, TaskRecord } from '../core/types'
 import type { ClaudeCheck } from './claude-check'
-import { isFolder, readRun, type RunFolders } from './runs'
+import { isFolder, type RunFolders } from './runs'
 import { hasNode, openTerminal, screenOf, type TerminalOptions } from './terminal'
 import { neverPickedUp, Silence } from './waiting'
 
@@ -60,10 +60,14 @@ export class ClaudeProvider implements Provider {
   withdraw(task: TaskRecord): boolean {
     this.spent.delete(task.id)
     this.silence.end(task.id)
-    return this.options.runs.withdraw(task.runDir)
+    return this.options.runs.withdraw(task)
   }
 
   async observe(task: TaskRecord, look: LookOptions): Promise<Observation | undefined> {
+    // They name the CLI that started the session, and that is the one that reads it.
+    if (this.options.runs.isUnusable(task)) {
+      return { status: 'unknown', code: 'files_unusable', ...(task.checks ? { patch: { checks: { ...task.checks, nextAt: undefined } } } : {}) }
+    }
     if (task.cloudId !== undefined) return this.observeSession(task, task.cloudId, look)
     const seen = await this.observeStart(task, look)
     if (seen) this.silence.end(task.id)
@@ -78,7 +82,7 @@ export class ClaudeProvider implements Provider {
   /** From the terminal: was a session created? */
   private async observeStart(task: TaskRecord, { awakeSince }: LookOptions): Promise<Observation | undefined> {
     const now = this.now()
-    const run = readRun(task.runDir, now)
+    const run = this.options.runs.read(task, now)
     if (run.notStarted) return { status: 'failed', ...run.notStarted }
     if (!run.launcher) return neverPickedUp(task, now, () => this.withdraw(task), hasNode(this.options.env))
     if (run.unsure) return undefined
@@ -159,7 +163,7 @@ export class ClaudeProvider implements Provider {
   private async read(task: TaskRecord, sessionId: string): Promise<ClaudeReading | undefined> {
     const unreadable = (why: string): ClaudeReading => ({ state: 'unreadable', why })
     if (!isSessionId(sessionId)) return unreadable('the session id has an unexpected shape')
-    const cli = readRun(task.runDir, this.now()).launcher
+    const cli = this.options.runs.read(task, this.now()).launcher
     if (!cli) return unreadable('it is not known which Claude CLI started this task')
     const outcome = await this.options.check(cli, sessionId, this.options.runs.ensureNeutral())
     switch (outcome.kind) {

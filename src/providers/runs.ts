@@ -17,7 +17,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { uptime } from 'node:os'
-import { dirname, isAbsolute, join, posix, win32 } from 'node:path'
+import { isAbsolute, join, posix, win32 } from 'node:path'
 import type { AgyState } from '../core/agy-state'
 import { LaunchError } from '../core/provider'
 import { since } from '../core/schedule'
@@ -53,6 +53,12 @@ export interface RunView {
   states: AgyState[]
 }
 
+/** What the record of a task says about its folder. It was stored, so it is only data, of whatever kind. */
+export interface StoredRun {
+  id: string
+  runDir?: unknown
+}
+
 const TASK_ID = /^[A-Za-z0-9-]{1,64}$/
 /** What follows the task id in the name of a run folder. */
 const TURN = /^-\d{1,4}(-r[a-z0-9]{1,16})?$/
@@ -84,14 +90,37 @@ export class RunFolders {
     return join(this.runs, taskId + suffix)
   }
 
+  /**
+   * The folder of a task's latest run, for everything that is read, written or deleted in it. Undefined
+   * when the record names none, or one that is not a run of this task, or when a link stands in its place or
+   * in the place of `runs`. The stored path itself is not used: it is made again from the parts of its name.
+   */
+  dirOf({ id, runDir }: StoredRun): string | undefined {
+    if (typeof runDir !== 'string' || !TASK_ID.test(id)) return undefined
+    const start = join(this.runs, id)
+    const stored = alike(runDir)
+    const turn = stored.slice(alike(start).length)
+    if (!stored.startsWith(alike(start)) || !TURN.test(turn)) return undefined
+    const dir = start + turn
+    return isPlainOrMissing(this.runs) && isPlainOrMissing(dir) ? dir : undefined
+  }
+
+  /** The record names a folder, and it cannot be used. So nothing is known of the run, and nobody will find out. */
+  isUnusable(task: StoredRun): boolean {
+    return task.runDir !== undefined && this.dirOf(task) === undefined
+  }
+
+  read(task: StoredRun, now: number): RunView {
+    return readRun(this.dirOf(task), now)
+  }
+
   ensureNeutral(): string {
-    mkdirSync(this.neutral, PRIVATE_DIR)
-    return this.neutral
+    return ensurePlain(this.neutral)
   }
 
   /** Creates the folder with everything the launcher needs. Refuses to reuse an existing one. */
   create(dir: string, spec: RunSpec, prompt?: string, files: Record<string, string> = {}): string {
-    mkdirSync(this.runs, PRIVATE_DIR)
+    ensurePlain(this.runs)
     mkdirSync(dir, { mode: 0o700 })
     const write = (name: string, text: string): void =>
       writeFileSync(join(dir, name), text, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
@@ -106,8 +135,9 @@ export class RunFolders {
    * Takes the text back. Whoever creates the file `taken` has the text, the launcher or the plugin,
    * and only one can create it: true proves that no CLI got the text and none will.
    */
-  withdraw(dir: string | undefined): boolean {
-    if (!this.isOurs(dir)) return false
+  withdraw(task: StoredRun): boolean {
+    const dir = this.dirOf(task)
+    if (dir === undefined) return false
     const taken = join(dir, 'taken')
     try {
       // Without the folder there was nothing to take. But a start that Orca is still saving can come yet,
@@ -129,18 +159,14 @@ export class RunFolders {
    * Asks a launcher that has no terminal to end its CLI. The plugin ends no process itself: it knows only a
    * number, and after a restart of the computer that can belong to any program.
    */
-  stop(dir: string): void {
-    if (!this.isOurs(dir)) return
+  stop(task: StoredRun): void {
+    const dir = this.dirOf(task)
+    if (dir === undefined) return
     try {
-      writeFileSync(join(dir, 'stop'), '', { mode: 0o600 })
+      writeFileSync(join(dir, 'stop'), '', { mode: 0o600, flag: 'wx' })
     } catch {
-      // Without its folder there is no launcher either.
+      // It was told before, or there is no folder, and then no launcher either.
     }
-  }
-
-  /** A path that was stored is only data. Nothing is written outside the folder with the runs. */
-  private isOurs(dir: string | undefined): dir is string {
-    return dir !== undefined && dirname(dir) === this.runs
   }
 
   /**
@@ -152,6 +178,7 @@ export class RunFolders {
    */
   removeTask(taskId: string): boolean {
     if (!TASK_ID.test(taskId) || !existsSync(this.runs)) return true
+    if (!isPlainOrMissing(this.runs)) return false
     const now = Date.now()
     /** What ran before that has ended. */
     const computerStarted = now - uptime() * 1000
@@ -310,6 +337,26 @@ export function refuseUnsafe(path: string, platform: NodeJS.Platform = process.p
   const code = `U+${found.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`
   // Only the character: the path holds the person's name.
   throw new LaunchError({ code: 'unsafe_path', detail: found < ' ' ? code : `${found} (${code})` })
+}
+
+/** Windows does not tell the two ways of writing it apart. */
+function alike(path: string): string {
+  return process.platform === 'win32' ? path.replace(/\//g, '\\').toLowerCase() : path
+}
+
+/** False for a link, which leads somewhere else, and for a file. */
+function isPlainOrMissing(folder: string): boolean {
+  try {
+    return lstatSync(folder).isDirectory()
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT'
+  }
+}
+
+function ensurePlain(folder: string): string {
+  mkdirSync(folder, PRIVATE_DIR)
+  if (!isPlainOrMissing(folder)) throw new LaunchError({ code: 'launch_failed', detail: `${folder} is a link` })
+  return folder
 }
 
 export function isFolder(path: string): boolean {

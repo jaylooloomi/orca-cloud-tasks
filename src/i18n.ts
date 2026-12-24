@@ -72,6 +72,10 @@ const REASON: Record<ReasonCode, Both> = {
     'Orca or the plugin stopped before the command-line tool got the text. Nothing was sent, and it was not sent again.',
     'Orca 或外掛在命令列工具取得內容前停止了，沒有送出任何內容，也沒有自動重送。'
   ],
+  files_unusable: [
+    'The folder that is stored for this task does not belong to it, or a link stands in its place, so this plugin does not use it. The cloud task is not affected: look at the service.',
+    '這個任務所記錄的本機資料夾不屬於它，或已被換成連結，因此本外掛不使用該資料夾。雲端任務不受影響，請到該服務查看。'
+  ],
   terminal_asks: ['The command-line tool asks for something. Open its terminal and answer there.', '命令列工具需要你回應，請開啟終端機處理。'],
   cli_waits: [
     'The command-line tool has shown no cloud task for 90 seconds. It may be waiting for you: open its terminal.',

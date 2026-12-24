@@ -27,7 +27,7 @@ for (let round = 0; round < arrived.length; round++) {
   while (Atomics.load(arrived, round) < threads);
   try {
     if (side === 'launcher') take(fs, (name) => join(dir, name))
-    else if (!runs.withdraw(dir)) continue
+    else if (!runs.withdraw({ id: 'race', runDir: dir })) continue
     won.push(round)
   } catch {
     // Another one was first.

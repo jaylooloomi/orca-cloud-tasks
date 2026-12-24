@@ -11,7 +11,7 @@ import { ENDED, STARTS } from '../core/screen'
 import type { Provider } from '../core/provider'
 import { TaskService, type Options } from '../core/service'
 import { StorageError, TaskStore } from '../core/store'
-import { PROVIDERS, type ProviderId, type TaskRecord, type TaskStatus } from '../core/types'
+import { plain, PROVIDERS, type ProviderId, type TaskRecord, type TaskStatus } from '../core/types'
 import { AntigravityProvider } from './antigravity'
 import { ClaudeProvider } from './claude'
 import { checkEnv, ClaudeChecks, type ClaudeCheck } from './claude-check'
@@ -271,7 +271,6 @@ describe('codex', () => {
   it('is not recorded as stopped while nothing ends it, and keeps its files until it has ended', async () => {
     const { s, id, dir, cli } = await removed('fails', WINDOWS ? 'by a shell' : 'by the launcher')
     await until(() => events(dir).some((e) => e.type === 'stop_failed'), 'the record that it goes on')
-    await s.service.cleanUp(Date.now())
     assert.deepEqual([isRunning(cli.pid), isRunning(cli.helper!), existsSync(join(dir, 'out.jsonl')), s.runs.removeTask(id)], [true, true, true, false])
     assert.equal(events(dir).some((e) => e.type === 'stopped' || e.type === 'exit'), false)
     s.w.signal('go')
@@ -1425,6 +1424,54 @@ describe('a terminal that does not do its part', () => {
     }
     const id = await s.send('claude', 'x')
     assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'launch_unclear'])
+  })
+})
+
+describe('a stored task that names a folder of something else', () => {
+  /** What Codex, Antigravity and a launcher left there. Its first line names the program that a Claude check would start. */
+  const elsewhere = (): string => {
+    const dir = tempDir('elsewhere-')
+    const rows = [
+      { t: 1, type: 'launcher', pid: 1, command: join(dir, 'a program'), args: [] },
+      ...['idle', 'working', 'idle'].map((state, i) => ({ t: 2 + i, s: 2 + i, type: 'state', state, conversation: 'c1' })),
+      { t: 9, type: 'exit', code: 0, signal: null }
+    ]
+    const out = [{ type: 'thread.started', thread_id: 'thread-9' }, { type: 'item.completed', item: { type: 'agent_message', text: 'not ours', phase: 'final_answer' } }, { type: 'turn.completed' }]
+    for (const [name, lines] of [['events.jsonl', rows], ['out.jsonl', out]] as const) writeFileSync(join(dir, name), lines.map((l) => `${JSON.stringify(l)}\n`).join(''))
+    return dir
+  }
+  const content = (dir: string): string[] => readdirSync(dir).map((name) => `${name}: ${readFileSync(join(dir, name), 'utf8')}`)
+
+  for (const provider of PROVIDERS) {
+    it(`${provider}: is kept and shown as unknown, and that folder is not used`, async () => {
+      for (const status of ['starting', 'running', 'needs_input'] as const) {
+        const dir = elsewhere()
+        const before = content(dir)
+        const now = Date.now()
+        const stored = record({
+          id: 't', provider, status, turns: 1, startedAt: now, updatedAt: now, runDir: dir, evidence: [{ at: now, status, code: 'confirmed' }],
+          ...(status === 'starting' ? {} : provider === 'claude' ? { cloudId: 'session_A1', checks: { count: 1, failures: 0, nextAt: now } } : { cloudId: 'cloud-1' })
+        })
+        let checked = 0
+        const s = await setup({ kv: memoryKv([['format', 1], ['task.t', plain(stored)]]), check: async () => (checked++, { kind: 'transcript', text: FINISHED }) })
+        await asAtStart(s.service)
+        await s.later(2 * MINUTE)
+        await s.service.check('t')
+        assert.deepEqual([s.task('t').status, last(s.task('t')).code, s.task('t').lastReply, s.task('t').checks?.nextAt], ['unknown', 'files_unusable', undefined, undefined], status)
+        assert.deepEqual([s.notices, checked, s.terminals.opened.length], [['files_unusable'], 0, 0])
+        await s.service.forget('t', true)
+        assert.deepEqual([content(dir), s.service.list()], [before, []])
+      }
+    })
+  }
+
+  it('keeps what is known of a turn that has ended', async () => {
+    const dir = elsewhere()
+    const done = record({ id: 't', status: 'done', turns: 1, updatedAt: 1, runDir: dir, cloudId: 'thread-1', lastReply: 'ours', evidence: [{ at: 1, status: 'done', code: 'codex_done' }] })
+    const s = await setup({ kv: memoryKv([['format', 1], ['task.t', plain(done)]]) })
+    await asAtStart(s.service)
+    assert.equal((await s.service.check('t')).seen?.code, 'files_unusable')
+    assert.deepEqual([s.task('t').status, last(s.task('t')).code, s.task('t').lastReply, s.notices], ['done', 'codex_done', 'ours', []])
   })
 })
 

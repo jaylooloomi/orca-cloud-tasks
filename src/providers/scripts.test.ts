@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { uptime } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, join, sep } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
@@ -22,7 +22,7 @@ function prepare(prompt: string | undefined, spec: Partial<RunSpec> = {}, base =
   const runs = new RunFolders(base, clis)
   const dir = runs.pathOf('task', 1)
   const script = runs.create(dir, { cli: 'claude', args: [], prompt: 'argument', prefix: '--cloud=', cwd: base, ...spec }, prompt)
-  return { runs, dir, script, view: () => readRun(dir, Date.now()) }
+  return { runs, dir, task: { id: 'task', runDir: dir }, script, view: () => readRun(dir, Date.now()) }
 }
 const start = (script: string, w: World, env: NodeJS.ProcessEnv = w.env): SpawnSyncReturns<string> =>
   spawnSync(process.execPath, [script], { env, encoding: 'utf8', timeout: 30_000 })
@@ -88,17 +88,17 @@ describe('the launcher', () => {
 
   it('sends nothing after the text was taken back', () => {
     const w = world()
-    const { runs, script, dir } = prepare('x')
-    assert.equal(runs.withdraw(dir), true)
+    const { runs, script, task } = prepare('x')
+    assert.equal(runs.withdraw(task), true)
     assert.equal(start(script, w).status, 3)
-    assert.equal(runs.withdraw(dir), true, 'it stays taken back, also when the plugin asks again after a crash')
+    assert.equal(runs.withdraw(task), true, 'it stays taken back, also when the plugin asks again after a crash')
     assert.deepEqual(w.calls(), [])
   })
 
   it('sends nothing after the text was taken back before its folder was there', () => {
     const runs = new RunFolders(tempDir(), TEST_CLIS)
     const dir = runs.pathOf('task', 1)
-    assert.equal(runs.withdraw(dir), true)
+    assert.equal(runs.withdraw({ id: 'task', runDir: dir }), true)
     assert.throws(() => runs.create(dir, { cli: 'claude', args: [], prompt: 'argument', cwd: runs.base }, 'x'), /EEXIST/)
     assert.deepEqual(readdirSync(dir), ['taken'])
     assert.deepEqual([runs.removeTask('task'), existsSync(dir)], [true, false])
@@ -106,33 +106,23 @@ describe('the launcher', () => {
 
   it('starts no CLI whose task was removed a moment ago', () => {
     const w = world()
-    const { runs, dir, script, view } = prepare('x', { cli: 'codex', args: startArgs(), prompt: 'stdin' })
-    runs.stop(dir)
+    const { runs, dir, task, script, view } = prepare('x', { cli: 'codex', args: startArgs(), prompt: 'stdin' })
+    runs.stop(task)
     const r = spawnSync(process.execPath, [script, 'alone'], { env: w.env, encoding: 'utf8', timeout: 10_000 })
     assert.deepEqual([r.status, w.calls(), existsSync(join(dir, 'prompt.txt')), view().alive], [3, [], false, false], r.stderr)
-  })
-
-  it('and writes nothing outside its own folder, wherever a stored path leads', () => {
-    const { runs } = prepare('x')
-    const elsewhere = join(tempDir(), 'elsewhere')
-    for (const dir of [elsewhere, join(elsewhere, 'task-1'), join(runs.runs, 'task-1', 'deeper')]) {
-      assert.equal(runs.withdraw(dir), false)
-      runs.stop(dir)
-      assert.equal(existsSync(dir), false)
-    }
   })
 
   it('and does not say so when the folder cannot be made', () => {
     const file = join(tempDir(), 'a file')
     writeFileSync(file, '')
     const runs = new RunFolders(file, TEST_CLIS)
-    assert.equal(runs.withdraw(runs.pathOf('task', 1)), false)
+    assert.equal(runs.withdraw({ id: 'task', runDir: runs.pathOf('task', 1) }), false)
   })
 
   it('and the text cannot be taken back after it was sent', () => {
-    const { runs, script, dir } = prepare('x')
+    const { runs, script, task } = prepare('x')
     start(script, world())
-    assert.equal(runs.withdraw(dir), false)
+    assert.equal(runs.withdraw(task), false)
   })
 
   it('refuses when the CLI or the folder is missing, and leaves no text behind', () => {
@@ -484,6 +474,79 @@ describe('run folders', () => {
     w.signal('go')
     await until(() => runs.removeTask('task'), 'the end')
     assert.deepEqual(readdirSync(runs.runs), [])
+  })
+})
+
+describe('the folder that a stored task names', () => {
+  /** What a launcher leaves, in a folder that does not belong to the task. */
+  const fill = (dir: string): string => {
+    mkdirSync(dir, { recursive: true })
+    const rows = [{ t: 1, type: 'launcher', pid: 1, command: 'x', args: [] }, { t: 2, type: 'exit', code: 0 }]
+    writeFileSync(join(dir, 'events.jsonl'), rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
+    writeFileSync(join(dir, 'prompt.txt'), 'keep')
+    return dir
+  }
+  /** Every file in there with its text. */
+  const tree = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? tree(join(dir, e.name)) : e.isFile() ? `${join(dir, e.name)}: ${readFileSync(join(dir, e.name), 'utf8')}` : []))
+  /** The path is neither read nor written, and no folder is made. */
+  const refused = (runs: RunFolders, id: string, runDir: unknown): void => {
+    const task = { id, runDir }
+    assert.deepEqual([runs.dirOf(task), runs.withdraw(task), runs.read(task, Date.now())], [undefined, false, { alive: false, states: [] }], `${id} with ${String(runDir)}`)
+    runs.stop(task)
+  }
+
+  it('is used only when it has the name of a run of this task and lies where all of them are', () => {
+    const { runs, dir, task } = prepare('x')
+    const outside = fill(tempDir())
+    fill(join(outside, 'task-1'))
+    fill(runs.base)
+    fill(runs.pathOf('other', 1))
+    fill(runs.pathOf('task-1', 1))
+    const before = [...tree(runs.base), ...tree(outside)]
+    const up = `${runs.runs}${sep}..`
+    for (const path of [up, `${up}${sep}runs${sep}task-1`, `${runs.runs}${sep}other-1${sep}..${sep}task-1`, runs.runs, `${dir}${sep}`, join(dir, 'deeper')]) refused(runs, 'task', path)
+    for (const path of [outside, join(outside, 'task-1'), 'task-1', join('runs', 'task-1'), '', 5, null, { a: 1 }]) refused(runs, 'task', path)
+    for (const name of ['other-1', 'task-1-1', 'task-1 ', 'task-1.', 'task-1:x', 'task-12345', 'task-', 'task', 'task-1-r']) refused(runs, 'task', join(runs.runs, name))
+    for (const id of ['task-1', '..', '', 'tas']) refused(runs, id, dir)
+    assert.deepEqual([...tree(runs.base), ...tree(outside)], before)
+    assert.deepEqual([runs.dirOf(task), runs.withdraw(task)], [dir, true], 'its own can still be used')
+  })
+
+  it('is not used when a link stands in its place, or in the place of the one with all of them', () => {
+    // Windows allows links of the second kind only to some. The computers of CI may make them, and have to.
+    for (const kind of WINDOWS ? (['junction', 'dir'] as const) : (['dir'] as const)) {
+      const place = tempDir()
+      const target = fill(join(place, 'task-1'))
+      const before = tree(place)
+      const { runs, dir } = prepare('x')
+      assert.equal(runs.removeTask('task'), true)
+      try {
+        symlinkSync(target, dir, kind)
+      } catch (err) {
+        if (kind === 'junction' || process.env.CI || (err as NodeJS.ErrnoException).code !== 'EPERM') throw err
+        continue
+      }
+      refused(runs, 'task', dir)
+      assert.equal(runs.removeTask('task'), false)
+
+      const all = new RunFolders(tempDir(), TEST_CLIS)
+      for (const name of [all.runs, all.neutral]) symlinkSync(place, name, kind)
+      refused(all, 'task', all.pathOf('task', 1))
+      assert.equal(all.removeTask('task'), false)
+      assert.throws(() => all.create(all.pathOf('task', 2), { cli: 'claude', args: [], prompt: 'none', cwd: place }), LaunchError)
+      assert.throws(() => all.ensureNeutral(), LaunchError, 'nor does a CLI start behind one')
+      assert.deepEqual([tree(place), readdirSync(place)], [before, ['task-1']])
+    }
+  })
+
+  it('is the same one when Windows writes its path in another way', { skip: !WINDOWS && 'Windows only' }, () => {
+    for (const write of [(p: string) => p.toUpperCase(), (p: string) => p.toLowerCase(), (p: string) => p.replaceAll('\\', '/')]) {
+      const { runs, dir, script } = prepare('x')
+      const task = { id: 'task', runDir: write(dir) }
+      assert.deepEqual([runs.dirOf(task), runs.withdraw(task)], [dir, true])
+      assert.equal(start(script, world()).status, 3, 'the text was taken back')
+    }
   })
 })
 

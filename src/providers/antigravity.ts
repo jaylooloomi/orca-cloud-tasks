@@ -11,7 +11,7 @@ import { agyAsks, agyQuestion, agyReply, agyResumeId, atEnd, lastWords } from '.
 import { since } from '../core/schedule'
 import { isLive } from '../core/state'
 import type { TaskRecord } from '../core/types'
-import { quotePath, readRun, type RunFolders, type RunSpec } from './runs'
+import { quotePath, type RunFolders, type RunSpec } from './runs'
 import { STATUSLINE_SCRIPT } from './scripts'
 import { hasNode, openTerminal, screenOf, type TerminalOptions } from './terminal'
 import { LAUNCH_DEADLINE_MS, neverPickedUp, Silence } from './waiting'
@@ -76,7 +76,7 @@ export class AntigravityProvider implements Provider {
   withdraw(task: TaskRecord): boolean {
     this.stops.delete(task.id)
     this.silence.end(task.id)
-    return this.options.runs.withdraw(task.runDir)
+    return this.options.runs.withdraw(task)
   }
 
   async observe(task: TaskRecord, { awakeSince }: LookOptions): Promise<Observation | undefined> {
@@ -87,8 +87,10 @@ export class AntigravityProvider implements Provider {
 
   private async read(task: TaskRecord, awakeSince: number): Promise<Observation | undefined> {
     const now = this.now()
-    const run = readRun(task.runDir, now)
-    const resumed = reopenedAt(task) !== undefined
+    const { runs } = this.options
+    if (runs.isUnusable(task)) return { status: 'unknown', code: 'files_unusable' }
+    const run = runs.read(task, now)
+    const resumed = this.reopenedAt(task) !== undefined
     // Its text was sent long ago, so a conversation that cannot be opened again has not failed.
     if (run.notStarted) return resumed ? { status: 'unknown', code: 'agy_not_reopened' } : { status: 'failed', ...run.notStarted }
     if (!run.launcher) {
@@ -120,7 +122,7 @@ export class AntigravityProvider implements Provider {
       if (stop !== before && !ended) return undefined
       stop.reportedAt ??= reportedAt(task, worked) ?? now
       // Not when it goes on, or shows another conversation, while the screen is read.
-      const same = readRun(task.runDir, now).states.at(-1)?.s === run.states.at(-1)?.s
+      const same = runs.read(task, now).states.at(-1)?.s === run.states.at(-1)?.s
       if (ours && worked !== undefined && since(stop.reportedAt, now) < READ_FOR_MS && same) reply = agyReply(rows, task.prompt)
     }
     const cloudId = ours && run.exit && task.cloudId === undefined ? agyResumeId(rows) : undefined
@@ -132,8 +134,8 @@ export class AntigravityProvider implements Provider {
   /** The person can go on in the terminal, and the exit of the CLI prints the id. */
   watches(task: TaskRecord): boolean {
     const now = this.now()
-    const run = readRun(task.runDir, now)
-    const opened = reopenedAt(task)
+    const run = this.options.runs.read(task, now)
+    const opened = this.reopenedAt(task)
     if (run.alive || (opened !== undefined && since(opened, now) < LAUNCH_DEADLINE_MS)) return true
     return run.exit !== undefined && task.cloudId === undefined && since(run.exit.at, now) < EXIT_WATCH_MS
   }
@@ -141,8 +143,8 @@ export class AntigravityProvider implements Provider {
   async open(task: TaskRecord): Promise<{ result: OpenResult; patch?: Partial<TaskRecord> }> {
     const { port, runs } = this.options
     const now = this.now()
-    const run = readRun(task.runDir, now)
-    const opened = reopenedAt(task)
+    const run = runs.read(task, now)
+    const opened = this.reopenedAt(task)
     // The launcher needs some seconds until it reports. A second press must not open a second terminal.
     const opening = opened !== undefined && !run.launcher && !run.notStarted && since(opened, now) < LAUNCH_DEADLINE_MS
     if ((run.alive || opening || task.cloudId === undefined) && task.terminalId !== undefined && (await port.focus(task.terminalId))) {
@@ -154,12 +156,12 @@ export class AntigravityProvider implements Provider {
     const started = await this.start(task, runDir, { prompt: 'none' })
     return { result: 'resumed', patch: { runDir, ...started } }
   }
-}
 
-/** Run folders of a conversation that was opened again end in "-r<time>". */
-function reopenedAt(task: TaskRecord): number | undefined {
-  const time = /-r([a-z0-9]+)$/.exec(task.runDir ?? '')?.[1]
-  return time === undefined ? undefined : parseInt(time, 36)
+  /** Run folders of a conversation that was opened again end in "-r<time>". */
+  private reopenedAt(task: TaskRecord): number | undefined {
+    const time = /-r([a-z0-9]+)$/.exec(this.options.runs.dirOf(task) ?? '')?.[1]
+    return time === undefined ? undefined : parseInt(time, 36)
+  }
 }
 
 /** When this stop was stored, if a worker before this one did it. */

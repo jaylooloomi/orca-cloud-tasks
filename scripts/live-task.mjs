@@ -7,7 +7,7 @@ import { AntigravityProvider } from '../src/providers/antigravity.ts'
 import { ClaudeProvider } from '../src/providers/claude.ts'
 import { ClaudeChecks } from '../src/providers/claude-check.ts'
 import { CodexProvider } from '../src/providers/codex.ts'
-import { readRun, RunFolders } from '../src/providers/runs.ts'
+import { RunFolders } from '../src/providers/runs.ts'
 
 const MINUTE = 60_000
 
@@ -68,7 +68,7 @@ export async function liveTask(options) {
 
   let id = 'earlier'
   let shown = ''
-  const run = (task) => readRun(task.runDir, now())
+  const run = (task) => runs.read(task, now())
   /** Looks as often as the plugin does, and prints every new reason. `unknown` is the end, unless `goesOn`. */
   async function until(what, ok, { time = limit, goesOn = false } = {}) {
     const end = Date.now() + time

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { decideCodex, isSafeCloudId, parseCodexJsonl } from '../core/codex-jsonl'
 import { LaunchError, type Observation, type Provider } from '../core/provider'
 import type { TaskRecord } from '../core/types'
-import { readEnds, readRun, refuseUnsafe, type RunFolders } from './runs'
+import { readEnds, refuseUnsafe, type RunFolders } from './runs'
 import { isLate, neverPickedUp } from './waiting'
 
 /**
@@ -74,24 +74,29 @@ export class CodexProvider implements Provider {
   }
 
   withdraw(task: TaskRecord): boolean {
-    return this.options.runs.withdraw(task.runDir)
+    return this.options.runs.withdraw(task)
   }
 
   /** It has no terminal in which the person could end it. Once the CLI has named its cloud task, ending it changes nothing. */
   abandon(task: TaskRecord): void {
-    if (task.runDir === undefined) return
-    const { head, tail } = readEnds(join(task.runDir, 'out.jsonl'), HEAD_BYTES, TAIL_BYTES)
-    if (parseCodexJsonl(head, tail).threadId === undefined) this.options.runs.stop(task.runDir)
+    const { runs } = this.options
+    const dir = runs.dirOf(task)
+    if (dir === undefined) return
+    const { head, tail } = readEnds(join(dir, 'out.jsonl'), HEAD_BYTES, TAIL_BYTES)
+    if (parseCodexJsonl(head, tail).threadId === undefined) runs.stop(task)
   }
 
   async observe(task: TaskRecord): Promise<Observation | undefined> {
     const now = this.now()
-    const run = readRun(task.runDir, now)
+    const { runs } = this.options
+    if (runs.isUnusable(task)) return { status: 'unknown', code: 'files_unusable' }
+    const run = runs.read(task, now)
     if (run.notStarted) return { status: 'failed', ...run.notStarted }
     if (!run.launcher) return neverPickedUp(task, now, () => this.withdraw(task))
     if (run.unsure) return undefined
-    const output = readEnds(join(task.runDir!, 'out.jsonl'), HEAD_BYTES, TAIL_BYTES)
-    const errors = readEnds(join(task.runDir!, 'err.txt'), 2048, 2048)
+    const dir = runs.dirOf(task)!
+    const output = readEnds(join(dir, 'out.jsonl'), HEAD_BYTES, TAIL_BYTES)
+    const errors = readEnds(join(dir, 'err.txt'), 2048, 2048)
     const seen = decideCodex({
       parsed: parseCodexJsonl(output.head, output.tail),
       alive: run.alive,
