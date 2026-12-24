@@ -361,8 +361,8 @@ export function refuseUnsafe(path: string, platform: NodeJS.Platform = process.p
   const found = (platform === 'win32' ? /["`$%&^|<>!;\u2018-\u201e\r\n\0]/ : /[\r\n\0]/).exec(path)?.[0]
   if (found === undefined) return
   const code = `U+${found.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`
-  // Only the character: the path holds the person's name.
-  throw new LaunchError({ code: 'unsafe_path', detail: found < ' ' ? code : `${found} (${code})` })
+  // Only the character: the path holds the person's name. This comes before anything is started with it.
+  throw new LaunchError({ code: 'unsafe_path', detail: found < ' ' ? code : `${found} (${code})` }, true)
 }
 
 /** Windows does not tell the two ways of writing it apart. */

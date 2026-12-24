@@ -48,7 +48,7 @@ export class ClaudeProvider implements Provider {
   }
 
   async launch(task: TaskRecord, prompt: string): Promise<Partial<TaskRecord>> {
-    if (!isFolder(task.workspace.path)) throw new LaunchError({ code: 'folder_missing', detail: task.workspace.path })
+    if (!isFolder(task.workspace.path)) throw new LaunchError({ code: 'folder_missing', detail: task.workspace.path }, true)
     const script = this.options.runs.create(
       task.runDir!,
       { cli: 'claude', args: [], prompt: 'argument', prefix: '--cloud=', cwd: task.workspace.path },

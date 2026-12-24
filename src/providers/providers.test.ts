@@ -1567,6 +1567,21 @@ describe('while no folder can be made for a run', () => {
     })
   }
 
+  for (const provider of PROVIDERS) {
+    it(`${provider}: has failed also when something else is wrong as well`, async () => {
+      const project = await setup({ base: join(tempDir('home-'), 'base') })
+      writeFileSync(project.base, '')
+      project.workspace.path = join(project.workspace.path, 'gone')
+      const path = await setup({ base: join(tempDir('home-'), WINDOWS ? 'a;b' : 'a\nb') })
+      writeFileSync(path.base, '')
+      for (const s of [project, path]) {
+        const id = await s.send(provider, 'x')
+        assert.equal(s.task(id).status, 'failed', JSON.stringify(last(s.task(id))))
+        assert.deepEqual([s.terminals.opened, s.w.calls()], [[], []])
+      }
+    })
+  }
+
   it('codex: a follow-up was not sent either, and the next one is', async () => {
     const s = await setup()
     const id = await s.send('codex', 'first')
