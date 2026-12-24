@@ -1672,6 +1672,44 @@ describe('while the folder with all runs cannot be reached', () => {
   })
 })
 
+describe('when the person has moved the folder of the plugin and left a link in its place', () => {
+  const tree = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? tree(join(dir, e.name)) : [`${join(dir, e.name)}: ${readFileSync(join(dir, e.name), 'utf8')}`]))
+
+  it('works behind it, and changes there only what the plugin has named', async () => {
+    // Windows allows links of the second kind only to some. The computers of CI may make them, and have to.
+    for (const kind of WINDOWS ? (['junction', 'dir'] as const) : (['dir'] as const)) {
+      const target = tempDir('other-drive-')
+      const base = join(tempDir('home-'), '.orca-cloud-tasks')
+      try {
+        symlinkSync(target, base, kind)
+      } catch (err) {
+        if (kind === 'junction' || process.env.CI || (err as NodeJS.ErrnoException).code !== 'EPERM') throw err
+        continue
+      }
+      for (const dir of ['photos', 'runs/photos', 'runs/notes-1']) {
+        mkdirSync(join(target, dir), { recursive: true })
+        writeFileSync(join(target, dir, 'keep.txt'), dir)
+      }
+      writeFileSync(join(target, 'runs', 'keep.txt'), 'runs')
+      const others = tree(target)
+
+      const s = await setup({ base, deletes: true, check: async () => ({ kind: 'transcript', text: FINISHED }) })
+      for (const [provider, status, reply] of [['codex', 'done', 'ECHO:x'], ['claude', 'done', 'the answer'], ['antigravity', 'unknown', undefined]] as const) {
+        const id = await s.send(provider, 'x')
+        await until(async () => ((await s.service.check(id)), s.task(id).status === status), status)
+        if (reply !== undefined) assert.equal(s.task(id).lastReply, reply)
+        const dir = join(target, 'runs', `${id}-1`)
+        assert.deepEqual([existsSync(join(dir, 'events.jsonl')), last(s.task(id)).code === 'files_unusable'], [true, false])
+        s.w.signal('quit')
+        await s.service.forget(id, { warned: true })
+        await until(async () => (await s.service.cleanUp(0), !existsSync(dir)), 'its files to be deleted')
+      }
+      assert.deepEqual([tree(target), readdirSync(target).sort()], [others, ['empty', 'photos', 'runs']])
+    }
+  })
+})
+
 describe('a stored task that names a folder of something else', () => {
   /** What Codex, Antigravity and a launcher left there. Its first line names the program that a Claude check would start. */
   const elsewhere = (): string => {
