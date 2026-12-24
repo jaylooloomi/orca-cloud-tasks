@@ -130,6 +130,7 @@ describe('a menu at the end of the screen', () => {
       assert.equal(asksPerson([...START, ...rows, 'Pick one', '❯ Yes', KEYS], asked), 'Pick one', 'a real one under it')
     }
     assert.equal(asksPerson([...START, 'Pick one', '❯ No', '  Yes', KEYS], `Now confirm: No. ${KEYS}`), 'Pick one', 'the text has some of the same words')
+    assert.equal(asksPerson([...START, ...UPLOAD], `Translate this option:\n${UPLOAD[4]}`), ABOUT[0], 'the text has one of its options')
   })
 })
 
@@ -245,6 +246,17 @@ describe('Antigravity', () => {
     assert.equal(agyAsks(menu, PROMPT, { begun: false, resumed: false }), 'Pick a project')
     for (const how of [{ begun: false, resumed: true }, { begun: true, resumed: false }]) assert.equal(agyAsks(menu, PROMPT, how), undefined)
     for (const rows of [WORKING, FINISHED, [...HEADER, ...ASKED, 'esc to cancel']]) assert.equal(agyAsks(rows, PROMPT, { begun: false, resumed: false }), undefined, 'its usual screen')
+  })
+
+  it('does not wait because the text of the task holds a line with the mark of a menu', () => {
+    const asked = 'Why does this fail?\n❯ npm test --workspace=server\nError: no such file'
+    const how = { begun: false, resumed: false }
+    for (const width of [24, 80]) {
+      const text = asked.split('\n').flatMap((row, i) => `${i === 0 ? '>' : ' '} ${row}`.match(new RegExp(`.{1,${width}}`, 'g'))!)
+      const working = [...HEADER, ...text, ...WORKING.slice(HEADER.length + ASKED.length)]
+      assert.equal(agyAsks(working, asked, how), undefined, `${width} columns`)
+      assert.equal(agyAsks([...working, 'Pick a project', '❯ Default', '  Other', 'esc to cancel'], asked, how), 'Pick a project', 'a real one under it')
+    }
   })
 
   for (const how of [{ begun: false, resumed: true }, { begun: true, resumed: true }, { begun: true, resumed: false }]) {

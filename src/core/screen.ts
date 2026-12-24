@@ -85,8 +85,8 @@ function keysAtEnd(rows: readonly string[]): number {
 /**
  * A menu at the end of the screen: options, one of them marked, and under them the keys. Whatever it is about,
  * the CLI waits for the person. Returns the row that says what it asks. The mark ">" also stands before what
- * the person has asked, and a key to stop is shown during the work too: with that mark there has to be a key
- * that takes the option.
+ * the person has asked, and their text can hold the other one. A key to stop is shown during the work too, so
+ * in both cases there has to be a key that takes the option.
  */
 function openMenu(rows: readonly string[], own: string): string | undefined {
   const shown = rows.slice(lastIndex(rows, (r) => r.trimEnd() === STARTS) + 1).filter((r) => r.trim() !== '')
@@ -94,7 +94,9 @@ function openMenu(rows: readonly string[], own: string): string | undefined {
   const marked = lastIndex(shown.slice(0, Math.max(0, keys)), (r) => /^\s*[❯>]\s+\S/.test(r))
   if (marked < 0) return undefined
   const label = shown[marked]!.trim()
-  if (label.startsWith('>') && (!parts(shown[keys]!).some((p) => TAKES.test(p)) || squeeze(own).startsWith(squeeze(label.slice(1))))) return undefined
+  const canBeTheirs = label.startsWith('>') || squeeze(own).includes(squeeze(label))
+  if (canBeTheirs && !parts(shown[keys]!).some((p) => TAKES.test(p))) return undefined
+  if (label.startsWith('>') && squeeze(own).startsWith(squeeze(label.slice(1)))) return undefined
 
   const indent = (row: string): number => row.search(/\S/)
   let top = marked
