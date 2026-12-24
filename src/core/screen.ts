@@ -70,9 +70,9 @@ const ASKS = [
  * A prompt about trust, sign-in, payment, terms or the first start. It is shown to the person and never
  * answered. `own` is the task text: a terminal repeats it, and it can hold the same words.
  */
-export function asksPerson(rows: readonly string[], own: string): string | undefined {
+export function asksPerson(rows: readonly string[], own: string, canAsk = (_row: string): boolean => true): string | undefined {
   const repeats = (row: string): boolean => squeeze(own).includes(squeeze(row.replace(/^\s*>\s/, '')))
-  const at = rows.findIndex((r) => ASKS.some((re) => re.test(r)) && !repeats(r))
+  const at = rows.findIndex((r) => ASKS.some((re) => re.test(r)) && canAsk(r) && !repeats(r))
   return at < 0 ? undefined : rowAt(rows, at)
 }
 
@@ -123,15 +123,15 @@ export function agyQuestion(rows: readonly string[]): { question?: string } | un
 }
 
 /**
- * asksPerson() for Antigravity. Once it has begun, the screen holds its answers too, and they can hold
- * any words; a real prompt then takes the place of the input box. A conversation that is opened again
- * is drawn with its old answers, also before the box is there; a real prompt comes before all of that.
+ * asksPerson() for Antigravity. Once it has begun, or is opened again, the screen can hold answers too, with
+ * any words in them. A real prompt then takes the place of the input box. But the box is also missing before
+ * it is drawn, and maybe under a menu. So only a row counts that is no part of the conversation: what was asked
+ * and answered is indented or has a mark. A small letter begins no prompt, but a row that was cut again when
+ * the terminal became smaller.
  */
 export function agyAsks(rows: readonly string[], own: string, { begun, resumed }: { begun: boolean; resumed: boolean }): string | undefined {
-  if ((begun || resumed) && inputBox(rows) >= 0) return undefined
-  // Not the choices of a prompt: "> 1. Yes"
-  if (resumed && !begun && rows.some((r) => /^> (?!\d+\. )\S/.test(r))) return undefined
-  return asksPerson(rows, own)
+  if (!begun && !resumed) return asksPerson(rows, own)
+  return inputBox(rows) >= 0 ? undefined : asksPerson(rows, own, (row) => /^ ?[^\s>●○?┃└\p{Ll}]/u.test(row))
 }
 
 /**

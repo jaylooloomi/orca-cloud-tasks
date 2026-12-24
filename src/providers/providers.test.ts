@@ -996,6 +996,19 @@ describe('antigravity, with a CLI that the test plays', () => {
     assert.equal(s.t().evidence.some((e) => e.status === 'done'), false)
   })
 
+  it('does not need the person for the words of its answer while a menu is in the place of the input box', async () => {
+    const words = 'Users who are not logged in see this page.'
+    const s = await played('task A', { maxLive: 1 })
+    s.says('working', 'c1')
+    s.says('idle', 'c1')
+    s.shows(...answered('task A', words))
+    assert.equal(await s.now(), 'unknown/agy_stopped')
+    s.shows(RULE, '> task A', `  ${words}`, RULE, 'Configuration', '> Agent Mode')
+    assert.equal(await s.now(), 'unknown/agy_stopped')
+    const next = await s.send('antigravity', 'the next one')
+    assert.deepEqual([s.notices, s.task(next).queued], [['agy_stopped'], false])
+  })
+
   it('is still running after the short idle between two steps', async () => {
     const s = await played()
     s.says('working', 'c1')
@@ -1154,9 +1167,15 @@ describe('antigravity, with a CLI that the test plays', () => {
     it('does not take an old answer on its screen for a prompt', async () => {
       const words = 'Users who are not logged in see this page.'
       const s = await reopened({}, words)
-      for (const rows of [answered('task A', words), [RULE, '> task A', `  ${words}`]]) {
+      const screens = [answered('task A', words), [RULE, '> task A', `  ${words}`]]
+      for (const rows of screens) {
         s.shows(...rows)
         assert.equal(await s.now(), 'unknown/agy_stopped')
+      }
+      s.says('idle', A)
+      for (const rows of screens) {
+        s.shows(...rows)
+        assert.equal(await s.now(), 'unknown/agy_stopped', 'its conversation is known')
       }
       s.shows('Antigravity CLI', 'Please sign in to continue')
       assert.equal(await s.now(), 'needs_input/terminal_asks')

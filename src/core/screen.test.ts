@@ -153,15 +153,26 @@ describe('Antigravity', () => {
     assert.equal(agyAsks([...signIn, ...BOX], PROMPT, { begun: false, resumed: false }), 'Please sign in to continue', 'no answer can be there yet')
   })
 
-  it('asks for nothing with the old answers that it draws when a conversation is opened again', () => {
-    const again = { begun: false, resumed: true }
-    const old = [...HEADER, ...ASKED, '  Users who are not logged in see this page.']
-    assert.equal(agyAsks([...old, ...BOX], PROMPT, again), undefined)
-    assert.equal(agyAsks(old, PROMPT, again), undefined, 'its input box is not there yet')
-    assert.equal(agyAsks([old.at(-1)!, ...BOX], PROMPT, again), undefined, 'what was asked is above the rows that can be read')
-    const choice = [...HEADER, 'Do you trust this folder?', '> 1. Yes', '  2. No']
-    assert.equal(agyAsks(choice, PROMPT, again), 'Do you trust this folder?', 'a choice is not a conversation')
-  })
+  for (const how of [{ begun: false, resumed: true }, { begun: true, resumed: true }, { begun: true, resumed: false }]) {
+    it(`asks for nothing with the words of its conversation, with or without its input box (${JSON.stringify(how)})`, () => {
+      const old = [...HEADER, ...ASKED, "● Ran (grep -r 'terms of service' .)", '  Users who are not logged in see this page.']
+      const MENU = [RULE, 'Configuration', '> Agent Mode', '  Theme', 'esc to close']
+      for (const [what, rows] of [
+        ['its input box is not there yet', old],
+        ['a menu is in its place', [...old, ...MENU]],
+        ['what was asked is above the rows that can be read', [old.at(-1)!, ...MENU]],
+        ['the person has asked something else', [...HEADER, '> Why am I not logged in?', '  And where are the terms of service?', ...MENU]],
+        ['the terminal was made smaller, and has cut the rows again', [...HEADER, '  Users who are', 'not logged in see this page.', ...MENU]]
+      ] as const) {
+        assert.equal(agyAsks(rows, PROMPT, how), undefined, what)
+        assert.equal(agyAsks([...rows, ...BOX], PROMPT, how), undefined)
+      }
+      assert.equal(agyAsks([...old, 'Please sign in to continue'], PROMPT, how), 'Please sign in to continue', 'a real prompt under it')
+      const choice = ['Do you trust this folder?', '> 1. Yes', '  2. No']
+      for (const before of [HEADER, old]) assert.equal(agyAsks([...before, ...choice], PROMPT, how), 'Do you trust this folder?')
+      assert.equal(agyAsks([...HEADER, ' Do you trust this folder?', ' > 1. Yes'], PROMPT, how), 'Do you trust this folder?')
+    })
+  }
 
   it('has an open question only while its box is at the bottom', () => {
     assert.deepEqual(agyQuestion(QUESTION), { question: 'Red or blue?' })
