@@ -78,10 +78,13 @@ async function refresh(): Promise<void> {
   }
 }
 
-/** Once the turn of a follow-up is there, its text is not offered again. A second press would pay for it twice. */
+/**
+ * Once the turn of a follow-up is there, its text is not offered again. A second press would pay for it twice.
+ * Not before the answer to it has come: the new turn can be from another window, and this one refused.
+ */
 function closeFollowUp(tasks: TaskSummary[]): void {
   const last = read(sent)
-  if (!last || !tasks.some((task) => task.id === last.id && task.turns > last.turns)) return
+  if (!last || read(busy) === followingUp(last.id) || !tasks.some((task) => task.id === last.id && task.turns > last.turns)) return
   set(sent, null)
   set(followUp, '')
   set(replyingTo, null)
@@ -150,9 +153,11 @@ async function openTerminal(id: string): Promise<void> {
   if (done?.result === 'resumed') set(notice, { tone: 'neutral', text: t('resumed') })
 }
 
+const followingUp = (id: string): string => `follow:${id}`
+
 async function sendFollowUp({ id, turns }: TaskSummary): Promise<void> {
   set(sent, { id, turns })
-  await act(`follow:${id}`, async () => {
+  await act(followingUp(id), async () => {
     const answer = await plugin.request('tasks.followUp', { id, text: read(followUp), after: turns })
     // Refused, so a new turn is not this one, and the text stays.
     if (!answer.ok && answer.code !== 'launch_unsaved' && answer.code !== 'internal') set(sent, null)

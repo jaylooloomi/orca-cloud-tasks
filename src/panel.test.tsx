@@ -281,6 +281,30 @@ describe('a task in the list', () => {
     }
   })
 
+  test('keeps that text also when the list shows the turn of the other window before the refusal comes', async () => {
+    for (const [answer, kept] of [[{ ok: false, code: 'turn_changed' }, 'and now?'], [{ ok: true }, undefined]] as const) {
+      let turns = 1
+      let done = (): void => undefined
+      const { panel } = await show(state(), {
+        'tasks.list': () => state([task({ status: 'done', turns, can: { check: true, followUp: true, open: false } })]),
+        'tasks.followUp': () => new Promise((r) => (done = () => r(answer)))
+      })
+      await panel.press(button('Follow up'))
+      await panel.type({ label: 'Follow-up' }, 'and now?')
+      // Both wait for the answer.
+      const pressed = panel.press(button('Send'))
+      await new Promise((r) => setTimeout(r, 20))
+      turns = 2
+      const posted = panel.post('tasks.changed', { live: 0 })
+      await new Promise((r) => setTimeout(r, 20))
+      assert.ok(says(panel, 'Turn 2'))
+      done()
+      await Promise.all([pressed, posted])
+      assert.equal(panel.find({ label: 'Follow-up' }) ? panel.valueOf({ label: 'Follow-up' }) : undefined, kept)
+      assert.equal(says(panel, 'This task has had another follow-up since you saw it.'), !answer.ok)
+    }
+  })
+
   test('says why a follow-up was not sent, and offers its text again', async () => {
     const reason = { at: 1, status: 'done', code: 'follow_up_not_sent', because: 'cli_missing', detail: 'codex' } as const
     const one = task({ status: 'done', turns: 2, reason, can: { check: true, followUp: true, open: false } })
