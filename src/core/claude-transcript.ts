@@ -13,6 +13,7 @@
 // Two rules follow. Lines are split at "\n" only: "\r" or a Unicode line separator inside content
 // must not create a line for us that the tool did not see. And only a line that matches a known row
 // completely counts; anything else that is not indented makes the page unreadable, never "done".
+import { isCliError, isNoAnswer } from './claude-errors'
 import type { Observation } from './provider'
 import { clip, MAX_DETAIL_CHARS, MAX_REPLY_CHARS, type ReasonCode } from './types'
 
@@ -39,32 +40,6 @@ const STOPPED = '[the turn was stopped or failed]'
 const EMPTY = '[no messages on this page]'
 /** Tools with which Claude waits for the person. */
 const ASKS: readonly string[] = ['AskUserQuestion', 'ExitPlanMode']
-/** What follows these words when the CLI writes them. In a sentence about them, other words follow. */
-const STOP = String.raw`(?=$|[.:|]| [·∙])`
-/**
- * How the CLI begins the message that it writes when a limit, the login or the API ends a turn (texts of
- * 2.1.357, and "... limit reached" of older ones). An answer can begin like this too. Its status is then
- * unknown instead of finished, and the person reads the text.
- */
-const CLI_ERROR = new RegExp(`^(?:${[
-  String.raw`API Error(?::| \()`,
-  String.raw`[^\n]{1,100} · (?:API Error|Please run /login|Run /status|Fix external API key)`,
-  String.raw`Failed to authenticate(?: through the broker)?[.:]`,
-  String.raw`(?:Not logged in|Login expired|Invalid API key|OAuth token (?:(?:has been )?revoked|(?:has )?expired))${STOP}`,
-  String.raw`(?:Credit balance (?:is )?too low|(?:[\w-]+ ){1,4}limit reached|Prompt is too long|Request timed out)${STOP}`,
-  String.raw`You['’]ve hit your (?:[^\n]{1,60} )?limit`,
-  String.raw`You['’]re out of (?:extra usage|usage credits)`,
-  String.raw`Your organization is out of usage credits(?: for Claude Code)?${STOP}`,
-  String.raw`[A-Z][\w.]*(?: [\w.]+){0,2} is experiencing high load(?:, please use /model |\. Switch to )`,
-  String.raw`Repeated 529 Overloaded errors`,
-  String.raw`Server is temporarily limiting requests \(`,
-  String.raw`Connection error\.$`,
-  String.raw`(?:AWS|Google Cloud) credentials expired or invalid`,
-  String.raw`(?:AWS|Google Cloud|Microsoft Foundry) authentication failed`,
-  'Gateway refused the request',
-  'Your account is on hold'
-].join('|')})`)
-const LONGEST_ERROR = 1000
 
 export function readTranscript(text: string): ClaudeReading {
   const bad = (why: string): ClaudeReading => ({ state: 'unreadable', why })
@@ -114,7 +89,8 @@ export function readTranscript(text: string): ClaudeReading {
   const half = newest.kind === 'ended' && turn.at(-2)?.kind === 'half' ? turn.at(-2) : undefined
   const said = half ?? turn.filter((r) => r.kind === 'claude').at(-1)
   const words = said ? bodyOf(said) : ''
-  const reply = words !== '' ? { reply: clip(said!.cut ? `${words}…` : words, MAX_REPLY_CHARS) } : {}
+  const shown = clip(said?.cut ? `${words}…` : words, MAX_REPLY_CHARS)
+  const reply = isNoAnswer(words) ? {} : { reply: shown }
 
   // "stopped or failed" has not been seen live, so any place near the end of the turn counts: as its
   // own row before or after the turn's end, or as the text under it.
@@ -126,8 +102,8 @@ export function readTranscript(text: string): ClaudeReading {
     // The end of a turn nobody asked for is not the end of ours.
     if (messageAt < 0 && complete) return bad('a turn end without a message before it')
     // A message can arrive during the work, and then this may be the end of the turn before it.
-    if (!said) return { state: 'unanswered' }
-    if (words.length <= LONGEST_ERROR && CLI_ERROR.test(words)) return { state: 'error', reply: words }
+    if (isNoAnswer(words)) return { state: 'unanswered' }
+    if (isCliError(words)) return { state: 'error', reply: shown }
     return { state: 'turn_ended', ...reply }
   }
   if (newest.kind === 'call' && ASKS.includes(newest.tool)) {
