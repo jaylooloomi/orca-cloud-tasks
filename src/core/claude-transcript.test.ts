@@ -117,7 +117,13 @@ describe('a turn that ended without having done its work', () => {
     'AWS credentials expired or invalid',
     'Microsoft Foundry authentication failed',
     'Gateway refused the request',
-    "Your account is on hold and can't use Claude Code."
+    "Your account is on hold and can't use Claude Code.",
+    'Opus is experiencing high load, please use /model to switch to Sonnet',
+    'Fable is experiencing high load. Switch to Sonnet.',
+    'Your organization is out of usage credits for Claude Code · Ask your billing team to add credits',
+    'Your organization is out of usage credits.',
+    'Repeated 529 Overloaded errors',
+    'Server is temporarily limiting requests (not your usage limit)'
   ]) {
     it(`is unknown, and keeps the text: ${said.slice(0, 44)}`, () => {
       const seen = ending(said)
@@ -142,7 +148,12 @@ describe('a turn that ended without having done its work', () => {
       'Request timed out errors are tried again.',
       'Connection error. That was the message; the cause was a wrong port.',
       "You're out of date dependencies are up to date now.",
-      "You've hit your target of 90 % coverage."
+      "You've hit your target of 90 % coverage.",
+      'The server is experiencing high load because of this loop. It runs once now.',
+      'Opus is experiencing high load in the last chart, Sonnet is not.',
+      'Your organization is out of usage credits in the test data, so the page says so.',
+      'Repeated 529 answers are now tried again.',
+      'Server is temporarily limiting requests from one address: 5 in a minute.'
     ]) {
       assert.equal(ending(said).status, 'done', said)
     }
