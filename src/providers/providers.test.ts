@@ -79,7 +79,7 @@ async function setup(over: Setup = {}) {
   }
   const task = (id: string): TaskRecord => service.get(id)!
   const reach = (id: string, status: TaskStatus, turns = 1): Promise<void> =>
-    until(async () => (await service.tick(), task(id).status === status && task(id).turns === turns), `${status}, was ${task(id).status} ${JSON.stringify(task(id).evidence.at(-1))}`)
+    until(async () => (await service.tick(), task(id).status === status && task(id).turns === turns), () => `${status}, is ${task(id).status} ${JSON.stringify(task(id).evidence.at(-1))}`)
   /** Time in which the computer is awake: the looks go on. */
   const later = async (ms: number): Promise<void> => {
     for (let left = ms; left > 0; left -= 30_000) {
@@ -357,12 +357,15 @@ describe('claude', () => {
   it('is not sent when the workspace folder is gone; the other two do not get its files', async () => {
     const s = await setup()
     rmdirSync(s.workspace.path)
+    // At work until the test ends: what is running only for a moment can end between two looks.
+    s.w.set('agy', { mode: 'work' })
     for (const [provider, cli, status] of [['claude', 'claude', 'failed'], ['codex', 'codex', 'done'], ['antigravity', 'agy', 'running']] as const) {
       await s.reach(await s.send(provider, 'x'), status)
       assert.equal(s.w.calls(cli).length, status === 'failed' ? 0 : 1, cli)
     }
     const claude = s.store.list().find((t) => t.provider === 'claude')!
     assert.deepEqual([last(claude).code, last(claude).detail], ['folder_missing', scrub(s.workspace.path)])
+    assert.equal(existsSync(join(claude.runDir!, 'prompt.txt')), false, 'the text does not stay on the disk')
   })
 
   it('shows what the CLI says about the code that it uses', async () => {

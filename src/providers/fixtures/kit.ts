@@ -285,10 +285,11 @@ export async function ended(child: ChildProcess): Promise<number | null> {
   return child.exitCode
 }
 
-export async function until(check: () => boolean | Promise<boolean>, what: string, ms = 15000): Promise<void> {
+/** Looks every 25 ms, so what lasts no longer than that can be missed. `what` can be a function, to say how it is when the time is over. */
+export async function until(check: () => boolean | Promise<boolean>, what: string | (() => string), ms = 15000): Promise<void> {
   const end = Date.now() + ms
   while (!(await check())) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`)
+    if (Date.now() > end) throw new Error(`timed out waiting for ${typeof what === 'string' ? what : what()}`)
     await new Promise((r) => setTimeout(r, 25))
   }
 }
