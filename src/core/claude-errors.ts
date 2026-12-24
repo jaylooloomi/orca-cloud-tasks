@@ -9,7 +9,8 @@
 // finished, together with the text; the README says so.
 //
 // An answer can begin like one of these messages too. Its status is then unknown instead of finished, and the
-// person reads the text. That is the cheaper mistake.
+// person reads the text. That is the cheaper mistake. Only a message that says itself that nothing goes on is
+// taken as a failure.
 
 /** What follows these words when the CLI writes them. In a sentence about them, other words follow. */
 const STOP = String.raw`(?=$|[.:|]| [·∙])`
@@ -118,10 +119,24 @@ const BEGINS = new RegExp(`^(?:${[API, LOGIN, MODEL, LIMITS, SIZE, NO_ANSWER_CAM
 const LONGEST = 2000
 /** What the program around a cloud session writes when Claude Code has ended there. The end of its log follows. */
 const CRASH = /^(?:Claude stopped unexpectedly\.|The session process (?:exited with code|failed to start))/
+/** What a message adds when nothing goes on until the person writes again, or begins a new session. */
+const OVER = [
+  'Send a message to continue',
+  'Please send it again',
+  'You can try again by sending a new message or starting a new session',
+  String.raw`Start a new session(?: \(or /clear\))? to continue`,
+  "so a retry won['’]t help"
+]
+const FINAL = new RegExp(String.raw`^(?:Claude Code didn['’]t start|[^\n]{1,150} (?:${OVER.join('|')}))${STOP}`)
 
 /** Whether the last words of a turn are an error message of the CLI, as far as words can tell. */
 export function isCliError(words: string): boolean {
   return (words.length <= LONGEST && BEGINS.test(words)) || CRASH.test(words)
+}
+
+/** Whether such a message says itself that nothing goes on. The others leave that open: an error or a limit can pass. */
+export function isFinalError(words: string): boolean {
+  return isCliError(words) && FINAL.test(words)
 }
 
 /** What the CLI puts in the place of an answer, after an interrupted turn or where there was no text. */

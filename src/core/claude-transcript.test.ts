@@ -83,6 +83,12 @@ describe('a turn that was stopped or failed', () => {
 
 describe('a turn that ended without having done its work', () => {
   const ending = (said: string) => decideClaude(readTranscript(page([ASKED, CALL, OUTPUT, `[Claude ${at}]\n  ${said}`, ENDED])))
+  const isShownAs = (status: string, said: string): void => {
+    it(`is ${status}, and keeps the text: ${said.slice(0, 44)}`, () => {
+      const seen = ending(said)
+      assert.deepEqual([seen.status, seen.code, seen.detail, seen.patch], [status, 'claude_turn_error', said, { lastReply: said }])
+    })
+  }
 
   // How the CLI writes its own errors into the session (texts of 2.1.357, 2.1.314 and 2.1.109; the
   // whole list and where each one is from: docs/verification-log.md).
@@ -204,11 +210,22 @@ describe('a turn that ended without having done its work', () => {
     'The model returned an empty response (retry also failed).',
     "This model's safeguards flagged this message. This sometimes happens with safe, normal conversations.",
     "Opus 5.6's safeguards flagged this message (https://example.com).",
-    "Opus 5.6 can't help with this. Start a new session to continue.",
     "Claude Code can't respond to this message with Opus 5.6.",
     "Claude can't respond to your last message with Opus 5.6.",
-    'Claude ended this conversation. Start a new session (or /clear) to continue.',
     // The cloud session itself
+    "This runner couldn't read one of this session's repositories.",
+    "This runner couldn't clone one of this session's repositories.",
+    // The form that most of them have, for a wording that nobody has seen yet
+    'Something new went wrong with a longer explanation of what it was and why it happened to you today, in this very session · Sign in again to continue',
+    'Something new went wrong · Run /login to sign in again',
+    'Something new went wrong · Run /status for details',
+    'Something new went wrong · Run /usage-credits to continue'
+  ]) {
+    isShownAs('unknown', said)
+  }
+
+  // These say themselves that nothing goes on until the person writes again.
+  for (const said of [
     'This session restarted with no new message, and Claude has stopped continuing it automatically. Send a message to continue.',
     "Claude couldn't confirm that it could continue this session on its own, so it didn't. Send a message to continue.",
     "Claude's questions got no answer, and in this mode Claude doesn't continue on its own. Send a message to continue.",
@@ -218,19 +235,26 @@ describe('a turn that ended without having done its work', () => {
     'The session process exited with code 137. You can try again by sending a new message or starting a new session.',
     'The session process failed to start. You can try again by sending a new message or starting a new session.',
     "Claude Code didn't start. The settings could not be read.",
-    "This runner couldn't read one of this session's repositories.",
-    "This runner couldn't clone one of this session's repositories.",
-    // The form that most of them have, for a wording that nobody has seen yet
-    'Something new went wrong with a longer explanation of what it was and why it happened to you today, in this very session · Sign in again to continue',
-    'Something new went wrong · Run /login to sign in again',
-    'Something new went wrong · Run /status for details',
-    'Something new went wrong · Run /usage-credits to continue'
+    'Claude Code didn’t start. The settings could not be read.',
+    'Claude ended this conversation. Start a new session (or /clear) to continue.',
+    "Opus 5.6 can't help with this. Start a new session to continue.",
+    "API Error: Opus 5.6 can't help with this. Start a new session to continue.",
+    "Authentication error · Claude Code isn't signed in inside this container, so a retry won't help · Do the work with your own tools"
   ]) {
-    it(`is unknown, and keeps the text: ${said.slice(0, 44)}`, () => {
-      const seen = ending(said)
-      assert.deepEqual([seen.status, seen.code, seen.detail, seen.patch], ['unknown', 'claude_turn_error', said, { lastReply: said }])
-    })
+    isShownAs('failed', said)
   }
+
+  it('is failed only when the message itself says so, not the text of the server behind it', () => {
+    assert.equal(ending(`API Error: 500 ${'x'.repeat(150)} Send a message to continue.`).status, 'unknown')
+    assert.equal(ending('Claude stopped unexpectedly.').status, 'unknown')
+    assert.equal(decideClaude(readTranscript(page([ASKED, `[Claude or its tool call ${at}, start only]\n  Claude stopped unexpectedly. Send a`, ENDED]))).status, 'unknown', 'nor when it was cut before that')
+  })
+
+  it('is told from the last words only: an error before them did not end it', () => {
+    const error = `[Claude ${at}]\n  API Error: 529 Overloaded`
+    assert.equal(status(page([ASKED, error, CALL, OUTPUT, SAID, ENDED])), 'done')
+    assert.equal(status(page([ASKED, SAID, CALL, OUTPUT, error, ENDED])), 'unknown')
+  })
 
   it('is not what an answer about such errors means', () => {
     for (const said of [
@@ -256,6 +280,8 @@ describe('a turn that ended without having done its work', () => {
       'Repeated 529 answers are now tried again.',
       'Server is temporarily limiting requests from one address: 5 in a minute.',
       'API Error is a class of its own now.',
+      'I fixed the Authentication error in login.ts.',
+      'I have stopped after the first part, as you asked. Send a message to continue.',
       'Authentication error handling now lives in src/auth.ts.',
       'Failed to refresh OAuth token was logged twice, once is enough.',
       'Could not refresh your login page in the browser test, so I raised its limit.',
@@ -306,8 +332,8 @@ describe('a turn that ended without having done its work', () => {
     const refusal = "API Error: Opus 5.6 can't help with this. Start a new session to continue."
     assert.equal(ending(`${refusal} ${'- What to do next, in one more line of advice. '.repeat(25)}`).code, 'claude_turn_error', 'a refusal with its advice')
     for (const crash of ['The session process exited with code 1.', 'The session process failed to start.', 'Claude stopped unexpectedly.']) {
-      const seen = ending(`${crash} You can try again by sending a new message. Last output before exit: ${'a line of the log '.repeat(2000)}`)
-      assert.equal(seen.code, 'claude_turn_error', 'a crash with the end of its log')
+      const seen = ending(`${crash} You can try again by sending a new message or starting a new session.\n\n  Last output before exit:\n  ${'a line of the log '.repeat(2000)}`)
+      assert.deepEqual([seen.status, seen.code], ['failed', 'claude_turn_error'], 'a crash with the end of its log')
       assert.equal(seen.patch?.lastReply?.length, MAX_REPLY_CHARS + 1, 'and no more of it is kept than of an answer')
     }
   })

@@ -27,6 +27,7 @@ const FINISHED = page(`[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n  the
 const WORKING = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls Bash ${at}]\n  {}`)
 const UNANSWERED = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls Bash ${at}]\n  {}`, `[tool output ${at}]\n  ok`, `[turn ended ${at}]`)
 const LIMITED = page(`[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n  Claude usage limit reached. Your limit will reset at 3pm\n`, `[turn ended ${at}]`)
+const CRASHED = page(`[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n  Claude stopped unexpectedly. Send a message to continue.\n`, `[turn ended ${at}]`)
 const ASKING = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls AskUserQuestion ${at}]\n  {"questions":[{"question":"red or blue?"}]}`)
 const MINUTE = 60_000
 
@@ -693,7 +694,11 @@ describe('claude', () => {
     })
   })
 
-  for (const [how, ending, code] of [['without an answer', UNANSWERED, 'claude_no_answer'], ['with a limit', LIMITED, 'claude_turn_error']] as const) {
+  for (const [how, ending, status, code] of [
+    ['without an answer', UNANSWERED, 'unknown', 'claude_no_answer'],
+    ['with a limit', LIMITED, 'unknown', 'claude_turn_error'],
+    ['with a crash', CRASHED, 'failed', 'claude_turn_error']
+  ] as const) {
     it(`whose turn ended ${how} is not checked again by itself because a check by hand could not read it`, async () => {
       const answers = [ending]
       const asked: string[] = []
@@ -703,7 +708,7 @@ describe('claude', () => {
       await goOn(s, id, 3)
       const byItself = asked.length
       const isOver = (byHand: number, what: string): void => {
-        assert.deepEqual([asked.length, s.task(id).status, last(s.task(id)).code, s.task(id).checks!.nextAt, s.notices], [byItself + byHand, 'unknown', code, undefined, [code]], what)
+        assert.deepEqual([asked.length, s.task(id).status, last(s.task(id)).code, s.task(id).checks!.nextAt, s.notices], [byItself + byHand, status, code, undefined, [code]], what)
       }
       isOver(0, 'the end')
 

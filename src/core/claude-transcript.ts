@@ -13,15 +13,15 @@
 // Two rules follow. Lines are split at "\n" only: "\r" or a Unicode line separator inside content
 // must not create a line for us that the tool did not see. And only a line that matches a known row
 // completely counts; anything else that is not indented makes the page unreadable, never "done".
-import { isCliError, isNoAnswer } from './claude-errors'
+import { isCliError, isFinalError, isNoAnswer } from './claude-errors'
 import type { Observation } from './provider'
 import { clip, MAX_DETAIL_CHARS, MAX_REPLY_CHARS, type ReasonCode } from './types'
 
 export type ClaudeReading =
   | { state: 'turn_ended' | 'stopped' | 'working'; reply?: string }
   | { state: 'question'; question?: string; reply?: string }
-  /** The turn has ended, and its last message looks like an error of the CLI. */
-  | { state: 'error'; reply: string }
+  /** The turn has ended, and its last message looks like an error of the CLI. `final`: it says that nothing goes on. */
+  | { state: 'error'; reply: string; final: boolean }
   /** A turn has ended without an answer to the newest message. It can be the turn before that message. */
   | { state: 'unanswered' }
   /** `why` is for the log; `says` is what the CLI printed, for the person. */
@@ -103,7 +103,7 @@ export function readTranscript(text: string): ClaudeReading {
     if (messageAt < 0 && complete) return bad('a turn end without a message before it')
     // A message can arrive during the work, and then this may be the end of the turn before it.
     if (isNoAnswer(words)) return { state: 'unanswered' }
-    if (isCliError(words)) return { state: 'error', reply: shown }
+    if (isCliError(words)) return { state: 'error', reply: shown, final: isFinalError(words) }
     return { state: 'turn_ended', ...reply }
   }
   if (newest.kind === 'call' && ASKS.includes(newest.tool)) {
@@ -138,7 +138,7 @@ export function decideClaude(reading: ClaudeReading): Observation {
     case 'working':
       return { status: 'running', code: 'claude_working', patch }
     case 'error':
-      return { status: 'unknown', code: 'claude_turn_error', detail: reading.reply, patch }
+      return { status: reading.final ? 'failed' : 'unknown', code: 'claude_turn_error', detail: reading.reply, patch }
     case 'unanswered':
       return { status: 'unknown', code: 'claude_unclear_end', patch }
     case 'unreadable':
