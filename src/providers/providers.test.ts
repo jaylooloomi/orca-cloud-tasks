@@ -92,7 +92,7 @@ const events = (dir: string): Array<{ type: string; pid?: number }> =>
   readFileSync(join(dir, 'events.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { type: string; pid?: number })
 
 /** A Codex that has not reached the cloud when its task is removed, on a computer that does not end programs. */
-async function removed(kill: 'fails' | 'missing', started: 'by the launcher' | 'by a shell') {
+async function removed(kill: 'fails' | 'missing' | 'denied', started: 'by the launcher' | 'by a shell') {
   const w = world(['codex'])
   if (started === 'by a shell') forwarded(w, 'codex')
   w.set('codex', { mode: 'silent' })
@@ -260,7 +260,7 @@ describe('codex', () => {
     })
   }
 
-  for (const [problem, how] of [['taskkill fails', 'fails'], ['there is no taskkill', 'missing']] as const) {
+  for (const [problem, how] of [['taskkill fails', 'fails'], ['there is no taskkill', 'missing'], ['taskkill may not be started', 'denied']] as const) {
     it(`is ended when it is removed also when ${problem}, and only then recorded as stopped`, { skip: !WINDOWS && 'Windows only' }, async () => {
       const { dir, cli } = await removed(how, 'by the launcher')
       await until(() => events(dir).some((e) => e.type === 'stopped'), 'the record')
@@ -269,8 +269,8 @@ describe('codex', () => {
     })
   }
 
-  it('is not recorded as stopped while nothing ends it, and keeps its files until it has ended', async () => {
-    const { s, id, dir, cli } = await removed('fails', WINDOWS ? 'by a shell' : 'by the launcher')
+  for (const how of WINDOWS ? (['fails', 'denied'] as const) : (['fails'] as const)) it(`is not recorded as stopped while nothing ends it, and keeps its files until it has ended (taskkill: ${how})`, async () => {
+    const { s, id, dir, cli } = await removed(how, WINDOWS ? 'by a shell' : 'by the launcher')
     await until(() => events(dir).some((e) => e.type === 'stop_failed'), 'the record that it goes on')
     assert.deepEqual([isRunning(cli.pid), isRunning(cli.helper!), existsSync(join(dir, 'out.jsonl')), s.runs.removeTask(id)], [true, true, true, false])
     assert.equal(events(dir).some((e) => e.type === 'stopped' || e.type === 'exit'), false)

@@ -160,7 +160,10 @@ function endWhenTold(child, hasEnded) {
       asking = true
       const answered = () => { asking = false }
       const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe')
-      spawn(taskkill, ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true, timeout: 10000 }).on('error', answered).on('exit', answered)
+      // Node tells of one that is missing with 'error', and throws at once when Windows does not let it start.
+      try {
+        spawn(taskkill, ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true, timeout: 10000 }).on('error', answered).on('exit', answered)
+      } catch { answered() }
     }
   }
   look()
