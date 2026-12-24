@@ -68,7 +68,11 @@ export class ClaudeProvider implements Provider {
     const access = this.options.runs.access(task)
     if (access === 'out of sight') return undefined
     if (access === 'unusable') {
-      return { status: 'unknown', code: 'files_unusable', ...(task.checks ? { patch: { checks: { ...task.checks, nextAt: undefined } } } : {}) }
+      const seen = { status: 'unknown', code: 'files_unusable' } as const
+      // Without a planned check nothing would take this reason back when the folder can be used again. The one
+      // that is there says more, and when it is that the turn has ended, it keeps the checks from starting anew.
+      if (task.cloudId !== undefined && !holdsSlot(task) && task.checks?.nextAt === undefined) return { ...seen, aside: true }
+      return { ...seen, ...(task.checks ? { patch: { checks: { ...task.checks, nextAt: undefined } } } : {}) }
     }
     if (task.cloudId !== undefined) return this.observeSession(task, task.cloudId, look)
     const seen = await this.observeStart(task, look)
