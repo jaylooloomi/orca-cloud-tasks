@@ -379,6 +379,11 @@ Antigravity 的模擬程式會重現輸入框中的殘留文字，smoke 兩次�
 |---|---|
 | `3b6d793` | 3 次都通過，結束碼都是 0，各 47、46、42 秒 |
 | `dabfa68` | 2026-12-24，3 次各 8 項全過，結束碼皆為 0，各 61、61、69 秒，期間無變更 |
+| `5ae729a` | 2026-12-24，Windows 連續 3 次各 8 項全過，結束碼皆為 0，各 71、77、76 秒，期間無變更 |
+
+同一版另跑 `npm test`（609/609）與 `orca plugin test`（673/673），都沒有略過，結束碼皆為 0。兩組測試有重疊，不能相加。
+
+[CI 51540066154](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51540066154/attempts/2) 的 Windows、Ubuntu 首次通過。[macOS 首次執行](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51540066154/job/159286578879) 的核心與供應商測試達到 120 秒上限而失敗，只重跑該工作後通過。三個系統各略過 4 項需要 Orca 的檢查，另略過的測試分別是 Windows 0 項、Ubuntu 13 項、macOS 14 項。
 
 只列出已推送且工作區乾淨的實測版本。後續提交需重新驗證，不沿用上表的結果。
 
@@ -400,3 +405,15 @@ Antigravity 的模擬程式會重現輸入框中的殘留文字，smoke 兩次�
 15. **看到問題卻沒有修**：我自己先注意到 `stopped` 記錄得太早，當時判斷不值得修改。協調者隨後把它列為必修（P2），判斷是對的：Codex 可能仍在執行，而任務和檔案已被刪除。
 16. 處理設定變更的第一版會無止境地重複：讀取設定時會寫入記號，Orca 為此送出變更事件，外掛又再讀一次。worker 的測試因此停住，在提交前就發現並修正。
 17. 我為 Claude 是否上傳的詢問寫規則之前，從未在 Git 儲存庫中測試過 Claude，所以沒有發現這個最常見的情況。它是由協調者在 Orca 裡發現的。
+
+### 上架圖片重拍準備（2026-12-24）
+
+Orca 1.4.320 在視窗可見時拒絕 `shot --scenario`，這次沒有更換 `images/panel.png`。以下情境透過模擬的 `tasks.list` 回應提供範例卡片，不將任務放入 worker 儲存區。`orca plugin check . --json` 的元件樹顯示 Claude 等待回答、Antigravity 狀態不明，兩者都有 Check now。Claude 已檢查 7 次，上次在 2 分鐘前，依排程下次在 8 分鐘後。
+
+在 Orca 視窗已隱藏或最小化時，從專案根目錄執行以下指令。取三張圖的完整卡片並排，輸出 1440 × 900。仍須逐張確認實際顯示時間、文字、按鈕和裁切。範例圖不能充當實機驗收證據。
+
+```sh
+orca plugin shot . --scenario listingDraft --theme dark --width 456 --out .orca/shots/draft.png --json
+orca plugin shot . --scenario listingProgress --theme dark --width 456 --out .orca/shots/progress.png --json
+orca plugin shot . --scenario listingFinished --theme dark --width 456 --out .orca/shots/finished.png --json
+```
