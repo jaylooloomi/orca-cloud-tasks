@@ -385,6 +385,23 @@ describe('observing', () => {
     assert.deepEqual(notified, [`${t.id} needs_input`])
   })
 
+  it('calls the person again when Claude asks something else in its cloud session, where nobody sees it', async () => {
+    const { service, add, claude, notified } = await build()
+    const t = await add('a')
+    await service.confirm(t.id)
+    const notices = async (detail?: string): Promise<number> => {
+      claude.seen = { status: 'needs_input', code: 'claude_question', detail }
+      await service.observe(t.id)
+      return notified.length
+    }
+    assert.deepEqual([await notices(), await notices('Red or blue?')], [1, 1], 'the text of the same question may come later')
+    assert.deepEqual([await notices('Red or blue?'), await notices(), await notices('Red or blue?')], [1, 1, 1], 'the same one')
+    assert.deepEqual([await notices('Which size?'), await notices('Which size?')], [2, 2], 'another one')
+    assert.equal(service.get(t.id)!.evidence.at(-1)!.detail, 'Which size?')
+    assert.equal(await notices('Red or blue?'), 3, 'the first one once more')
+    assert.deepEqual(new Set(notified), new Set([`${t.id} needs_input`]))
+  })
+
   it('notifies when a task that was unknown already needs somebody to look', async () => {
     const { service, add, claude, notified } = await build()
     const t = await add('a')

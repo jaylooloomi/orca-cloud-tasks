@@ -296,8 +296,10 @@ export class TaskService {
       if (sameReason && !differs(cur, patch)) return undefined
       const next = { ...(sameReason ? cur : withReason(cur, cur.status, seen, this.now())), ...patch }
       this.deps.store.put(next)
+      // In a terminal the person sees the next question. In the cloud nobody does.
+      const asksAgain = asksElse && seen.code === 'claude_question' && last === seen.code && reason?.detail !== undefined
       // Unknown until now, but looked at again by the plugin. From now on somebody has to look.
-      return { next, news: LOOK_YOURSELF.has(seen.code) && last !== undefined && !LOOK_YOURSELF.has(last) }
+      return { next, news: asksAgain || (LOOK_YOURSELF.has(seen.code) && last !== undefined && !LOOK_YOURSELF.has(last)) }
     })
     if (!stored) return seen
     if (stored.news) this.announce(stored.next)
