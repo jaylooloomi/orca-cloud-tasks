@@ -352,13 +352,15 @@ export class TaskService {
 
   /**
    * Removes the local record and files only. The cloud task may keep running, and `warned` means that the
-   * person has read so. What the panel shows can be older than the task: a draft that has been sent since.
+   * person has read so. `draft`: they discard a draft, and were asked nothing. What the panel shows can be
+   * older than the task: that draft can have been sent since, and have its answer.
    */
-  async forget(id: string, warned = false): Promise<void> {
+  async forget(id: string, { warned = false, draft = false }: { warned?: boolean; draft?: boolean } = {}): Promise<void> {
     const gone = await this.deps.store.mutate(() => {
       const t = this.get(id)
-      if (t && !warned && mayRun(t.status)) throw new ServiceError('task_changed')
-      if (t) this.deps.store.remove(id)
+      if (!t) return undefined
+      if (draft ? t.status !== 'pending' || t.queued : !warned && mayRun(t.status)) throw new ServiceError('task_changed')
+      this.deps.store.remove(id)
       return t
     })
     if (gone) {

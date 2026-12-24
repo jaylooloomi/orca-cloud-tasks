@@ -487,6 +487,14 @@ describe('the worker', () => {
     assert.deepEqual((await list(worker)).tasks, [])
   })
 
+  test('discards a draft, and no task that was one when the panel was drawn', async () => {
+    const [draft, done] = [record({ id: 'draft' }), record({ id: 'done', status: 'done', turns: 1, lastReply: 'the answer' })]
+    const { worker } = await start({ storage: { 'task.draft': plain(draft) as never, 'task.done': plain(done) as never } })
+    const discard = (id: string) => worker.request('tasks.forget', { id, draft: true })
+    assert.deepEqual([await discard('done'), await discard('draft')], [{ ok: false, code: 'task_changed' }, { ok: true }])
+    assert.deepEqual((await list(worker)).tasks.map((t) => t.id), ['done'])
+  })
+
   test('removes a task with its files, and keeps its hands off everything else', async () => {
     const { worker, host } = await start()
     const id = await send(worker, 'codex', 'to be removed')

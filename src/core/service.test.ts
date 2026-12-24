@@ -305,7 +305,7 @@ it('the late result of a start is not written over a newer turn, a newer status 
     kv.broken = false
     let go = (): void => undefined
     let later: Promise<unknown> | undefined
-    if (what === 'a removal') await service.forget(t.id, true)
+    if (what === 'a removal') await service.forget(t.id, { warned: true })
     else {
       codex.seen = { status: 'done', code: 'codex_done', patch: { cloudId: 'abc' } }
       await service.observe(t.id)
@@ -468,7 +468,7 @@ describe('observing', () => {
     claude.observe = async (_, { save }) => {
       await save({ checks })
       saved.push((kv.data.get(`task.${t.id}`) as TaskRecord).checks)
-      await service.forget(t.id, true)
+      await service.forget(t.id, { warned: true })
       await assert.rejects(save({ checks: { count: 2, failures: 0 } }))
       return undefined
     }
@@ -724,8 +724,8 @@ describe('removing', () => {
     const [a, b] = [await add('a'), await add('b')]
     await service.confirm(a.id)
     await service.confirm(b.id)
-    await service.forget(a.id, true)
-    await service.forget(a.id, true)
+    await service.forget(a.id, { warned: true })
+    await service.forget(a.id, { warned: true })
     assert.equal(service.get(a.id), undefined)
     assert.deepEqual(files.deleted, [a.id])
     await service.tick()
@@ -750,13 +750,28 @@ describe('removing', () => {
     assert.deepEqual(service.list(), [])
   })
 
+  it('discards only what is still a draft, because the person is asked nothing then', async () => {
+    const { service, add, claude } = await build({ maxLive: 1 })
+    const [sent, queued, draft] = [await add('a'), await add('b'), await add('c')]
+    await service.confirm(sent.id)
+    await service.confirm(queued.id)
+    for (const [status, code] of [['running', 'claude_working'], ['unknown', 'claude_unreadable'], ['done', 'claude_turn_ended'], ['failed', 'claude_stopped']] as const) {
+      claude.seen = { status, code }
+      await service.observe(sent.id)
+      await assert.rejects(service.forget(sent.id, { draft: true }), refusedWith('task_changed'), status)
+    }
+    await assert.rejects(service.forget(queued.id, { draft: true }), refusedWith('task_changed'), 'it starts by itself')
+    await service.forget(draft.id, { draft: true })
+    assert.deepEqual(service.list().map((t) => t.id).sort(), [sent.id, queued.id].sort())
+  })
+
   it('gives up a start that may still send something, but not one whose text was taken back', async () => {
     for (const unsent of [true, false]) {
       const { service, add, codex } = await build()
       const t = await add('a', 'codex')
       codex.unsent = unsent
       await service.confirm(t.id)
-      await service.forget(t.id, true)
+      await service.forget(t.id, { warned: true })
       assert.deepEqual(codex.abandoned, unsent ? [] : [t.id])
     }
   })

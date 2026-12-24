@@ -253,7 +253,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     answer('follow-up', async () => (await service.followUp(idOf(input), typeof input?.text === 'string' ? input.text : '', Number(input?.after)), {}))
   )
   orca.panels.handle('tasks.open', (input) => answer('open', async () => ({ result: await service.open(idOf(input)) })))
-  orca.panels.handle('tasks.forget', (input) => answer('remove', async () => (await service.forget(idOf(input), input?.warned === true), {})))
+  orca.panels.handle('tasks.forget', (input) =>
+    answer('remove', async () => (await service.forget(idOf(input), { warned: input?.warned === true, draft: input?.draft === true }), {}))
+  )
 }
 
 function optionsOf(s: Values): Options {

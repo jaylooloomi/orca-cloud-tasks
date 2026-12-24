@@ -160,9 +160,9 @@ async function sendFollowUp({ id, turns }: TaskSummary): Promise<void> {
   })
 }
 
-/** `warned`: the person has read that the task may keep running. */
-async function remove(id: string, warned: boolean): Promise<void> {
-  await act(`remove:${id}`, () => plugin.request('tasks.forget', { id, warned }))
+/** Tells the worker what the person has seen, because the task can have changed since. */
+async function remove(id: string, seen: { draft: true } | { warned: boolean }): Promise<void> {
+  await act(`remove:${id}`, () => plugin.request('tasks.forget', { id, ...seen }))
   set(removing, null)
 }
 
@@ -327,7 +327,7 @@ function TaskCard({ task, state }: { task: TaskSummary; state: PanelState }) {
           ) : null}
           <Button size="sm" variant="ghost" onPress={() => toggleDetails(task.id)}>{open ? t('hide') : t('details')}</Button>
           {read(removing) !== task.id ? (
-            <Button size="sm" variant="ghost" tone="danger" disabled={isBusy} onPress={() => (draft ? remove(task.id, false) : set(removing, task.id))}>
+            <Button size="sm" variant="ghost" tone="danger" disabled={isBusy} onPress={() => (draft ? remove(task.id, { draft: true }) : set(removing, task.id))}>
               {draft ? t('discard') : t('remove')}
             </Button>
           ) : null}
@@ -412,7 +412,7 @@ function Removing({ task }: { task: TaskSummary }) {
         <Text size="sm">{t(warns ? warning : 'removeBody')}</Text>
         {warns && codex && task.cloudId ? <Text size="xs" muted>{`${t('cloudId')}: ${task.cloudId}`}</Text> : null}
         <Row gap="xs" wrap>
-          <Button size="sm" variant="solid" tone="danger" disabled={read(busy) !== null} onPress={() => remove(task.id, warns)}>{t('removeConfirm')}</Button>
+          <Button size="sm" variant="solid" tone="danger" disabled={read(busy) !== null} onPress={() => remove(task.id, { warned: warns })}>{t('removeConfirm')}</Button>
           <Button size="sm" variant="ghost" onPress={() => set(removing, null)}>{t('cancel')}</Button>
         </Row>
       </Stack>

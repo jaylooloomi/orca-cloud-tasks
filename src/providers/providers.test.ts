@@ -102,7 +102,7 @@ async function removed(kill: 'fails' | 'missing', started: 'by the launcher' | '
   const id = await s.send('codex', 'x')
   await until(() => w.calls('codex').length === 1, 'the CLI')
   const { runDir } = s.task(id)
-  await s.service.forget(id, true)
+  await s.service.forget(id, { warned: true })
   return { s, id, dir: runDir!, cli: w.calls('codex')[0]! }
 }
 
@@ -246,7 +246,7 @@ describe('codex', () => {
         assert.deepEqual(ends.map(isRunning), [true, true, true])
         const at = new Date(Date.now() - 10 * MINUTE)
         if (sign !== 'new') utimesSync(join(s.task(early).runDir!, 'alive'), at, at)
-        await s.service.forget(early, true)
+        await s.service.forget(early, { warned: true })
         // Not a short limit: taskkill asks a service of Windows, which can take seconds to answer.
         await until(() => !ends.some(isRunning), `the end of the launcher and of the CLI, sign ${sign}`)
       }
@@ -255,7 +255,7 @@ describe('codex', () => {
       const late = await s.send('codex', 'late')
       await s.reach(late, 'running')
       const { runDir } = s.task(late)
-      await s.service.forget(late, true)
+      await s.service.forget(late, { warned: true })
       assert.deepEqual([existsSync(join(runDir!, 'stop')), ...processes(late).map(isRunning)], [false, true, true], 'its cloud task exists already')
     })
   }
@@ -1555,7 +1555,7 @@ describe('a stored task that names a folder of something else', () => {
         await s.service.check('t')
         assert.deepEqual([s.task('t').status, last(s.task('t')).code, s.task('t').lastReply, s.task('t').checks?.nextAt], ['unknown', 'files_unusable', undefined, undefined], status)
         assert.deepEqual([s.notices, checked, s.terminals.opened.length], [['files_unusable'], 0, 0])
-        await s.service.forget('t', true)
+        await s.service.forget('t', { warned: true })
         assert.deepEqual([content(dir), s.service.list()], [before, []])
       }
     })
