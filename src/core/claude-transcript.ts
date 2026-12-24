@@ -13,7 +13,7 @@
 // Two rules follow. Lines are split at "\n" only: "\r" or a Unicode line separator inside content
 // must not create a line for us that the tool did not see. And only a line that matches a known row
 // completely counts; anything else that is not indented makes the page unreadable, never "done".
-import { isCliError, isFinalError, isNoAnswer } from './claude-errors'
+import { isCliError, isFinal, isNoAnswer } from './claude-errors'
 import type { Observation } from './provider'
 import { clip, MAX_DETAIL_CHARS, MAX_REPLY_CHARS, type ReasonCode } from './types'
 
@@ -103,7 +103,7 @@ export function readTranscript(text: string): ClaudeReading {
     if (messageAt < 0 && complete) return bad('a turn end without a message before it')
     // A message can arrive during the work, and then this may be the end of the turn before it.
     if (isNoAnswer(words)) return { state: 'unanswered' }
-    if (isCliError(words)) return { state: 'error', reply: shown, final: isFinalError(words) }
+    if (isCliError(words)) return { state: 'error', reply: shown, final: isFinal(words) }
     return { state: 'turn_ended', ...reply }
   }
   if (newest.kind === 'call' && ASKS.includes(newest.tool)) {

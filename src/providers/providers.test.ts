@@ -363,6 +363,7 @@ describe('claude', () => {
     for (const [provider, cli, status] of [['claude', 'claude', 'failed'], ['codex', 'codex', 'done'], ['antigravity', 'agy', 'running']] as const) {
       await s.reach(await s.send(provider, 'x'), status)
       assert.equal(s.w.calls(cli).length, status === 'failed' ? 0 : 1, cli)
+      if (provider === 'claude') assert.deepEqual(s.terminals.opened, [], 'nor does a terminal open for it')
     }
     const claude = s.store.list().find((t) => t.provider === 'claude')!
     assert.deepEqual([last(claude).code, last(claude).detail], ['folder_missing', scrub(s.workspace.path)])
@@ -1619,6 +1620,8 @@ describe('while no folder can be made for a run', () => {
         await s.service.confirm(t.id)
         assert.deepEqual([s.task(t.id).status, last(s.task(t.id)).code], ['unknown', 'launch_unclear'], `Orca went back to an older record of a task that was sent; its project is ${project}`)
         assert.deepEqual([s.terminals.opened, s.w.calls()], [[], []])
+        for (let looks = 0; looks < 2; looks++) await s.later(2 * MINUTE)
+        assert.equal(last(s.task(t.id)).code, 'launch_unclear', 'that there is no record of a launcher says nothing new')
       }
     })
   }

@@ -3,10 +3,10 @@
 //
 // Sources: every text that goes to the functions for such messages in Claude Code 2.1.109 and 2.1.314, whose
 // programs can be read, and what is worded anew in 2.1.357, whose texts can be read but not its code
-// (docs/verification-log.md, "The messages that Claude Code writes itself").
+// (docs/verification-log.md, fact W).
 //
-// Not in this list: what the server words, and what a later version words anew. Such a turn is shown as
-// finished, together with the text; the README says so.
+// Not in this list: what the server words, and what a later version words anew. Such a turn looks like an answer
+// and is shown as finished, together with the text; the README says so.
 //
 // An answer can begin like one of these messages too. Its status is then unknown instead of finished, and the
 // person reads the text. That is the cheaper mistake. Only a message that says itself that nothing goes on is
@@ -43,6 +43,8 @@ const LOGIN = [
   'This session has no login that it can use',
   "Claude Code can['’]t use (?:your Claude subscription|the Anthropic Console sign-in)",
   "Claude Code isn['’]t included in your plan",
+  String.raw`Claude Code didn['’]t send your claude\.ai login, because `,
+  String.raw`Your organization doesn['’]t allow this network${STOP}`,
   String.raw`Claude Code did not send this request\.`,
   "Nothing was sent: this session can['’]t continue on",
   'No LLM gateway: ',
@@ -108,7 +110,7 @@ const SESSION = [
   "Your last message wasn['’]t answered, because this session restarted",
   'Timers that were pending when this session restarted ',
   String.raw`Claude Code didn['’]t start\.`,
-  "This runner couldn['’]t (?:read|clone) "
+  "This runner couldn['’]t (?:read|clone|use a folder) "
 ]
 
 /** "What went wrong · what to do": most of the messages have this form, so one that is worded anew may have it too. */
@@ -117,17 +119,19 @@ const FORM = [String.raw`[^\n]{1,300} · (?:${API_ERROR}|(?:Please run|Run) /(?:
 const BEGINS = new RegExp(`^(?:${[API, LOGIN, MODEL, LIMITS, SIZE, NO_ANSWER_CAME, SESSION, FORM].flat().join('|')})`)
 /** The longest of them are a refusal with its advice, and an API error with the answer of the server. */
 const LONGEST = 2000
-/** What the program around a cloud session writes when Claude Code has ended there. The end of its log follows. */
-const CRASH = /^(?:Claude stopped unexpectedly\.|The session process (?:exited with code|failed to start))/
+/** What the program around a cloud session writes when Claude Code has ended there. The end of a log follows. */
+const CRASH = /^(?:Claude stopped unexpectedly\.|The session process (?:exited with code|failed to start|was terminated by signal|was stopped at the time limit)|Setup script failed with exit code )/
 /** What a message adds when nothing goes on until the person writes again, or begins a new session. */
 const OVER = [
   'Send a message to continue',
   'Please send it again',
   'You can try again by sending a new message or starting a new session',
+  'Retrying will fail the same way until you fix',
+  "Edit your environment['’]s setup script and start a new session",
   String.raw`Start a new session(?: \(or /clear\))? to continue`,
   "so a retry won['’]t help"
 ]
-const FINAL = new RegExp(String.raw`^(?:Claude Code didn['’]t start|[^\n]{1,150} (?:${OVER.join('|')}))${STOP}`)
+const FINAL = new RegExp(String.raw`^(?:Claude Code didn['’]t start|[^\n]{1,150} (?:${OVER.join('|')}))`)
 
 /** Whether the last words of a turn are an error message of the CLI, as far as words can tell. */
 export function isCliError(words: string): boolean {
@@ -135,8 +139,8 @@ export function isCliError(words: string): boolean {
 }
 
 /** Whether such a message says itself that nothing goes on. The others leave that open: an error or a limit can pass. */
-export function isFinalError(words: string): boolean {
-  return isCliError(words) && FINAL.test(words)
+export function isFinal(error: string): boolean {
+  return FINAL.test(error)
 }
 
 /** What the CLI puts in the place of an answer, after an interrupted turn or where there was no text. */
