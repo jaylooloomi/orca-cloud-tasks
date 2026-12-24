@@ -4,7 +4,7 @@ import { describe, it } from 'node:test'
 import { decideCodex, isSafeCloudId, parseCodexJsonl, type CodexFacts } from './codex-jsonl'
 
 const line = (o: unknown): string => JSON.stringify(o)
-const STARTED = line({ type: 'thread.started', thread_id: '6b2bdf8a-cd18-83ee' })
+const STARTED = line({ type: 'thread.started', thread_id: '01234567-89ab-4cde' })
 const SAMPLE = [
   STARTED,
   line({ type: 'turn.started' }),
@@ -16,7 +16,7 @@ const SAMPLE = [
 describe('parseCodexJsonl', () => {
   it('reads the id, the final answer and completion', () => {
     const p = parseCodexJsonl(SAMPLE)
-    assert.equal(p.threadId, '6b2bdf8a-cd18-83ee')
+    assert.equal(p.threadId, '01234567-89ab-4cde')
     assert.equal(p.completed, true)
     assert.equal(p.reply, 'ANSWER')
     assert.equal(p.invalidLines, 0)
@@ -30,7 +30,7 @@ describe('parseCodexJsonl', () => {
 
   it('takes the id from the start and the end from the end, and drops the cut lines between them', () => {
     const p = parseCodexJsonl(`${STARTED}\n{"type":"turn.com`, `pleted"}\n${SAMPLE.split('\n').slice(3).join('\n')}`)
-    assert.equal(p.threadId, '6b2bdf8a-cd18-83ee')
+    assert.equal(p.threadId, '01234567-89ab-4cde')
     assert.equal(p.completed, true)
     assert.equal(p.invalidLines, 0)
   })
@@ -133,6 +133,6 @@ describe('decideCodex', () => {
     assert.equal(seen?.status, 'unknown')
     assert.equal(seen?.code, 'codex_other_task')
     assert.equal(seen?.patch, undefined)
-    assert.equal('cloudId' in (decideCodex(facts(SAMPLE, { knownId: '6b2bdf8a-cd18-83ee' }))?.patch ?? {}), false)
+    assert.equal('cloudId' in (decideCodex(facts(SAMPLE, { knownId: '01234567-89ab-4cde' }))?.patch ?? {}), false)
   })
 })

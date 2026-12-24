@@ -3,7 +3,7 @@
 //
 // Sources: every text that goes to the functions for such messages in Claude Code 2.1.109 and 2.1.314, whose
 // programs can be read, and what is worded anew in 2.1.357, whose texts can be read but not its code
-// (docs/verification-log.md, fact W).
+// (docs/verification-log.md, 事實 W).
 //
 // Not in this list: what the server words, and what a later version words anew. Such a turn looks like an answer
 // and is shown as finished, together with the text; the README says so.

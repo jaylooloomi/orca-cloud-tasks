@@ -1,6 +1,6 @@
 # 獨立審查的發現與修正
 
-發版前有六次獨立審查和一次驗收，由沒有參與開發的人進行。第二、三、五、六次審查的每一項，都由第二位審查者重新核對。這裡列出全部項目（審查 125 項、驗收 11 項）、修正的 commit 和證明修正的測試。改變程式行為的修正都先有會失敗的測試，例外寫在[紀錄](verification-log.md)的「失誤」一節。寫這份文件時，對 `0e883ad` 之後的程式修正的審查還在進行。
+發版前有七次獨立審查和一次驗收，由沒有參與開發的人進行。第二、三、五、六、七次審查的每一項，都由第二位審查者重新核對。這裡列出全部項目（審查 135 項、驗收 11 項）、修正的 commit 和證明修正的測試。改變程式行為的修正都先有會失敗的測試，例外寫在[紀錄](verification-log.md)的「失誤」一節。
 
 「修正」欄寫「文件」的項目沒有改程式，說明欄寫明原因或文件的位置。寫「不修改」的，是協調者決定維持現狀的項目，說明欄是理由。測試執行方式見 [VERIFICATION.md](VERIFICATION.md)。
 
@@ -160,6 +160,21 @@
 | settings-panel/G1 | 低 | 設定檔遺失後，使用者重新設定的值可能仍被當成讀不到 | `f6a0b16` | 「were read when one of them is not the default, also when the mark was lost and the news of it never came」<br>「reads at once what the person sets, so that it still counts after a restart」<br>提示改為「變更任一項設定，之後可以改回來」 |
 | settings-panel/G2 | 低 | 資料夾暫時不能用，會使已結束的 Claude 任務重新開始自動檢查 | `5213ca6` | 「whose turn ended without an answer is still known as that after its folder could not be used for a while, and is not checked again」<br>「with automatic checks turned off is still known as that after its folder could not be used for a while, and is not checked again」<br>「keeps what is known of a turn that has ended, or that is not looked at again by itself」 |
 | settings-panel/G3 | 低 | 專案和執行資料夾同時不存在時，Claude 任務顯示「無法確定是否已送出」 | `b80bdf6` | 「claude: has failed also when something else is wrong as well」<br>「codex: has failed also when something else is wrong as well」 |
+
+## 第七次審查（對象 `0e883ad` 到 `7a30d56` 的修正，10 項）
+
+| 編號 | 程度 | 問題 | 修正 | 測試（名稱照原文）或說明 |
+|---|---|---|---|---|
+| questions-settings/menu-1 | 低 | 任務文字中有 `❯` 開頭的一行時，被當成打開的選單 | `bba0c02` | 「does not wait because the text of the task holds a line with the mark of a menu」 |
+| questions-settings/menu-2 | 低 | Claude 的螢幕報讀模式中，沒有認出是否上傳的詢問 | 1.0.0 不修 | 模式預設關閉。若不同形式的選單未被辨識，任務顯示「啟動中」，90 秒後轉為「狀態不明」。外掛不代答，見 README 已知限制 |
+| questions-settings/menu-3 | 低 | 回答「Yes」之後，卡片最多還有 90 秒顯示已回答的問題 | 1.0.0 不修 | 只有顯示延遲，任務繼續，不會重送。見 README 已知限制 |
+| questions-settings/menu-4 | 低 | 兩次檢查之間 Claude 提出另一個問題時，沒有通知 | `01e7fb8` | 「calls the person again when Claude asks something else in its cloud session, where nobody sees it」 |
+| questions-settings/menu-5 | 中 | 以某些 Claude Code 錯誤訊息結束的一輪，仍顯示為已結束 | `e9d5673`、`5da604f`、`1d6ab1a` | 「is unknown, and keeps the text: There's an issue with the selected model (cl」<br>「is failed only when the message itself says so, not the text of the server behind it」 |
+| questions-settings，被忽略的第 1 項 | 高 | 以登入錯誤（`Authentication error`）結束的 Claude 雲端工作階段，顯示為已結束 | `e9d5673` | 「is unknown, and keeps the text: Authentication error · This may be a tempora」 |
+| questions-settings，被忽略的第 2 項 | 低 | 另外四種 Claude Code 錯誤訊息也顯示為已結束 | `e9d5673` | 「is unknown, and keeps the text: Your ANTHROPIC_API_KEY belongs to a disabled」等 |
+| files-processes/B3-1 | 低 | 外掛的資料夾是連結而磁碟不在時，清理把檔案當成已刪除 | `3e0fc76` | 「takes no file for deleted while the other drive is away, and deletes them afterwards」 |
+| files-processes/B3-2 | 低 | 已送出的 Claude 任務，因為專案資料夾不存在而顯示為沒有送出 | `9d11c89` | 「claude: is unknown nevertheless when the folder of this turn is there already, with a text that was taken」 |
+| files-processes，被忽略的第 2 項 | 低 | 執行中的任務，檔案被刪除後一直顯示執行中，並佔用名額 | `3e0fc76` | 「codex: is unknown without its folder, calls the person once and frees its place」，三家相同 |
 
 ## 驗收（對象 `13cc7d7`，11 項）
 
