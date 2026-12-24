@@ -74,6 +74,7 @@ const UNKNOWN_FOR_MS = 24 * 60 * 60_000
 const LOOK_YOURSELF: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'launch_unclear',
   'files_unusable',
+  'files_deleted',
   'cli_waits',
   'cli_no_session',
   'codex_ended_early',

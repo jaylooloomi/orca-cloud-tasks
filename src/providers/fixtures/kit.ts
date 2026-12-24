@@ -293,3 +293,21 @@ export async function until(check: () => boolean | Promise<boolean>, what: strin
     await new Promise((r) => setTimeout(r, 25))
   }
 }
+
+/**
+ * Moves or deletes a folder of a run. The launcher writes that it ends a moment before its process has ended, and
+ * Windows lets nobody move or delete a folder that a process still uses.
+ */
+export async function onceUnused(work: () => void): Promise<void> {
+  let refused: unknown
+  const done = (): boolean => {
+    try {
+      work()
+      return true
+    } catch (err) {
+      refused = err
+      return false
+    }
+  }
+  await until(done, () => `a folder that no process uses: ${String(refused)}`)
+}

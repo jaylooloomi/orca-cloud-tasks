@@ -76,6 +76,10 @@ const REASON: Record<ReasonCode, Both> = {
     'The folder that is stored for this task does not belong to it, or a link stands in its place, so this plugin does not use it. The cloud task is not affected: look at the service.',
     '這個任務所記錄的本機資料夾不屬於它，或已被換成連結，因此本外掛不使用該資料夾。雲端任務不受影響，請到該服務查看。'
   ],
+  files_deleted: [
+    'The files of this task on this computer have been deleted, so this plugin can no longer see how it goes on. Look at the service.',
+    '這個任務在本機的檔案已被刪除，本外掛無法再得知進度，請到該服務查看。'
+  ],
   terminal_asks: ['The command-line tool asks for something. Open its terminal and answer there.', '命令列工具需要你回應，請開啟終端機處理。'],
   cli_waits: [
     'The command-line tool has shown no cloud task for 90 seconds. It may be waiting for you: open its terminal.',

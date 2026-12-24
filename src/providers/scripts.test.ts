@@ -1,7 +1,7 @@
 // The generated scripts, run as files with fake CLIs. Nothing here needs a network or an account.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { uptime } from 'node:os'
 import { delimiter, dirname, join, sep } from 'node:path'
 import { describe, it } from 'node:test'
@@ -492,7 +492,7 @@ describe('the folder that a stored task names', () => {
   /** The path is neither read nor written, and no folder is made. */
   const refused = (runs: RunFolders, id: string, runDir: unknown): void => {
     const task = { id, runDir }
-    assert.deepEqual([runs.dirOf(task), runs.withdraw(task), runs.read(task, Date.now())], [undefined, false, { alive: false, states: [] }], `${id} with ${String(runDir)}`)
+    assert.deepEqual([runs.dirOf(task), runs.withdraw(task), runs.read(task, Date.now())], [undefined, false, { alive: false, states: [], unread: true }], `${id} with ${String(runDir)}`)
     runs.stop(task)
   }
 
@@ -553,6 +553,29 @@ describe('the folder that a stored task names', () => {
     }
     assert.deepEqual([runs.access(task), runs.access({ id: 'task' }), readdirSync(runs.runs), readdirSync(dir).includes('stop')], ['usable', 'usable', ['task-1'], false])
     assert.equal(runs.removeTask('task'), true)
+  })
+
+  it('counts as deleted only when that can be seen, and not while a drive is away', () => {
+    const home = tempDir()
+    const base = join(home, 'base')
+    const runs = new RunFolders(base, TEST_CLIS)
+    const task = { id: 'task', runDir: runs.pathOf('task', 1) }
+    const seen = (what: string, expected: unknown[]): void => assert.deepEqual([runs.access(task), runs.read(task, Date.now()).unread, runs.removeTask('task')], expected, what)
+    const deleted = ['usable', undefined, true]
+    const away = ['out of sight', true, false]
+    seen('the folder of the plugin', deleted)
+    mkdirSync(base)
+    seen('the one with all runs', deleted)
+    mkdirSync(runs.runs)
+    seen('its own', deleted)
+    renameSync(home, `${home}-away`)
+    seen('the drive with the home folder', away)
+    renameSync(`${home}-away`, home)
+    renameSync(base, join(home, 'moved'))
+    symlinkSync(join(home, 'moved'), base, WINDOWS ? 'junction' : 'dir')
+    seen('its own, behind a link', deleted)
+    renameSync(join(home, 'moved'), join(home, 'away'))
+    seen('the drive behind the link', away)
   })
 
   it('is the same one when Windows writes its path in another way', { skip: !WINDOWS && 'Windows only' }, () => {

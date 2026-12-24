@@ -10,7 +10,7 @@ import type { ClaudeChecksMade, ReasonCode, TaskRecord } from '../core/types'
 import type { ClaudeCheck } from './claude-check'
 import { isFolder, type RunFolders } from './runs'
 import { hasNode, openTerminal, screenOf, type TerminalOptions } from './terminal'
-import { neverPickedUp, Silence } from './waiting'
+import { Silence, withoutLauncher } from './waiting'
 
 export interface ClaudeOptions extends TerminalOptions {
   runs: RunFolders
@@ -91,7 +91,7 @@ export class ClaudeProvider implements Provider {
     const now = this.now()
     const run = this.options.runs.read(task, now)
     if (run.notStarted) return { status: 'failed', ...run.notStarted }
-    if (!run.launcher) return neverPickedUp(task, now, () => this.withdraw(task), hasNode(this.options.env))
+    if (!run.launcher) return withoutLauncher(task, now, run, () => this.withdraw(task), hasNode(this.options.env))
     if (run.unsure) return undefined
     const rows = await screenOf(this.options.port, task)
     const session = claudeSession(rows)

@@ -16,7 +16,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { uptime } from 'node:os'
-import { isAbsolute, join, posix, win32 } from 'node:path'
+import { dirname, isAbsolute, join, posix, win32 } from 'node:path'
 import type { AgyState } from '../core/agy-state'
 import { LaunchError } from '../core/provider'
 import { since } from '../core/schedule'
@@ -47,6 +47,8 @@ export interface RunView {
   alive: boolean
   /** It may have ended: a process has its id, but its last sign of life is old. The next one tells. */
   unsure?: true
+  /** What was recorded cannot be read now. Without this, what is not in here was not recorded, or was deleted. */
+  unread?: true
   /** Since when it is known that the CLI could not be ended, if nothing was recorded after that. */
   notEndedAt?: number
   states: AgyState[]
@@ -100,7 +102,7 @@ export class RunFolders {
   /**
    * Whether the folder that the record names can be used. 'unusable': it is not a run of this task, or a link
    * stands in its place or in the place of `runs`. So nothing is known of the run, and nobody will find out.
-   * 'out of sight': the home folder does not answer now, so nobody can tell.
+   * 'out of sight': the place where it is does not answer now, so nobody can tell.
    */
   access(task: StoredRun): 'usable' | 'unusable' | 'out of sight' {
     if (task.runDir === undefined) return 'usable'
@@ -109,9 +111,17 @@ export class RunFolders {
     for (const folder of [this.runs, dir]) {
       const found = whatIsAt(folder)
       if (found === 'something else') return 'unusable'
-      if (found === 'out of sight') return found
+      if (found === 'out of sight' || (found === 'nothing' && !this.inSight())) return 'out of sight'
     }
     return 'usable'
+  }
+
+  /**
+   * Whether "nothing is there" can be believed. The person may have moved the folder of the plugin to another
+   * drive and left a link. While that drive is away, everything behind the link looks as if it did not exist.
+   */
+  private inSight(): boolean {
+    return isFolder(this.base) || (whatIsAt(this.base) === 'nothing' && isFolder(dirname(this.base)))
   }
 
   /** The stored path itself is not used: it is made again from the parts of its name. */
@@ -190,7 +200,7 @@ export class RunFolders {
   /**
    * Deletes the folders of one task, for all its turns. False when one is left, because its launcher still
    * runs, because its CLI could not be ended, or because Windows keeps a file that is in use; and when nobody
-   * can tell, because the home folder does not answer.
+   * can tell, because the place where they are does not answer.
    *
    * There is deliberately no "delete what no task uses": another copy of the plugin (a development
    * load, or `orca plugin check`) has its own storage and shares this folder.
@@ -198,7 +208,7 @@ export class RunFolders {
   removeTask(taskId: string): boolean {
     if (!TASK_ID.test(taskId)) return true
     const found = whatIsAt(this.runs)
-    if (found !== 'folder') return found === 'nothing'
+    if (found !== 'folder') return found === 'nothing' && this.inSight()
     let names: string[]
     try {
       names = readdirSync(this.runs)
@@ -237,8 +247,9 @@ function deleteFolder(dir: string): void {
 /** Reads what the launcher and the status recorder wrote. A line that is cut short is skipped. */
 export function readRun(dir: string | undefined, now: number): RunView {
   const view: RunView = { alive: false, states: [] }
+  const { head, tail, unread } = dir === undefined ? UNREAD : readEnds(join(dir, 'events.jsonl'), MAX_EVENTS_BYTES / 4, MAX_EVENTS_BYTES)
+  if (unread) view.unread = true
   if (dir === undefined) return view
-  const { head, tail } = readEnds(join(dir, 'events.jsonl'), MAX_EVENTS_BYTES / 4, MAX_EVENTS_BYTES)
   let pid: number | undefined
   for (const line of `${head}\n${tail}`.split('\n')) {
     let e: Record<string, unknown>
@@ -297,13 +308,21 @@ function timeSinceFoundOld(dir: string, sign: number, now: number): number | und
   return 0
 }
 
+interface Ends {
+  head: string
+  tail: string
+  /** The file could not be opened, although it is there or may be. */
+  unread?: true
+}
+const UNREAD: Ends = { head: '', tail: '', unread: true }
+
 /** The start and the end of a file; `tail` is empty when `head` is all of it. */
-export function readEnds(file: string, headBytes: number, tailBytes: number): { head: string; tail: string } {
+export function readEnds(file: string, headBytes: number, tailBytes: number): Ends {
   let fd: number
   try {
     fd = openSync(file, 'r')
-  } catch {
-    return { head: '', tail: '' }
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { head: '', tail: '' } : UNREAD
   }
   try {
     const size = fstatSync(fd).size

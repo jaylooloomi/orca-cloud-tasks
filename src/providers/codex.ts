@@ -7,7 +7,7 @@ import { decideCodex, isSafeCloudId, parseCodexJsonl } from '../core/codex-jsonl
 import { LaunchError, type Observation, type Provider } from '../core/provider'
 import type { TaskRecord } from '../core/types'
 import { readEnds, refuseUnsafe, type RunFolders } from './runs'
-import { isLate, neverPickedUp } from './waiting'
+import { isLate, withoutLauncher } from './waiting'
 
 /**
  * Without it Codex refuses folders that it does not trust, for a new task and for a follow-up (seen
@@ -93,7 +93,7 @@ export class CodexProvider implements Provider {
     if (access !== 'usable') return access === 'unusable' ? { status: 'unknown', code: 'files_unusable' } : undefined
     const run = runs.read(task, now)
     if (run.notStarted) return { status: 'failed', ...run.notStarted }
-    if (!run.launcher) return neverPickedUp(task, now, () => this.withdraw(task))
+    if (!run.launcher) return withoutLauncher(task, now, run, () => this.withdraw(task))
     if (run.unsure) return undefined
     const dir = runs.dirOf(task)!
     const output = readEnds(join(dir, 'out.jsonl'), HEAD_BYTES, TAIL_BYTES)

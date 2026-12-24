@@ -37,6 +37,7 @@ export const REASONS = [
   'restart_unsent',
   // Its files on this computer
   'files_unusable',
+  'files_deleted',
   // The CLI in the terminal
   'terminal_asks',
   'cli_waits',

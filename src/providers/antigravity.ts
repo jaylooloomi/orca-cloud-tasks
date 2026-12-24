@@ -14,7 +14,7 @@ import type { TaskRecord } from '../core/types'
 import { quotePath, type RunFolders, type RunSpec } from './runs'
 import { STATUSLINE_SCRIPT } from './scripts'
 import { hasNode, openTerminal, screenOf, type TerminalOptions } from './terminal'
-import { LAUNCH_DEADLINE_MS, neverPickedUp, Silence } from './waiting'
+import { LAUNCH_DEADLINE_MS, Silence, withoutLauncher } from './waiting'
 
 /**
  * Turns off a question that the CLI asks the terminal when it starts. The answer can arrive in pieces, and
@@ -96,7 +96,7 @@ export class AntigravityProvider implements Provider {
     if (run.notStarted) return resumed ? { status: 'unknown', code: 'agy_not_reopened' } : { status: 'failed', ...run.notStarted }
     if (!run.launcher) {
       if (resumed) return this.silence.after(task, now, awakeSince, 'agy_not_reopened')
-      return neverPickedUp(task, now, () => this.withdraw(task), hasNode(this.options.env))
+      return withoutLauncher(task, now, run, () => this.withdraw(task), hasNode(this.options.env))
     }
     if (run.unsure) return undefined
     const ended = run.exit !== undefined || run.goneAt !== undefined

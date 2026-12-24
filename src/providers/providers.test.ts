@@ -1,7 +1,7 @@
 // The three providers through the real TaskService and the generated launcher, with fake CLIs.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -17,7 +17,7 @@ import { ClaudeProvider } from './claude'
 import { checkEnv, ClaudeChecks, type ClaudeCheck } from './claude-check'
 import type { CliSource } from './clis'
 import { CodexProvider, resumeArgs, startArgs } from './codex'
-import { CAN_COMPILE, ended, FakeTerminals, forwarded, isRunning, outOfReach, tempDir, TEST_CLIS, until, versionManager, WINDOWS, world, type World } from './fixtures/kit'
+import { CAN_COMPILE, ended, FakeTerminals, forwarded, isRunning, onceUnused, outOfReach, tempDir, TEST_CLIS, until, versionManager, WINDOWS, world, type World } from './fixtures/kit'
 import { readRun, RunFolders } from './runs'
 
 const at = '2026-12-23 15:26 UTC'
@@ -1686,6 +1686,55 @@ describe('while the folder with all runs cannot be reached', () => {
   })
 })
 
+describe('when the files of a task are deleted while it runs', () => {
+  const HELD = { codex: { mode: 'wait' }, claude: { mode: 'trust' }, antigravity: { until: 'go' } } as const
+  const ways: Record<string, (dir: string, base: string) => void> = {
+    'its folder': (dir) => (readdirSync(dir).forEach((name) => unlinkSync(join(dir, name))), rmdirSync(dir)),
+    'the whole folder of the plugin': (_, base) => rmSync(base, { recursive: true }),
+    'its record': (dir) => unlinkSync(join(dir, 'events.jsonl')),
+    // The launcher goes on, and writes that its CLI has ended.
+    'its record, which was begun anew': (dir) => writeFileSync(join(dir, 'events.jsonl'), '{"t":1,"type":"exit","code":0,"signal":null}\n')
+  }
+
+  /** A task that is under way and has one in the queue behind it. Its CLI has ended since, which nobody has seen yet. */
+  async function underWay(provider: ProviderId) {
+    const s = await setup({ options: { maxLive: 1 } })
+    for (const [name, cli] of [['codex', 'codex'], ['claude', 'claude'], ['antigravity', 'agy']] as const) s.w.set(cli, HELD[name])
+    const id = await s.send(provider, 'x')
+    await s.reach(id, provider === 'claude' ? 'needs_input' : 'running')
+    const next = await s.send(provider, 'next')
+    assert.equal(s.task(next).queued, true)
+    const dir = s.task(id).runDir!
+    for (const name of ['go', 'quit']) s.w.signal(name)
+    await until(() => readRun(dir, Date.now()).exit !== undefined && !readRun(dir, Date.now()).alive, 'the end of the launcher')
+    s.notices.length = 0
+    return { s, id, next, dir, before: plain(s.task(id)) }
+  }
+
+  for (const provider of PROVIDERS) {
+    for (const [what, remove] of Object.entries(ways)) {
+      it(`${provider}: is unknown without ${what}, calls the person once and frees its place`, async () => {
+        const { s, id, next, dir } = await underWay(provider)
+        await onceUnused(() => remove(dir, s.base))
+        for (let looks = 0; looks < 2; looks++) await s.later(2 * MINUTE)
+        assert.deepEqual([s.task(id).status, last(s.task(id)).code, s.notices.filter((code) => code === 'files_deleted')], ['unknown', 'files_deleted', ['files_deleted']])
+        assert.equal(s.task(next).queued, false)
+      })
+    }
+
+    it(`${provider}: stays as it is while its record is there and cannot be opened`, async () => {
+      const { s, id, next, dir, before } = await underWay(provider)
+      const back = outOfReach(join(dir, 'events.jsonl'), ['openSync'])
+      try {
+        await s.later(3 * MINUTE)
+        assert.deepEqual([plain(s.task(id)), s.notices, s.task(next).queued], [before, [], true])
+      } finally {
+        back()
+      }
+    })
+  }
+})
+
 describe('when the person has moved the folder of the plugin and left a link in its place', () => {
   const tree = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? tree(join(dir, e.name)) : [`${join(dir, e.name)}: ${readFileSync(join(dir, e.name), 'utf8')}`]))
@@ -1722,6 +1771,53 @@ describe('when the person has moved the folder of the plugin and left a link in 
       assert.deepEqual([tree(target), readdirSync(target).sort()], [others, ['empty', 'photos', 'runs']])
     }
   })
+
+  /** A link that leads to a folder on another drive, and what takes that drive away and brings it back. */
+  function moved() {
+    const target = tempDir('other-drive-')
+    const base = join(tempDir('home-'), '.orca-cloud-tasks')
+    symlinkSync(target, base, WINDOWS ? 'junction' : 'dir')
+    const move = (from: string, to: string): Promise<void> => onceUnused(() => renameSync(from, to))
+    return { target, base, takeAway: () => move(target, `${target}-away`), bringBack: () => move(`${target}-away`, target) }
+  }
+
+  it('takes no file for deleted while the other drive is away, and deletes them afterwards', async () => {
+    const { target, base, takeAway, bringBack } = moved()
+    const s = await setup({ base, deletes: true })
+    const [gone, old] = [await s.send('codex', 'x'), await s.send('codex', 'y')] as const
+    const folders = [gone, old].map((id) => join(target, 'runs', `${id}-1`))
+    for (const id of [gone, old]) await s.reach(id, 'done')
+    await until(() => folders.every((dir) => !readRun(dir, Date.now()).alive), 'the end of the launchers')
+    const marks = (): number => [...s.kv.data.keys()].filter((key) => key.startsWith('removed.')).length
+    await takeAway()
+    await s.service.forget(gone)
+    await s.service.cleanUp(Infinity)
+    assert.deepEqual([marks(), s.task(old).runDir !== undefined], [1, true])
+    await bringBack()
+    await until(async () => (await s.service.cleanUp(Infinity), !folders.some((dir) => existsSync(dir))), 'the files to be deleted')
+    assert.deepEqual([marks(), s.task(old).runDir], [0, undefined])
+  })
+
+  for (const provider of PROVIDERS) {
+    it(`${provider}: leaves a task as it is while the other drive is away, and goes on afterwards`, async () => {
+      const { base, takeAway, bringBack } = moved()
+      const s = await setup({ base, check: async () => ({ kind: 'transcript', text: FINISHED }) })
+      s.w.set('codex', { mode: 'wait' })
+      s.w.set('claude', { mode: 'trust' })
+      s.w.set('agy', { until: 'go' })
+      const id = await s.send(provider, 'x')
+      await s.reach(id, provider === 'claude' ? 'needs_input' : 'running')
+      for (const name of ['go', 'quit']) s.w.signal(name)
+      await until(() => !readRun(s.task(id).runDir, Date.now()).alive, 'the end of the launcher')
+      const before = plain(s.task(id))
+      await takeAway()
+      await s.later(3 * MINUTE)
+      assert.deepEqual([plain(s.task(id)), s.notices], [before, provider === 'claude' ? ['terminal_asks'] : []])
+      await bringBack()
+      await until(async () => (await s.later(MINUTE), ['done', 'unknown'].includes(s.task(id).status)), 'the end')
+      assert.equal(last(s.task(id)).code, { codex: 'codex_done', claude: 'claude_turn_ended', antigravity: 'agy_stopped' }[provider])
+    })
+  }
 })
 
 describe('a stored task that names a folder of something else', () => {

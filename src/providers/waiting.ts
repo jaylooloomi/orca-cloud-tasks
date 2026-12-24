@@ -3,6 +3,7 @@ import type { Observation } from '../core/provider'
 import { since } from '../core/schedule'
 import { isLive } from '../core/state'
 import type { ReasonCode, TaskRecord } from '../core/types'
+import type { RunView } from './runs'
 
 /** A slow shell profile can delay a terminal; after this the launcher is not coming. */
 export const LAUNCH_DEADLINE_MS = 90_000
@@ -13,11 +14,15 @@ export function isLate(task: TaskRecord, now: number): boolean {
 }
 
 /**
- * Undefined while the launcher may still come. After the deadline the text is taken back: if that
- * works, nothing was sent and the task failed; if the launcher took it first, the outcome is unknown.
+ * There is no record of a launcher. A task that has got further than its start had one, so its files have been
+ * deleted, and nobody will find out here how it goes on.
+ *
+ * For a task that is starting: undefined while the launcher may still come. After the deadline the text is taken
+ * back: if that works, nothing was sent and the task failed; if the launcher took it first, the outcome is unknown.
  * `node`: whether the plugin finds Node itself. A terminal can have another PATH, so this only explains.
  */
-export function neverPickedUp(task: TaskRecord, now: number, withdraw: () => boolean, node = true): Observation | undefined {
+export function withoutLauncher(task: TaskRecord, now: number, run: RunView, withdraw: () => boolean, node = true): Observation | undefined {
+  if (task.status !== 'starting') return isLive(task.status) && !run.unread ? { status: 'unknown', code: 'files_deleted' } : undefined
   if (!isLate(task, now)) return undefined
   if (!withdraw()) return { status: 'unknown', code: 'launch_unclear' }
   return { status: 'failed', code: node ? 'launcher_silent' : 'node_missing' }
