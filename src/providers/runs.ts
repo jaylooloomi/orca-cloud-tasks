@@ -225,7 +225,8 @@ export class RunFolders {
       try {
         // A link is never followed.
         const run = lstatSync(dir).isDirectory() ? readRun(dir, now) : undefined
-        if (!run || run.alive || (run.notEndedAt ?? 0) > computerStarted) clean = false
+        // An unread record can hide a live launcher that still needs its stop file.
+        if (!run || run.unread || run.alive || (run.notEndedAt ?? 0) > computerStarted) clean = false
         else deleteFolder(dir)
       } catch {
         clean = false

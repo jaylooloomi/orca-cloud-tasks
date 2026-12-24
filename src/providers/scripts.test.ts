@@ -462,6 +462,36 @@ describe('run folders', () => {
     }
   })
 
+  it('keeps a stop request with an unread launcher record and retries after unlock', { skip: !WINDOWS && 'Windows only' }, async () => {
+    const { runs, dir, view } = prepare('x')
+    const events = join(dir, 'events.jsonl')
+    const stop = join(dir, 'stop')
+    const launcher = JSON.stringify({ t: Date.now(), type: 'launcher', pid: process.pid, command: 'codex' }) + '\n'
+    writeFileSync(events, launcher)
+    writeFileSync(stop, '')
+    const clean = () => [runs.removeTask('task'), existsSync(dir), existsSync(stop), existsSync(events)]
+    const kept = [false, true, true, true]
+    assert.deepEqual(clean(), kept)
+    // Deny reads but permit deletion, so the lock itself cannot protect the stop file.
+    const shell = join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const lock = spawn(shell, ['-NoProfile', '-NonInteractive', '-Command',
+      "$f = [IO.File]::Open($env:EVENT_FILE, 'Open', 'Read', 'Delete'); try { [Console]::ReadLine() } finally { $f.Dispose() }"
+    ], { windowsHide: true, env: { ...process.env, EVENT_FILE: events } })
+    try {
+      await until(() => view().unread === true, 'the event file lock')
+      assert.equal(view().alive, false)
+      assert.deepEqual(clean(), kept)
+    } finally {
+      lock.stdin.end('\n')
+      await ended(lock)
+    }
+    assert.equal(view().alive, true)
+    assert.deepEqual(clean(), kept)
+    writeFileSync(events, launcher + JSON.stringify({ t: Date.now(), type: 'stopped' }) + '\n')
+    assert.deepEqual(clean(), [true, false, false, false])
+    assert.equal(runs.removeTask('task'), true)
+  })
+
   it('are kept while their launcher runs', async () => {
     const w = world()
     w.set('claude', { mode: 'trust' })
