@@ -315,9 +315,10 @@ describe('codex', () => {
       setInterval(() => {}, 1000)`)
     const worker = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), program], { env: w.env, stdio: 'inherit' })
     await until(() => w.calls('codex').length === 1, 'the CLI')
+    // With all that Windows takes for its children. Now, because its number can belong to anybody once it has ended.
+    if (WINDOWS) spawnSync('taskkill', ['/pid', String(worker.pid), '/t', '/f'], { windowsHide: true })
     worker.kill('SIGKILL')
     await ended(worker)
-    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(worker.pid), '/t', '/f'])
     w.signal('go')
     const out = join(base, 'runs', 'job-1', 'out.jsonl')
     await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('turn.completed'), 'the result after the worker was gone')
