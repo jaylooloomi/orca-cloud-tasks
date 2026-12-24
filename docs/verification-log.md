@@ -238,7 +238,7 @@ Codex 已用盡開發額度，之後不再進行 Codex 實機測試；續問（`
 
 另外發現，外掛產生的指令在 PowerShell 5.1 中無法執行。全部修正後，這些測試都保留在測試集中。
 
-## 七次獨立審查與一次驗收
+## 八次獨立審查與一次驗收
 每一項發現、修正的 commit 和測試，都列在 [reviews.md](reviews.md)。驗收者對 `13cc7d7` 的結論是「不通過」（11 項發現），協調者逐項決定修正或說明理由。驗收者在自己的副本中執行：`npm ci` 與 `npm run verify` 結束碼 0，`npm test` 443 項、`orca plugin test` 504 項全部通過，並故意破壞 9 處，都有測試失敗。
 
 「先失敗」的證據：把新的測試放到修正前的程式上執行，再放到修正後的程式上執行。
@@ -383,7 +383,7 @@ Antigravity 的模擬程式會重現輸入框中的殘留文字，smoke 兩次�
 
 同一版另跑 `npm test`（609/609）與 `orca plugin test`（673/673），都沒有略過，結束碼皆為 0。兩組測試有重疊，不能相加。
 
-[CI 51540066154](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51540066154/attempts/2) 的 Windows、Ubuntu 首次通過。[macOS 首次執行](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51540066154/job/159286578879) 的核心與供應商測試達到 120 秒上限而失敗，只重跑該工作後通過。三個系統各略過 4 項需要 Orca 的檢查，另略過的測試分別是 Windows 0 項、Ubuntu 13 項、macOS 14 項。
+[CI 51540066154](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51540066154/attempts/2) 的 Windows、Ubuntu 首次通過。[macOS 首次執行](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51540066154/job/159286578879) 的核心與供應商測試耗時 120.1 秒，達到 120 秒上限而失敗，只重跑該工作後通過（106.9 秒）。三個系統各略過 4 項需要 Orca 的檢查，另略過的測試分別是 Windows 0 項、Ubuntu 13 項、macOS 14 項。
 
 只列出已推送且工作區乾淨的實測版本。後續提交需重新驗證，不沿用上表的結果。
 
@@ -417,3 +417,10 @@ orca plugin shot . --scenario listingDraft --theme dark --width 456 --out .orca/
 orca plugin shot . --scenario listingProgress --theme dark --width 456 --out .orca/shots/progress.png --json
 orca plugin shot . --scenario listingFinished --theme dark --width 456 --out .orca/shots/finished.png --json
 ```
+
+## Windows 事件檔鎖定與清理重試（2026-12-24）
+
+- 在 `c1eba28`（供應商程式與 `5ae729a` 相同）加入離線測試，以目前測試程序的 PID 模擬啟動器，寫入 `events.jsonl` 和 `stop`。正常時清理回傳 false。以 Windows PowerShell 的 `FileShare.Delete` 開啟事件檔，允許刪除但阻止讀取。此時 `unread=true`、`alive=false`，舊版回傳 true，資料夾、停止要求和事件檔全部消失。新增測試 1 項失敗。
+- `0030a03` 遇到無法讀取的紀錄就回傳 false，讓後續清理重試。解鎖後啟動器仍活著時保留檔案，寫入 `stopped` 後才刪除。再清理已刪除的資料夾仍成功。原有的未建立目錄、磁碟暫時離線和正常刪除判斷不變。
+- `node --import tsx --test --test-reporter=spec --test-name-pattern="unread launcher|counts as deleted|are deleted whatever|are kept while their launcher runs" src/providers/scripts.test.ts` 通過 4 項，略過 0 項。
+- 已證實的是本機檔案消失。若在 Codex 取得編號前移除任務，啟動器可能來不及讀取停止要求而繼續執行。這是風險推論，未啟動真正的 Codex 或送出雲端任務。

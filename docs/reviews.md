@@ -1,6 +1,6 @@
 # 獨立審查的發現與修正
 
-發版前有七次獨立審查和一次驗收，由沒有參與開發的人進行。第二、三、五、六、七次審查的每一項，都由第二位審查者重新核對。這裡列出全部項目（審查 135 項、驗收 11 項）、修正的 commit 和證明修正的測試。改變程式行為的修正都先有會失敗的測試，例外寫在[紀錄](verification-log.md)的「失誤」一節。
+發版前有八次獨立審查和一次驗收，由沒有參與開發的人進行。第二、三、五、六、七次審查的每一項，都由第二位審查者重新核對。這裡列出全部項目（審查 136 項、驗收 11 項）、修正的 commit 和證明修正的測試。改變程式行為的修正都先有會失敗的測試，例外寫在[紀錄](verification-log.md)的「失誤」一節。
 
 「修正」欄寫「文件」的項目沒有改程式，說明欄寫明原因或文件的位置。寫「不修改」的，是協調者決定維持現狀的項目，說明欄是理由。測試執行方式見 [VERIFICATION.md](VERIFICATION.md)。
 
@@ -175,6 +175,12 @@
 | files-processes/B3-1 | 低 | 外掛的資料夾是連結而磁碟不在時，清理把檔案當成已刪除 | `3e0fc76` | 「takes no file for deleted while the other drive is away, and deletes them afterwards」 |
 | files-processes/B3-2 | 低 | 已送出的 Claude 任務，因為專案資料夾不存在而顯示為沒有送出 | `9d11c89` | 「claude: is unknown nevertheless when the folder of this turn is there already, with a text that was taken」 |
 | files-processes，被忽略的第 2 項 | 低 | 執行中的任務，檔案被刪除後一直顯示執行中，並佔用名額 | `3e0fc76` | 「codex: is unknown without its folder, calls the person once and frees its place」，三家相同 |
+
+## 第八次審查（第 13 輪轉交的必修項目，1 項）
+
+| 問題 | 修正 | 測試（名稱照原文）與範圍 |
+|---|---|---|
+| Windows 事件檔暫時無法讀取但允許刪除時，清理可能抹掉啟動器尚未讀取的停止要求 | `0030a03`，讀不到就保留，稍後重試 | 「keeps a stop request with an unread launcher record and retries after unlock」。本機已重現檔案消失。尚無編號的 Codex 可能因此繼續執行，未實測雲端送出。 |
 
 ## 驗收（對象 `13cc7d7`，11 項）
 
