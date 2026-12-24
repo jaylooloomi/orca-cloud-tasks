@@ -56,8 +56,8 @@ const REASON: Record<ReasonCode, Both> = {
   ],
   launch_failed: ['The task could not be started. Nothing was sent.', '無法啟動任務，沒有送出任何內容。'],
   launcher_silent: [
-    'The task did not start in time, so it was withdrawn. Nothing was sent. If it has a terminal, that may show why.',
-    '任務沒有及時啟動，已收回，沒有送出任何內容。若有終端機，原因可能顯示在那裡。'
+    'The task did not start in time, so it was withdrawn. Nothing was sent. If it has a terminal, that may show why. If a version manager installed Node.js (asdf, mise, nodenv, nvm), it needs a default version that also works outside the project.',
+    '任務沒有及時啟動，已收回，沒有送出任何內容。若有終端機，原因可能顯示在那裡。若 Node.js 由版本管理工具安裝（asdf、mise、nodenv、nvm），需要設定在專案以外也有效的預設版本。'
   ],
   follow_up_not_sent: ['The follow-up could not be sent. The turn before it is unchanged.', '續問無法送出，前一輪的結果不受影響。'],
   launch_unclear: [
