@@ -506,8 +506,8 @@ describe('the folder that a stored task names', () => {
     const before = [...tree(runs.base), ...tree(outside)]
     const up = `${runs.runs}${sep}..`
     for (const path of [up, `${up}${sep}runs${sep}task-1`, `${runs.runs}${sep}other-1${sep}..${sep}task-1`, runs.runs, `${dir}${sep}`, join(dir, 'deeper')]) refused(runs, 'task', path)
-    for (const path of [outside, join(outside, 'task-1'), 'task-1', join('runs', 'task-1'), '', 5, null, { a: 1 }]) refused(runs, 'task', path)
-    for (const name of ['other-1', 'task-1-1', 'task-1 ', 'task-1.', 'task-1:x', 'task-12345', 'task-', 'task', 'task-1-r']) refused(runs, 'task', join(runs.runs, name))
+    for (const path of [outside, join(outside, 'task-1'), join(outside, 'runs', 'task-1'), 'task-1', join('runs', 'task-1'), '', 5, null, { a: 1 }]) refused(runs, 'task', path)
+    for (const name of ['other-1', 'desk-1', 'task-1-1', 'task-1 ', 'task-1.', 'task-1:x', 'task-12345', 'task-', 'task', 'task-1-r']) refused(runs, 'task', join(runs.runs, name))
     for (const id of ['task-1', '..', '', 'tas']) refused(runs, id, dir)
     assert.deepEqual([...tree(runs.base), ...tree(outside)], before)
     assert.deepEqual([runs.dirOf(task), runs.withdraw(task)], [dir, true], 'its own can still be used')

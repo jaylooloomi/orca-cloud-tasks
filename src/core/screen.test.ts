@@ -170,6 +170,7 @@ describe('Antigravity', () => {
       assert.equal(agyAsks([...old, 'Please sign in to continue'], PROMPT, how), 'Please sign in to continue', 'a real prompt under it')
       const choice = ['Do you trust this folder?', '> 1. Yes', '  2. No']
       for (const before of [HEADER, old]) assert.equal(agyAsks([...before, ...choice], PROMPT, how), 'Do you trust this folder?')
+      assert.equal(agyAsks([...HEADER, ...choice, ...ASKED, ...BOX], PROMPT, how), undefined, 'a prompt that was answered long ago')
       assert.equal(agyAsks([...HEADER, ' Do you trust this folder?', ' > 1. Yes'], PROMPT, how), 'Do you trust this folder?')
     })
   }
