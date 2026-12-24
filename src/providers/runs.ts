@@ -265,16 +265,26 @@ export function readEnds(file: string, headBytes: number, tailBytes: number): { 
  * person's own stays in the project.
  *
  * On Windows that is PowerShell, the one program that PowerShell, cmd.exe and Git Bash all start by the
- * same full path: there is never a space in it. It has two current folders. For a PATH entry such as
- * node_modules\.bin it looks in the one of its process, which Set-Location does not change (measured, 5.1).
+ * same full path: there is never a space in it. It has two current folders: for a PATH entry such as
+ * node_modules\.bin it looks in the one of its process, which Set-Location does not change. And it has not
+ * loaded its own Set-Location yet: until then a Set-Location.cmd runs that lies on such a PATH, or for the
+ * name with its module in front, in a folder of the project with the name of that module. Import-Module is
+ * always loaded, and gets a full path (all measured, 5.1).
  */
 export function terminalCommand(script: string, platform: NodeJS.Platform = process.platform): string {
   if (platform !== 'win32') return `/bin/sh -c 'cd "$1" && exec node run.cjs' sh ${quotePath(posix.dirname(script), platform)}`
   refuseUnsafe(script, platform)
   const systemRoot = /^[A-Za-z]:\\[\w.-]+$/.exec(process.env.SystemRoot ?? '')?.[0] ?? 'C:\\Windows'
   const literal = (path: string): string => `'${path.replace(/\\/g, '/').replace(/'/g, "''")}'`
-  const powershell = `${systemRoot.replace('\\', '/')}/System32/WindowsPowerShell/v1.0/powershell.exe`
-  return `${powershell} -NoProfile -Command "Set-Location -LiteralPath ${literal(win32.dirname(script))} -ErrorAction Stop; [Environment]::CurrentDirectory = (Get-Location).ProviderPath; node ${literal(script)}"`
+  const psHome = `${systemRoot.replace('\\', '/')}/System32/WindowsPowerShell/v1.0`
+  const folder = literal(win32.dirname(script))
+  const go = [
+    `[Environment]::CurrentDirectory = ${folder}`,
+    `Import-Module ${psHome}/Modules/Microsoft.PowerShell.Management -ErrorAction Stop`,
+    `Set-Location -LiteralPath ${folder} -ErrorAction Stop`,
+    `node ${literal(script)}`
+  ]
+  return `${psHome}/powershell.exe -NoProfile -Command "${go.join('; ')}"`
 }
 
 /** Quotes a path for a command that a CLI runs for us, in the same way for every shell it may use. */

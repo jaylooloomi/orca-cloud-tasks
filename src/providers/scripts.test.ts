@@ -354,7 +354,9 @@ describe('the terminal command', () => {
     const project = tempDir('project-')
     const bin = join(project, 'node_modules', '.bin')
     mkdirSync(bin, { recursive: true })
-    const planted = [project, bin].map((folder) => plant(folder, 'node', 'powershell', 'sh', 'claude'))
+    // PowerShell looks for a program first and only then loads its own Set-Location, also for the last of these.
+    const cmdlets = ['Import-Module', 'Set-Location', 'Get-Location', 'Microsoft.PowerShell.Management\\Set-Location']
+    const planted = [project, bin].map((folder) => plant(folder, 'node', 'powershell', 'sh', 'claude', ...cmdlets))
     const env = { ...w.env, PATH: [join('.', 'node_modules', '.bin'), '', w.env.PATH].join(delimiter) }
     const { runs, script } = prepare(TRICKY, { cwd: project }, tempDir(FOLDER))
     if (launcher === 'gone') assert.equal(runs.removeTask('task'), true)

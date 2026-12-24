@@ -111,8 +111,10 @@ export function versionManager(w: World, more: NodeJS.ProcessEnv = {}): string {
 export function plant(project: string, ...names: string[]): { ran(): string[] } {
   const log = join(project, 'planted.txt')
   for (const name of names) {
-    if (WINDOWS) for (const ext of ['.cmd', '.bat']) writeFileSync(join(project, name + ext), '@echo %~n0>>"%~dp0planted.txt"\r\n')
-    else writeFileSync(join(project, name), `#!/bin/sh\necho ${name} >> '${log}'\n`, { mode: 0o755 })
+    const file = join(project, name)
+    mkdirSync(dirname(file), { recursive: true })
+    if (!WINDOWS) writeFileSync(file, `#!/bin/sh\necho ${name} >> '${log}'\n`, { mode: 0o755 })
+    else for (const ext of ['.cmd', '.bat']) writeFileSync(file + ext, `@echo ${name}>>"${log}"\r\n`)
   }
   return { ran: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split(/\r?\n/) : []) }
 }
