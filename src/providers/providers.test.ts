@@ -235,7 +235,8 @@ describe('codex', () => {
         const at = new Date(Date.now() - 10 * MINUTE)
         if (sign !== 'new') utimesSync(join(s.task(early).runDir!, 'alive'), at, at)
         await s.service.forget(early, true)
-        await until(() => !ends.some(isRunning), `the end of the launcher and of the CLI, sign ${sign}`, 5000)
+        // Not a short limit: taskkill asks a service of Windows, which can take seconds to answer.
+        await until(() => !ends.some(isRunning), `the end of the launcher and of the CLI, sign ${sign}`)
       }
 
       s.w.set('codex', { mode: 'wait' })

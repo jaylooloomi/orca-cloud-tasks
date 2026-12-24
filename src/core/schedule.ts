@@ -9,7 +9,7 @@ export function since(then: number, now: number): number {
   return Math.abs(now - then)
 }
 
-/** Automatic checks for one task: about three and a half hours, when all of them can be read. */
+/** Automatic checks for one task: a little over three hours, when all of them can be read. */
 export const MAX_CHECKS = 24
 /** After this many checks in a row that could not be read, the next ones come about every hour. */
 export const MAX_FAILURES = 3
