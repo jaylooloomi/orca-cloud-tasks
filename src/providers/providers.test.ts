@@ -1602,15 +1602,21 @@ describe('while no folder can be made for a run', () => {
     assert.equal(s.task(id).lastReply, 'ECHO:second')
   })
 
-  it('codex: is unknown nevertheless when the folder of this turn is there already, with a text that was taken', async () => {
-    const s = await setup()
-    const t = await s.service.create({ provider: 'codex', prompt: 'x', idempotencyKey: 'x', workspace: s.workspace })
-    const dir = s.runs.pathOf(t.id, 1)
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, 'taken'), '')
-    await s.service.confirm(t.id)
-    assert.deepEqual([s.task(t.id).status, last(s.task(t.id)).code], ['unknown', 'launch_unclear'], 'Orca went back to an older record of a task that was sent')
-  })
+  for (const provider of PROVIDERS) {
+    it(`${provider}: is unknown nevertheless when the folder of this turn is there already, with a text that was taken`, async () => {
+      for (const project of ['there', 'gone']) {
+        const s = await setup()
+        const t = await s.service.create({ provider, prompt: 'x', idempotencyKey: 'x', workspace: s.workspace })
+        const dir = s.runs.pathOf(t.id, 1)
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, 'taken'), '')
+        if (project === 'gone') rmdirSync(s.workspace.path)
+        await s.service.confirm(t.id)
+        assert.deepEqual([s.task(t.id).status, last(s.task(t.id)).code], ['unknown', 'launch_unclear'], `Orca went back to an older record of a task that was sent; its project is ${project}`)
+        assert.deepEqual([s.terminals.opened, s.w.calls()], [[], []])
+      }
+    })
+  }
 })
 
 describe('while the folder with all runs cannot be reached', () => {
