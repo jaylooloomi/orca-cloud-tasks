@@ -1953,3 +1953,24 @@ describe('a crash at any moment', () => {
     })
   }
 })
+
+describe('fake call log', () => {
+  it('can be read between creation and the first append', () => {
+    const w = world()
+    writeFileSync(join(w.dir, 'calls.jsonl'), '')
+    assert.deepEqual(w.calls(), [])
+  })
+
+  it('publishes only complete rows and still rejects a broken complete row', () => {
+    const w = world()
+    const file = join(w.dir, 'calls.jsonl')
+    writeFileSync(file, '{"name":"codex"}\n{"name":"cla')
+    assert.deepEqual(w.calls(), [{ name: 'codex' }])
+    appendFileSync(file, 'ude"}')
+    assert.deepEqual(w.calls('claude'), [])
+    appendFileSync(file, '\n')
+    assert.deepEqual(w.calls('claude'), [{ name: 'claude' }])
+    appendFileSync(file, '{"name":\n{"name":"agy"}\n')
+    assert.throws(() => w.calls('agy'), SyntaxError)
+  })
+})

@@ -380,8 +380,11 @@ Antigravity 的模擬程式會重現輸入框中的殘留文字，smoke 兩次�
 | `3b6d793` | 3 次都通過，結束碼都是 0，各 47、46、42 秒 |
 | `dabfa68` | 2026-12-24，3 次各 8 項全過，結束碼皆為 0，各 61、61、69 秒，期間無變更 |
 | `5ae729a` | 2026-12-24，Windows 連續 3 次各 8 項全過，結束碼皆為 0，各 71、77、76 秒，期間無變更 |
+| `c67cfd6` | 2026-12-24，Windows 連續 3 次各 8 項全過，結束碼皆為 0，各 59、58、59 秒，期間無變更 |
 
-同一版另跑 `npm test`（609/609）與 `orca plugin test`（673/673），都沒有略過，結束碼皆為 0。兩組測試有重疊，不能相加。
+`c67cfd6` 另跑 `npm test`（610/610）與 `orca plugin test`（674/674），都沒有略過，結束碼皆為 0。[首次 CI](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51542931585/attempts/1) 的 Windows、Ubuntu 通過，macOS 在模擬 CLI 的 `taskkill: fails` 案例讀取呼叫紀錄時發生 `Unexpected end of JSON input`。[只重跑 macOS 後通過](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51542931585/attempts/2)。三個系統各略過 4 項需要 Orca 的檢查，另略過的測試分別是 Windows 0 項、Ubuntu 14 項、macOS 15 項。
+
+`5ae729a` 另跑 `npm test`（609/609）與 `orca plugin test`（673/673），都沒有略過，結束碼皆為 0。兩組測試有重疊，不能相加。
 
 [CI 51540066154](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51540066154/attempts/2) 的 Windows、Ubuntu 首次通過。[macOS 首次執行](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51540066154/job/159286578879) 的核心與供應商測試耗時 120.1 秒，達到 120 秒上限而失敗，只重跑該工作後通過（106.9 秒）。三個系統各略過 4 項需要 Orca 的檢查，另略過的測試分別是 Windows 0 項、Ubuntu 13 項、macOS 14 項。
 
@@ -424,3 +427,13 @@ orca plugin shot . --scenario listingFinished --theme dark --width 456 --out .or
 - `0030a03` 遇到無法讀取的紀錄就回傳 false，讓後續清理重試。解鎖後啟動器仍活著時保留檔案，寫入 `stopped` 後才刪除。再清理已刪除的資料夾仍成功。原有的未建立目錄、磁碟暫時離線和正常刪除判斷不變。
 - `node --import tsx --test --test-reporter=spec --test-name-pattern="unread launcher|counts as deleted|are deleted whatever|are kept while their launcher runs" src/providers/scripts.test.ts` 通過 4 項，略過 0 項。
 - 已證實的是本機檔案消失。若在 Codex 取得編號前移除任務，啟動器可能來不及讀取停止要求而繼續執行。這是風險推論，未啟動真正的 Codex 或送出雲端任務。
+
+## 模擬 CLI 呼叫紀錄（2026-12-24）
+
+`fake-cli.cjs` 以 `appendFileSync` 建立或開啟檔案後才寫入一行。測試在另一程序輪詢，可能先看到空檔或尚未寫完的最後一行。CI 的錯誤堆疊無法區分這兩種時序。在 `c67cfd6` 分別建立這兩種狀態，新增的兩項測試都失敗。修正後只讀取已寫入換行的紀錄，完整但損壞的行仍會拋出錯誤，即使使用名稱篩選也一樣。`node --import tsx --test --test-reporter=spec --test-name-pattern="fake call log|is not recorded as stopped" src/providers/providers.test.ts` 在 Windows 通過 4 項，沒有略過。只有測試工具讀取這個檔案，未改正式程式或逾時上限。
+
+## 上架範例圖重拍結果（2026-12-24）
+
+協調者在 `c67cfd6` 使用最小化的 Orca 1.4.320，依上列 `plugin shot --scenario` 指令以深色、寬 456 像素重拍。即使已最小化，擷取結果仍可能是先前的影格。每張都必須目視核對情境、按鈕、時間與隱私，不能只看指令是否成功。
+
+只使用核對過的 `listingDraft-2.png`、`listingProgress-2.png`、`listingFinished-4.png`。取各圖從 TASKS 開始的完整卡片，保持原像素並排，另加標題，輸出 `images/panel.png`（1440 × 900）。成品可見兩個 Check now，Claude 下次檢查顯示 7 分鐘後，Antigravity 顯示 Unknown。文字與按鈕未裁切，未見私人資料。這是範例畫面，不計入實機驗收。

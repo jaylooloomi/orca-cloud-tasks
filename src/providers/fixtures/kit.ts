@@ -193,7 +193,10 @@ export function world(clis: readonly string[] = ['codex', 'claude', 'agy']): Wor
     transcript: (text) => writeFileSync(join(dir, 'transcript.txt'), text),
     calls(name) {
       const file = join(dir, 'calls.jsonl')
-      const all = existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Call) : []
+      // appendFileSync opens the file before writing. Only a newline commits a call.
+      const rows = existsSync(file) ? readFileSync(file, 'utf8').split('\n') : []
+      rows.pop() // empty after a newline, otherwise still being written
+      const all = rows.map((line) => JSON.parse(line) as Call)
       return name === undefined ? all : all.filter((c) => c.name === name)
     }
   }
