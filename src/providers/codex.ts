@@ -66,7 +66,7 @@ export class CodexProvider implements Provider {
     await new Promise<void>((resolve, reject) => {
       child.once('spawn', resolve)
       child.once('error', (err: NodeJS.ErrnoException) =>
-        reject(new LaunchError(err.code === 'ENOENT' ? { code: 'node_missing' } : { code: 'launch_failed', detail: err.message }))
+        reject(new LaunchError(err.code === 'ENOENT' ? { code: 'node_missing' } : { code: 'launch_failed', detail: err.message }, true))
       )
     })
     child.unref()

@@ -1,7 +1,7 @@
 // The three providers through the real TaskService and the generated launcher, with fake CLIs.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -1424,6 +1424,50 @@ describe('a terminal that does not do its part', () => {
     }
     const id = await s.send('claude', 'x')
     assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'launch_unclear'])
+  })
+})
+
+describe('while no folder can be made for a run', () => {
+  for (const provider of PROVIDERS) {
+    it(`${provider}: a new task has failed, because nothing was sent`, async () => {
+      // A file is in its place, or in the place of the folder above, as with a home on a drive that is away.
+      for (const inPlaceOf of ['runs', '.']) {
+        const base = join(tempDir('home-'), 'base')
+        if (inPlaceOf === 'runs') mkdirSync(base)
+        writeFileSync(join(base, inPlaceOf), '')
+        const s = await setup({ base })
+        const id = await s.send(provider, 'x')
+        assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['failed', 'launch_failed'], inPlaceOf)
+        assert.deepEqual([s.terminals.opened, s.w.calls()], [[], []])
+      }
+    })
+  }
+
+  it('codex: a follow-up was not sent either, and the next one is', async () => {
+    const s = await setup()
+    const id = await s.send('codex', 'first')
+    await s.reach(id, 'done')
+    await until(() => s.runs.removeTask(id), 'the end of the launcher')
+    rmdirSync(s.runs.runs)
+    writeFileSync(s.runs.runs, '')
+    await s.service.followUp(id, 'second', 1)
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).because, s.task(id).lastReply], ['done', 'follow_up_not_sent', 'launch_failed', 'ECHO:first'])
+    assert.equal(s.w.calls('codex').length, 1)
+
+    unlinkSync(s.runs.runs)
+    await s.service.followUp(id, 'second', s.task(id).turns)
+    await s.reach(id, 'done', 3)
+    assert.equal(s.task(id).lastReply, 'ECHO:second')
+  })
+
+  it('codex: is unknown nevertheless when the folder of this turn is there already, with a text that was taken', async () => {
+    const s = await setup()
+    const t = await s.service.create({ provider: 'codex', prompt: 'x', idempotencyKey: 'x', workspace: s.workspace })
+    const dir = s.runs.pathOf(t.id, 1)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'taken'), '')
+    await s.service.confirm(t.id)
+    assert.deepEqual([s.task(t.id).status, last(s.task(t.id)).code], ['unknown', 'launch_unclear'], 'Orca went back to an older record of a task that was sent')
   })
 })
 

@@ -121,13 +121,18 @@ export class RunFolders {
   /** Creates the folder with everything the launcher needs. Refuses to reuse an existing one. */
   create(dir: string, spec: RunSpec, prompt?: string, files: Record<string, string> = {}): string {
     ensurePlain(this.runs)
-    mkdirSync(dir, { mode: 0o700 })
     const write = (name: string, text: string): void =>
       writeFileSync(join(dir, name), text, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-    write('run.cjs', RUN_SCRIPT)
-    write('run.json', JSON.stringify({ ...spec, clis: this.clis }))
-    for (const [name, text] of Object.entries(files)) write(name, text)
-    if (prompt !== undefined) write('prompt.txt', prompt)
+    try {
+      mkdirSync(dir, { mode: 0o700 })
+      write('run.cjs', RUN_SCRIPT)
+      write('run.json', JSON.stringify({ ...spec, clis: this.clis }))
+      for (const [name, text] of Object.entries(files)) write(name, text)
+      if (prompt !== undefined) write('prompt.txt', prompt)
+    } catch (err) {
+      // One that is there already may be from a start of this turn that the store has forgotten.
+      throw (err as NodeJS.ErrnoException).code === 'EEXIST' ? err : notStarted(err)
+    }
     return join(dir, 'run.cjs')
   }
 
@@ -354,9 +359,18 @@ function isPlainOrMissing(folder: string): boolean {
 }
 
 function ensurePlain(folder: string): string {
-  mkdirSync(folder, PRIVATE_DIR)
-  if (!isPlainOrMissing(folder)) throw new LaunchError({ code: 'launch_failed', detail: `${folder} is a link` })
+  try {
+    mkdirSync(folder, PRIVATE_DIR)
+  } catch (err) {
+    throw notStarted(err)
+  }
+  if (!isPlainOrMissing(folder)) throw notStarted(new Error(`${folder} is a link`))
   return folder
+}
+
+/** The files come before every process and terminal. */
+function notStarted(err: unknown): LaunchError {
+  return new LaunchError({ code: 'launch_failed', detail: (err as Error).message }, true)
 }
 
 export function isFolder(path: string): boolean {

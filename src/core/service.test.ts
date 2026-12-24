@@ -254,6 +254,15 @@ describe('a start that fails', () => {
     assert.equal(service.get(t.id)!.evidence.at(-1)!.code, 'launch_unclear')
   })
 
+  it('is failed also when the text cannot be taken back, if nothing had been started yet', async () => {
+    const { service, add, claude } = await build()
+    claude.failLaunch = new LaunchError({ code: 'launch_failed', detail: 'no space left' }, true)
+    claude.unsent = false
+    const t = await add('a')
+    await service.confirm(t.id)
+    assert.deepEqual([service.get(t.id)!.status, service.get(t.id)!.evidence.at(-1)!.code], ['failed', 'launch_failed'])
+  })
+
   it('is told apart from one that Orca could not save, and saved as soon as it can', async () => {
     for (const [problem, unsent, answer, later] of [
       [undefined, false, refusedWith('launch_unsaved'), 'starting/confirmed'],

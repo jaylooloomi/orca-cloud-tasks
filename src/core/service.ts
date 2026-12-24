@@ -464,7 +464,7 @@ export class TaskService {
     } catch (err) {
       const reason: Reason =
         err instanceof LaunchError ? err.reason : { code: 'launch_failed', detail: String((err as Error)?.message ?? err) }
-      unsent = provider.withdraw(task)
+      unsent = provider.withdraw(task) || (err instanceof LaunchError && err.nothingStarted)
       if (!unsent) ended = { status: 'unknown', code: 'launch_unclear', detail: reason.detail }
       else ended = task.turns > 1 ? unsentFollowUp(reason) : { status: 'failed', ...reason }
     }

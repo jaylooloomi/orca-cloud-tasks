@@ -9,9 +9,12 @@ export interface Observation extends Reason {
   patch?: Partial<TaskRecord>
 }
 
-/** Thrown by launch(): the reason is shown to the person. */
+/**
+ * Thrown by launch(): the reason is shown to the person. `nothingStarted`: it is certain that no process and
+ * no terminal was started, so nothing was sent, whatever withdraw() finds.
+ */
 export class LaunchError extends Error {
-  constructor(readonly reason: Reason) {
+  constructor(readonly reason: Reason, readonly nothingStarted = false) {
     super(reason.detail ?? reason.code)
   }
 }
