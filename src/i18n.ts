@@ -301,8 +301,8 @@ const UI = {
     '這不會停止雲端任務，它可能繼續執行並使用額度。本外掛無法開啟或停止 Codex 任務，請到 Codex 處理。'
   ],
   removeStarting: [
-    'This ends the local Codex command. It is not certain whether the task was already sent: if it was, it keeps running and uses quota. Look at Codex.',
-    '這會結束本機的 Codex 指令，但無法確定任務是否已經送出。若已送出，它會繼續執行並使用額度，請到 Codex 確認。'
+    'This tries to end the local Codex command. It is not certain whether the task was already sent: if it was, it keeps running and uses quota. Look at Codex.',
+    '這會嘗試結束本機的 Codex 指令，但無法確定任務是否已經送出。若已送出，它會繼續執行並使用額度，請到 Codex 確認。'
   ],
   removeBody: ['Only the entry and the files on this computer are deleted.', '只會刪除這台電腦上的紀錄與檔案。'],
   removeConfirm: ['Remove from the list', '從清單移除'],

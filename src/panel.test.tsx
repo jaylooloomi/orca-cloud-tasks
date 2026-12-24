@@ -297,7 +297,7 @@ describe('a task in the list', () => {
     for (const [over, texts, not] of [
       [{ status: 'running', cloudId: 'thread-1' }, [goesOn, 'cannot open or stop Codex tasks', 'thread-1'], there],
       [{ status: 'unknown' }, [goesOn, 'cannot open or stop Codex tasks'], there],
-      [{ status: 'starting' }, ['This ends the local Codex command', 'It is not certain whether the task was already sent'], goesOn],
+      [{ status: 'starting' }, ['This tries to end the local Codex command', 'It is not certain whether the task was already sent'], goesOn],
       [{ status: 'running', provider: 'claude' }, [goesOn, there], 'Codex'],
       [{ status: 'unknown', provider: 'antigravity' }, [goesOn, there], 'Codex'],
       [{ status: 'done', cloudId: 'thread-1' }, ['Only the entry and the files on this computer are deleted.'], goesOn]

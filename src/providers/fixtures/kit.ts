@@ -64,6 +64,8 @@ export interface Call {
   pwd?: string
   path: string
   stdin?: string
+  /** Another program that it has started. */
+  helper?: number
   check?: boolean
   env?: string[]
   configDir?: string

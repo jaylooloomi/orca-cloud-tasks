@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { uptime } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -101,6 +102,14 @@ describe('the launcher', () => {
     assert.throws(() => runs.create(dir, { cli: 'claude', args: [], prompt: 'argument', cwd: runs.base }, 'x'), /EEXIST/)
     assert.deepEqual(readdirSync(dir), ['taken'])
     assert.deepEqual([runs.removeTask('task'), existsSync(dir)], [true, false])
+  })
+
+  it('starts no CLI whose task was removed a moment ago', () => {
+    const w = world()
+    const { runs, dir, script, view } = prepare('x', { cli: 'codex', args: startArgs(), prompt: 'stdin' })
+    runs.stop(dir)
+    const r = spawnSync(process.execPath, [script, 'alone'], { env: w.env, encoding: 'utf8', timeout: 10_000 })
+    assert.deepEqual([r.status, w.calls(), existsSync(join(dir, 'prompt.txt')), view().alive], [3, [], false, false], r.stderr)
   })
 
   it('and writes nothing outside its own folder, wherever a stored path leads', () => {
@@ -448,6 +457,18 @@ describe('run folders', () => {
       const { runs, dir } = prepare('x', {}, tempDir(name))
       assert.equal(runs.removeTask('task'), true)
       assert.equal(existsSync(dir), false, name)
+    }
+  })
+
+  it('are kept after a CLI could not be ended, also when its launcher is gone, until the computer was started again', () => {
+    const { runs, dir } = prepare('x')
+    const gone = spawnSync(process.execPath, ['-e', '']).pid
+    const started = Date.now() - uptime() * 1000
+    for (const [t, more, deleted] of [[Date.now(), [], false], [Date.now(), [{ t: Date.now(), type: 'stopped' }], true], [started - 60_000, [], true]] as const) {
+      mkdirSync(dir, { recursive: true })
+      const rows = [{ t: t - 1000, type: 'launcher', pid: gone, command: 'codex', args: [] }, { t, type: 'stop_failed' }, ...more]
+      writeFileSync(join(dir, 'events.jsonl'), rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
+      assert.deepEqual([runs.removeTask('task'), existsSync(dir)], [deleted, !deleted])
     }
   })
 

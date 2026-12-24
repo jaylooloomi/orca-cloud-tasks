@@ -16,6 +16,7 @@ import {
   unlinkSync,
   writeFileSync
 } from 'node:fs'
+import { uptime } from 'node:os'
 import { dirname, isAbsolute, join, posix, win32 } from 'node:path'
 import type { AgyState } from '../core/agy-state'
 import { LaunchError } from '../core/provider'
@@ -47,6 +48,8 @@ export interface RunView {
   alive: boolean
   /** It may have ended: a process has its id, but its last sign of life is old. The next one tells. */
   unsure?: true
+  /** Since when it is known that the CLI could not be ended, if nothing was recorded after that. */
+  notEndedAt?: number
   states: AgyState[]
 }
 
@@ -141,21 +144,25 @@ export class RunFolders {
   }
 
   /**
-   * Deletes the folders of one task, for all its turns. False when one is left, because its launcher
-   * still runs or Windows keeps a file that is in use.
+   * Deletes the folders of one task, for all its turns. False when one is left, because its launcher still
+   * runs, because its CLI could not be ended, or because Windows keeps a file that is in use.
    *
    * There is deliberately no "delete what no task uses": another copy of the plugin (a development
    * load, or `orca plugin check`) has its own storage and shares this folder.
    */
   removeTask(taskId: string): boolean {
     if (!TASK_ID.test(taskId) || !existsSync(this.runs)) return true
+    const now = Date.now()
+    /** What ran before that has ended. */
+    const computerStarted = now - uptime() * 1000
     let clean = true
     for (const name of readdirSync(this.runs)) {
       if (!name.startsWith(taskId) || !TURN.test(name.slice(taskId.length))) continue
       const dir = join(this.runs, name)
       try {
         // A link is never followed.
-        if (!lstatSync(dir).isDirectory() || readRun(dir, Date.now()).alive) clean = false
+        const run = lstatSync(dir).isDirectory() ? readRun(dir, now) : undefined
+        if (!run || run.alive || (run.notEndedAt ?? 0) > computerStarted) clean = false
         else deleteFolder(dir)
       } catch {
         clean = false
@@ -207,8 +214,11 @@ export function readRun(dir: string | undefined, now: number): RunView {
         ...(typeof e.configDir === 'string' ? { configDir: e.configDir } : {})
       }
       pid = typeof e.pid === 'number' ? e.pid : undefined
-    } else if (e.type === 'exit' && typeof e.t === 'number') {
+    } else if ((e.type === 'exit' || e.type === 'stopped') && typeof e.t === 'number') {
       view.exit = { at: e.t, code: typeof e.code === 'number' ? e.code : null }
+      view.notEndedAt = undefined
+    } else if (e.type === 'stop_failed' && typeof e.t === 'number') {
+      view.notEndedAt = e.t
     }
   }
   if (pid !== undefined && !view.exit && !view.notStarted) {

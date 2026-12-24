@@ -3,7 +3,7 @@
 // per start, and some modes wait for a file ("go", "quit"). Only mode "solve" reads the text: it does
 // what the smoke test asks for. Used only by tests.
 'use strict'
-const { spawnSync } = require('child_process')
+const { spawn, spawnSync } = require('child_process')
 const { createHash } = require('crypto')
 const fs = require('fs')
 const path = require('path')
@@ -32,7 +32,9 @@ const roles = {
   codex() {
     let text = ''
     process.stdin.setEncoding('utf8').on('data', (d) => (text += d)).on('end', () => {
-      log({ stdin: text })
+      // The real one starts programs too, and they write to the same output.
+      const helper = mode === 'silent' && spawn(process.execPath, ['-e', `setInterval(() => require('fs').existsSync(${JSON.stringify(file('go'))}) && process.exit(), 25)`], { stdio: 'inherit' })
+      log({ stdin: text, helper: helper ? helper.pid : undefined })
       const resumed = args[1] === 'resume' ? args.at(-2) : undefined
       const started = { type: 'thread.started', thread_id: resumed || setting.id || 'thread-1' }
       const finish = () => print(

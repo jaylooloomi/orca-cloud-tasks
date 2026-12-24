@@ -11,8 +11,9 @@ import { isLate, neverPickedUp } from './waiting'
 
 /**
  * Without it Codex refuses folders that it does not trust, for a new task and for a follow-up (seen
- * live). It starts in our own empty folder: in a project its default cloud environment can take that
- * project's GitHub repository (text in the program of 0.179.0), and the person was told "None".
+ * live). It starts in our own empty folder: in a project its default cloud environment may take that
+ * project's GitHub repository, and the person was told "None". (Not tried. The program of 0.179.0 has a text
+ * that says so, for its own screen at least.)
  */
 const ANY_FOLDER = '--skip-git-repo-check'
 const HEAD_BYTES = 64 * 1024

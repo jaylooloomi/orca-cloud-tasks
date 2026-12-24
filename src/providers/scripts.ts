@@ -27,6 +27,8 @@ const note = (type, data) =>
 const drop = () => { try { fs.unlinkSync(file('prompt.txt')) } catch {} }
 /** Stays undefined when a conversation is only opened again. */
 let prompt
+/** In no terminal: started by detach(), for Codex. */
+const alone = process.argv[2] === 'alone'
 
 function is(kind, p) {
   try { return fs.statSync(p)[kind]() } catch { return false }
@@ -36,8 +38,9 @@ function canRun(p) {
   try { fs.accessSync(p, fs.constants.X_OK); return is('isFile', p) } catch { return false }
 }
 
-// Absolute PATH folders only: a program lying in the project folder must never be started, not by the CLI
-// either. One from npm begins with "#!/usr/bin/env node".
+// Absolute PATH folders only: a program lying in the project folder must not be started, not by the CLI
+// either. One from npm begins with "#!/usr/bin/env node". (Volta outside Windows does not go by PATH: its
+// own starter prefers the copy of the CLI that the project names. That is in the README.)
 const unquoted = (d) => d.replace(/^"(.*)"$/, '$1')
 const PATH = (process.env.PATH || '').split(path.delimiter).filter((d) => path.isAbsolute(unquoted(d)))
 
@@ -119,19 +122,49 @@ function detach() {
   next.unref()
 }
 
-// Ends the CLI when the plugin has written the file "stop", because the task was removed. The plugin ends no
-// process itself: it only knows a number, and after a restart of the computer that can be any program.
-function endWhenTold(child) {
-  const look = setInterval(() => {
-    if (!is('isFile', file('stop'))) return
-    clearInterval(look)
-    note('stopped')
-    // Alone means that this process leads a group of its own, with everything that was started in it.
-    if (!WINDOWS) return process.kill(0, 'SIGKILL')
-    // Not only the child: what a .cmd file has started would go on without it.
-    const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe')
-    spawn(taskkill, ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill())
-  }, 1000)
+// The plugin writes the file "stop" when the task was removed, and this process then ends its CLI. The plugin
+// ends none itself: it only knows a number, and after a restart of the computer that can be any program.
+const told = () => alone && is('isFile', file('stop'))
+
+// Whether something that the CLI has started goes on without it: cmd.exe, which runs a .cmd file, is ended
+// alone when taskkill does not do its part. On Windows that something still has the output open, and then the
+// file cannot be opened for one process only (0x10000000 is UV_FS_O_EXLOCK of libuv). Elsewhere the CLI leads
+// a group of processes, which is there as long as one of them is.
+function leftBehind(child) {
+  try {
+    if (!WINDOWS) return process.kill(-child.pid, 0)
+    fs.closeSync(fs.openSync(file('out.jsonl'), fs.constants.O_RDWR | 0x10000000))
+    return false
+  } catch (err) { return err.code === (WINDOWS ? 'EBUSY' : 'EPERM') }
+}
+
+// Looks every second. "stopped" means that everything has ended: not that somebody wanted it, nor that
+// taskkill said so. Until then this process goes on too, and the plugin keeps the files.
+function endWhenTold(child, hasEnded) {
+  let looks = 0
+  let asking = false
+  const look = () => {
+    if (asking || !told()) return
+    if (hasEnded() && !leftBehind(child)) {
+      note('stopped')
+      process.exit(0)
+    }
+    looks += 1
+    if (looks === 5) try { note('stop_failed') } catch {}
+    // Once it has ended, its number can belong to another program.
+    if (hasEnded()) return
+    if (!WINDOWS) {
+      try { process.kill(-child.pid, 'SIGKILL') } catch {}
+    } else if (looks > 2) child.kill()
+    else {
+      asking = true
+      const answered = () => { asking = false }
+      const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe')
+      spawn(taskkill, ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true, timeout: 10000 }).on('error', answered).on('exit', answered)
+    }
+  }
+  look()
+  setInterval(look, 1000)
 }
 
 function main() {
@@ -165,11 +198,18 @@ function main() {
   // not run. A CLI, or the shim it is started through, can look for other programs with cmd.exe.
   const env = { ...process.env, ...spec.env, PATH: PATH.join(path.delimiter), ...(WINDOWS ? { NoDefaultCurrentDirectoryInExePath: '1' } : { PWD: spec.cwd }) }
   let child
+  if (told()) {
+    drop()
+    note('stopped')
+    process.exit(3)
+  }
   if (spec.prompt === 'stdin') {
     const stdio = [fs.openSync(file('prompt.txt'), 'r'), fs.openSync(file('out.jsonl'), 'a', 0o600), fs.openSync(file('err.txt'), 'a', 0o600)]
+    const how = { cwd: spec.cwd, env, stdio, windowsHide: true, detached: alone && !WINDOWS }
     child = viaShell
-      ? spawn(['"' + cli.detail + '"', ...spec.args].join(' '), { cwd: spec.cwd, env, stdio, shell: true, windowsHide: true })
-      : spawn(cli.command, [...cli.args, ...spec.args], { cwd: spec.cwd, env, stdio, windowsHide: true })
+      ? spawn(['"' + cli.detail + '"', ...spec.args].join(' '), { ...how, shell: true })
+      : spawn(cli.command, [...cli.args, ...spec.args], how)
+    for (const fd of stdio) fs.closeSync(fd)
   } else {
     const args = [...cli.args, ...spec.args]
     // One argument, as in --cloud=<text>: text that starts with a dash cannot become an option.
@@ -178,14 +218,18 @@ function main() {
     print(${JSON.stringify(STARTS)})
     child = spawn(cli.command, args, { cwd: spec.cwd, env, stdio: 'inherit' })
   }
+  let ended = false
   child.on('spawn', () => {
     note('spawned', { pid: child.pid })
-    if (process.argv[2] === 'alone') endWhenTold(child)
+    if (alone) endWhenTold(child, () => ended)
   })
   // Later errors are about ending it, for example when its terminal was closed. It has started then.
   child.on('error', (err) => { if (child.pid === undefined) notStarted(spec.cli, err) })
   child.on('exit', (code, signal) => {
     drop()
+    ended = true
+    // Then endWhenTold() goes on until nothing is left of it.
+    if (told()) return
     note('exit', { code, signal })
     print(${JSON.stringify(ENDED)})
     process.exit(code === null ? 1 : code)
