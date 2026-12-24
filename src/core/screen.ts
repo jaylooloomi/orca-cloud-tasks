@@ -66,11 +66,58 @@ const ASKS = [
   /\bchoose the text style\b/i
 ]
 
+/** One key and what it does, as menus name them under their options: "enter to confirm", "↑/↓ Navigate". */
+const KEY = /^(?:press |use )?(?:[↑↓←→](?:\/?[↑↓←→])*|arrow keys|enter|return|esc(?:ape)?|tab|space|(?:ctrl|shift|alt)\+\S+|[a-z0-9])(?: to)?(?: \p{L}+){1,4}$/iu
+const TAKES = /^(?:press |use )?(?:enter|return)\b/i
+const LEAVES = /^(?:press |use )?esc(?:ape)?\b/i
+const parts = (row: string): string[] => row.trim().replace(/^\((.*)\)$/, '$1').split(/\s*[·•|,]\s*|\s{2,}|\s+or\s+/)
+/** The row holds nothing else. "Uploading... (esc to cancel)" is not one: that goes on without the person. */
+const isKeys = (row: string): boolean => parts(row).every((p) => KEY.test(p)) && parts(row).some((p) => TAKES.test(p) || LEAVES.test(p))
+
+/** Index of the row with the keys, when it is the last one: a narrow terminal can cut it, and a footer can follow. */
+function keysAtEnd(rows: readonly string[]): number {
+  const [above = '', last = ''] = [rows.at(-2), rows.at(-1)]
+  if (isKeys(last)) return rows.length - 1
+  const isRest = /^\s*\p{Ll}/u.test(last) && (isKeys(above + last) || isKeys(`${above.trimEnd()} ${last.trimStart()}`))
+  return isRest || (isKeys(above) && KEY.test(parts(last)[0]!)) ? rows.length - 2 : -1
+}
+
 /**
- * A prompt about trust, sign-in, payment, terms or the first start. It is shown to the person and never
- * answered. `own` is the task text: a terminal repeats it, and it can hold the same words.
+ * A menu at the end of the screen: options, one of them marked, and under them the keys. Whatever it is about,
+ * the CLI waits for the person. Returns the row that says what it asks. The mark ">" also stands before what
+ * the person has asked, and a key to stop is shown during the work too: with that mark there has to be a key
+ * that takes the option.
  */
-export function asksPerson(rows: readonly string[], own: string, canAsk = (_row: string): boolean => true): string | undefined {
+function openMenu(rows: readonly string[], own: string): string | undefined {
+  const shown = rows.slice(lastIndex(rows, (r) => r.trimEnd() === STARTS) + 1).filter((r) => r.trim() !== '')
+  const keys = keysAtEnd(shown)
+  const marked = lastIndex(shown.slice(0, Math.max(0, keys)), (r) => /^\s*[❯>]\s+\S/.test(r))
+  if (marked < 0) return undefined
+  const label = shown[marked]!.trim()
+  if (label.startsWith('>') && (!parts(shown[keys]!).some((p) => TAKES.test(p)) || squeeze(own).startsWith(squeeze(label.slice(1))))) return undefined
+
+  const indent = (row: string): number => row.search(/\S/)
+  let top = marked
+  while (top > 0 && indent(shown[top - 1]!) > indent(shown[marked]!)) top--
+  // What stands above the menu before this one belongs to that.
+  const from = lastIndex(shown.slice(0, top), isKeys) + 1
+  const about = shown.slice(from, top)
+  const known = about.findIndex((r) => /^\s*upload this repository\b/i.test(r) || ASKS.some((re) => re.test(r)))
+  const question = known >= 0 ? known : lastIndex(about, (r) => r.trimEnd().endsWith('?'))
+  const at = question >= 0 ? from + question : about.length > 0 ? top - 1 : marked
+  return squeeze(own).includes(squeeze(shown.slice(at, keys + 1).join(''))) ? undefined : rowAt(shown, at)
+}
+
+/**
+ * Something that the person has to answer: any menu, or a prompt about trust, sign-in, payment, terms or the
+ * first start. It is shown to them and never answered. `own` is the task text: a terminal repeats it, and it
+ * can hold the same words.
+ */
+export function asksPerson(rows: readonly string[], own: string): string | undefined {
+  return openMenu(rows, own) ?? asksInWords(rows, own)
+}
+
+function asksInWords(rows: readonly string[], own: string, canAsk = (_row: string): boolean => true): string | undefined {
   const repeats = (row: string): boolean => squeeze(own).includes(squeeze(row.replace(/^\s*>\s/, '')))
   const at = rows.findIndex((r) => ASKS.some((re) => re.test(r)) && canAsk(r) && !repeats(r))
   return at < 0 ? undefined : rowAt(rows, at)
@@ -90,6 +137,24 @@ export function lastWords(ended: readonly string[]): string | undefined {
   const from = lastIndex(ended, (r) => r.trimEnd() === STARTS)
   const at = lastIndex(ended, (r) => r.trim() !== '')
   return from < 0 || at === from ? undefined : rowAt(ended, at)
+}
+
+const NOTHING = 'Nothing was uploaded and no cloud session was started'
+
+/**
+ * What Claude says when it has started nothing: the person did not let it upload the repository, or it could
+ * not ask them. Only its own words prove that, not that it has ended without a session.
+ */
+export function claudeStartedNothing(ended: readonly string[], own: string): string | undefined {
+  const from = lastIndex(ended, (r) => r.trimEnd() === STARTS)
+  if (from < 0 || squeeze(own).includes(squeeze(NOTHING))) return undefined
+  const said = ended.slice(from + 1)
+  if (said.some((r) => /https:|--teleport|\bsession_/.test(r))) return undefined
+  const words = new RegExp(`^\\P{L}*(?:Error:)?${squeeze(NOTHING)}[.:]`, 'u')
+  const at = said.findIndex((_, i) => words.test(squeeze(joinFrom(said, i))))
+  if (at < 0) return undefined
+  const end = said.slice(at).findIndex((r) => r.trimEnd().endsWith('.'))
+  return joinFrom(said, at, end < 0 ? 6 : end + 1)
 }
 
 /**
@@ -124,14 +189,14 @@ export function agyQuestion(rows: readonly string[]): { question?: string } | un
 
 /**
  * asksPerson() for Antigravity. Once it has begun, or is opened again, the screen can hold answers too, with
- * any words in them. A real prompt then takes the place of the input box. But the box is also missing before
- * it is drawn, and maybe under a menu. So only a row counts that is no part of the conversation: what was asked
- * and answered is indented or has a mark. A small letter begins no prompt, but a row that was cut again when
- * the terminal became smaller.
+ * any words in them, and the person can open menus. A real prompt then takes the place of the input box. But
+ * the box is also missing before it is drawn, and maybe under a menu. So only a row counts that is no part of
+ * the conversation: what was asked and answered is indented or has a mark. A small letter begins no prompt, but
+ * a row that was cut again when the terminal became smaller.
  */
 export function agyAsks(rows: readonly string[], own: string, { begun, resumed }: { begun: boolean; resumed: boolean }): string | undefined {
   if (!begun && !resumed) return asksPerson(rows, own)
-  return inputBox(rows) >= 0 ? undefined : asksPerson(rows, own, (row) => /^ ?[^\s>●○?┃└\p{Ll}]/u.test(row))
+  return inputBox(rows) >= 0 ? undefined : asksInWords(rows, own, (row) => /^ ?[^\s>●○?┃└\p{Ll}]/u.test(row))
 }
 
 /**

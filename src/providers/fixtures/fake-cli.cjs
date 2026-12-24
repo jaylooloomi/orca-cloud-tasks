@@ -15,7 +15,7 @@ const setting = fs.existsSync(file(`${name}.json`)) ? JSON.parse(fs.readFileSync
 const mode = setting.mode || 'ok'
 const print = (...lines) => process.stdout.write(lines.map((l) => `${typeof l === 'string' ? l : JSON.stringify(l)}\n`).join(''))
 const fail = (text, code) => { process.stderr.write(`${text}\n`); process.exitCode = code }
-const when = (n, then) => { const t = setInterval(() => { if (fs.existsSync(file(n))) { clearInterval(t); then() } }, 25) }
+const when = (n, then) => { const t = setInterval(() => { if (fs.existsSync(file(n))) { clearInterval(t); then() } }, 25); return t }
 // A test that fails may leave this waiting. It ends together with the folder of that test.
 setInterval(() => fs.existsSync(world) || process.exit(), 100).unref()
 const log = (more) => fs.appendFileSync(file('calls.jsonl'), `${JSON.stringify({ name, args, pid: process.pid, cwd: process.cwd(), pwd: process.env.PWD, path: process.env.PATH, tty: !!process.stdout.isTTY, ...more })}\n`)
@@ -75,6 +75,14 @@ const roles = {
       // Recorded from a profile that had not been set up yet.
       if (mode === 'first-run') { print("Let's get started.", 'Choose the text style that looks best with your terminal', 'To change this later, run /theme', '❯ ✔ Dark mode'); return when('go', session) }
       if (mode === 'trust') { print('Trust this folder?', ' ❯ No, exit', '   Yes, I trust this folder'); return when('go', session) }
+      // Recorded in Orca, in a repository that is not on GitHub.
+      if (mode === 'upload') {
+        print('Upload this repository to Anthropic?', process.cwd(), "This cloud session isn't starting from GitHub, so Claude Code would upload your local repository instead, including")
+        print('unpushed commits and uncommitted changes to tracked files.', "❯ No, don't start the session", "  Yes, upload it and don't ask again for this repository", 'enter to confirm · esc to cancel')
+        const yes = when('go', () => { clearInterval(no); session() })
+        const no = when('no', () => { clearInterval(yes); fail(setting.says, setting.code) })
+        return
+      }
       return session()
     }
     const denied = args[args.indexOf('--disallowedTools') + 1].split(',')

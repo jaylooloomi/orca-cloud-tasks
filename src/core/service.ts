@@ -96,7 +96,8 @@ const NOT_SENT: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'unsafe_path',
   'launch_failed',
   'launcher_silent',
-  'codex_refused'
+  'codex_refused',
+  'claude_not_started'
 ])
 
 /** The finished turn before it stays as it was. */
@@ -274,7 +275,8 @@ export class TaskService {
       const cur = current()
       if (!cur) return undefined
       const patch = { ...seen.patch, ...(seen.patch?.lastReply !== undefined ? { replyTurn: cur.turns } : {}) }
-      const last = cur.evidence.at(-1)?.code
+      const reason = cur.evidence.at(-1)
+      const last = reason?.code
       if (seen.aside || (seen.status !== cur.status && !canTransition(cur.status, seen.status, seen.code))) {
         const facts = whateverTheStatus(patch)
         if (!differs(cur, facts)) return undefined
@@ -287,7 +289,9 @@ export class TaskService {
         this.deps.store.put(next)
         return { next, news: true }
       }
-      const sameReason = last === seen.code
+      // One question can follow another: what is shown is the one that waits now.
+      const asksElse = seen.status === 'needs_input' && seen.detail !== undefined && presentable(seen).detail !== reason?.detail
+      const sameReason = last === seen.code && !asksElse
       if (sameReason && !differs(cur, patch)) return undefined
       const next = { ...(sameReason ? cur : withReason(cur, cur.status, seen, this.now())), ...patch }
       this.deps.store.put(next)

@@ -413,6 +413,44 @@ describe('claude', () => {
     await s.reach(id, 'running')
   })
 
+  it('needs the person at once when it asks whether it may upload the repository, and goes on after a Yes', async () => {
+    const s = await setup()
+    s.w.set('claude', { mode: 'upload' })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'needs_input')
+    assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail, s.notices], ['terminal_asks', 'Upload this repository to Anthropic?', ['terminal_asks']])
+    s.w.signal('go')
+    await s.reach(id, 'running')
+  })
+
+  for (const code of [0, 1]) for (const seenBefore of [true, false]) {
+    it(`has failed, and nothing was sent, after the answer No (exit ${code}, ${seenBefore ? 'the question was seen' : 'answered at once'})`, async () => {
+      const s = await setup()
+      s.w.set('claude', { mode: 'upload', code, says: 'Nothing was uploaded and no cloud session was started.' })
+      if (!seenBefore) s.w.signal('no')
+      const id = await s.send('claude', 'x')
+      if (seenBefore) await s.reach(id, 'needs_input')
+      s.w.signal('no')
+      await until(() => s.terminals.opened[0]!.child!.exitCode !== null, 'the exit')
+      s.clock.ahead += 6000
+      await s.reach(id, 'failed')
+      assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail], ['claude_not_started', 'Nothing was uploaded and no cloud session was started.'])
+      assert.deepEqual([s.w.calls().length, s.task(id).cloudId], [1, undefined])
+    })
+  }
+
+  it('is unknown after that question when the CLI does not say what it did', async () => {
+    const s = await setup()
+    s.w.set('claude', { mode: 'upload', code: 1, says: 'Error: aborted' })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'needs_input')
+    s.w.signal('no')
+    await until(() => s.terminals.opened[0]!.child!.exitCode !== null, 'the exit')
+    s.clock.ahead += 6000
+    await s.reach(id, 'unknown')
+    assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail], ['cli_no_session', 'Error: aborted'])
+  })
+
   it('is unknown when the CLI ended without a session, with its last words', async () => {
     const s = await setup()
     s.w.set('claude', { mode: 'no-session' })

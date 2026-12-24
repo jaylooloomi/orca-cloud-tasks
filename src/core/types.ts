@@ -50,6 +50,7 @@ export const REASONS = [
   'codex_ended_early',
   'codex_other_task',
   // Claude
+  'claude_not_started',
   'claude_created',
   'claude_working',
   'claude_question',

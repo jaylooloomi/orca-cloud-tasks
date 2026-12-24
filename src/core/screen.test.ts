@@ -2,7 +2,7 @@
 // and folders were replaced and long rules shortened (docs/verification-log.md).
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { agyAsks, agyQuestion, agyReply, agyResumeId, asksPerson, atEnd, claudeCodeNote, claudeSession, ENDED, lastWords, STARTS } from './screen'
+import { agyAsks, agyQuestion, agyReply, agyResumeId, asksPerson, atEnd, claudeCodeNote, claudeSession, claudeStartedNothing, ENDED, lastWords, STARTS } from './screen'
 
 const SHELL = 'PS C:\\work> node "C:/Users/<user>/.orca-cloud-tasks/runs/t-1/run.cjs"'
 const RULE = '─'.repeat(60)
@@ -71,6 +71,93 @@ describe('prompts for the person', () => {
 
   it('are not found in ordinary output', () => {
     assert.equal(asksPerson([SHELL, 'Windows PowerShell', 'Created cloud session: log in page fix', ''], 'do it'), undefined)
+  })
+})
+
+describe('a menu at the end of the screen', () => {
+  const START = [SHELL, STARTS]
+  // Recorded in Orca by the coordinator, in a Git repository that is not on GitHub.
+  const ABOUT = [
+    'Upload this repository to Anthropic?',
+    'D:\\work\\project',
+    "This cloud session isn't starting from GitHub, so Claude Code would upload your local repository instead, including",
+    'unpushed commits and uncommitted changes to tracked files.'
+  ]
+  const KEYS = 'enter to confirm · esc to cancel'
+  const UPLOAD = [...ABOUT, "❯ No, don't start the session", "  Yes, upload it and don't ask again for this repository", KEYS]
+  const cut = (rows: readonly string[], width: number): string[] => rows.flatMap((row) => row.match(new RegExp(`.{1,${width}}`, 'g')) ?? [])
+
+  it('waits for the person, who is shown what it asks', () => {
+    assert.equal(asksPerson([...START, ...UPLOAD], 'do it'), ABOUT[0])
+    assert.equal(asksPerson([...START, ...ABOUT, "  No, don't start the session", "❯ Yes, upload it and don't ask again for this repository", KEYS, ''], 'do it'), ABOUT[0], 'the other option is marked')
+    for (const width of [40, 60, 100]) assert.equal(asksPerson(cut([...START, ...UPLOAD], width), 'do it'), ABOUT[0], `${width} columns`)
+    assert.equal(asksPerson(cut([...START, ...UPLOAD], 28), 'do it'), 'Upload this repository to An', 'its row was cut')
+  })
+
+  it('does so also when nobody has seen that question before', () => {
+    const TITLE = 'Pick an environment for this session'
+    for (const keys of ['enter to confirm', 'esc to cancel', 'Enter to select · ↑/↓ to navigate · Esc to go back', 'Press Enter to continue or Esc to exit', '↑/↓ Navigate · enter Select · esc Skip', '(esc to cancel)']) {
+      for (const pad of ['', ' ', '   ']) {
+        const menu = [TITLE, '  Default', '❯ Other', '  None', keys].map((row) => pad + row)
+        assert.equal(asksPerson([...START, 'Checking the repository...', ...menu], 'do it'), TITLE, keys)
+      }
+    }
+    assert.equal(asksPerson([...START, 'Is this right?', 'All files are sent.', '❯ Yes', '  No', KEYS], 'do it'), 'Is this right?', 'the question, not what is said about it')
+    assert.equal(asksPerson([...START, 'Is this right?', '❯ Yes', KEYS, TITLE, '❯ Default', KEYS], 'do it'), TITLE, 'not the question before it')
+    assert.equal(asksPerson([...START, '❯ Yes', '  No', KEYS], 'do it'), '❯ Yes', 'it says nothing else')
+    assert.equal(asksPerson([...START, TITLE, '❯ Default', '  Other', 'enter to select · esc', ' to cancel'], 'do it'), TITLE, 'the row with its keys was cut')
+  })
+
+  it('is not one that has been answered, or something else', () => {
+    for (const [what, rows] of Object.entries({
+      'it goes on': [...UPLOAD, 'Uploading the repository…'],
+      'it goes on, and can be stopped': [...UPLOAD.slice(0, -1), 'Uploading the repository… (esc to cancel)'],
+      'it goes on under its keys': [...UPLOAD, 'Uploading the repository… (esc to cancel)'],
+      'nothing is marked': [...ABOUT, KEYS],
+      'no keys': ['Pick one', '❯ Default', '  Other'],
+      'keys in a sentence': ['❯ Default', 'Now press enter to confirm what you have chosen before.']
+    })) assert.equal(asksPerson([...START, ...rows], 'do it'), undefined, what)
+    assert.equal(asksPerson(["❯ /bin/sh -c 'cd \"$1\" && exec node run.cjs' sh '/home/<user>/runs/t-1'", STARTS, 'esc to cancel'], 'do it'), undefined, 'the prompt of a shell')
+    assert.equal(asksPerson([...START, '> do it', 'enter to send · esc to cancel'], 'do it'), undefined, 'what the person has asked')
+    assert.equal(asksPerson([...START, '> and a test for it', 'esc to cancel'], 'do it'), undefined, 'what the person has asked after that, with the key that stops the work')
+  })
+
+  it('is not one in the person\'s own text, which the screen repeats', () => {
+    const asked = ['Add a test for this screen:', ...UPLOAD].join('\n')
+    for (const width of [60, 200]) {
+      const rows = cut(asked.split('\n'), width).map((row, i) => (i === 0 ? `> ${row}` : `  ${row}`))
+      assert.equal(asksPerson([...START, ...rows], asked), undefined, `${width} columns`)
+      assert.equal(asksPerson([...START, ...rows, 'Pick one', '❯ Yes', KEYS], asked), 'Pick one', 'a real one under it')
+    }
+    assert.equal(asksPerson([...START, 'Pick one', '❯ No', '  Yes', KEYS], `Now confirm: No. ${KEYS}`), 'Pick one', 'the text has some of the same words')
+  })
+})
+
+describe('a Claude CLI that has started nothing', () => {
+  // From the program of 2.1.357: the answer No, and a terminal in which it cannot ask. How it prints them was not seen.
+  const NO = 'Nothing was uploaded and no cloud session was started.'
+  const CANNOT = "Nothing was uploaded and no cloud session was started: Claude Code can't ask here whether to upload your repository. Run this command in an interactive terminal and answer Yes."
+  const said = (rows: readonly string[], own = 'do it') => claudeStartedNothing(atEnd([SHELL, STARTS, ...rows, ENDED, 'PS C:\\work>']), own)
+
+  it('says so itself', () => {
+    for (const text of [NO, CANNOT]) {
+      assert.equal(said([text]), text)
+      assert.equal(said(['❯ No, don\'t start the session', 'enter to confirm · esc to cancel', `Error: ${text}`, '']), `Error: ${text}`)
+      for (const width of [30, 53, 80]) assert.equal(said(text.match(new RegExp(`.{1,${width}}`, 'g'))!)?.replace(/\s/g, ''), text.replace(/\s/g, ''), `${width} columns`)
+    }
+  })
+
+  it('is known by these words only, and only as its own', () => {
+    for (const rows of [
+      ['Error: no network'],
+      ['Nothing was uploaded.'],
+      [`Created cloud session: ${NO}`],
+      [NO, 'View: https://claude.ai/code/session_EXAMPLE1'],
+      [NO, 'Resume with: claude --teleport session_EXAMPLE1']
+    ]) assert.equal(said(rows), undefined, rows.join(' / '))
+    assert.equal(said([NO], `fix the message "${NO}"`), undefined, 'the words of the task')
+    assert.equal(claudeStartedNothing([SHELL, NO, STARTS], 'do it'), undefined, 'from before its start')
+    assert.equal(claudeStartedNothing(atEnd([SHELL, STARTS, NO]), 'do it'), undefined, 'it has not ended')
   })
 })
 
@@ -151,6 +238,13 @@ describe('Antigravity', () => {
     const answer = [...HEADER, ...ASKED, '  Accept the terms of service on that page.', ...BOX]
     assert.equal(agyAsks(answer, PROMPT, { begun: true, resumed: false }), undefined, 'words of an answer')
     assert.equal(agyAsks([...signIn, ...BOX], PROMPT, { begun: false, resumed: false }), 'Please sign in to continue', 'no answer can be there yet')
+  })
+
+  it('waits with a menu that nobody has seen before only until it has begun: later the person can open one', () => {
+    const menu = [...HEADER, 'Pick a project', '> 1. Default', '  2. Other', '↑/↓ Navigate · enter Select · esc Skip', 'esc to cancel                 remote · CLI Project (<host>)']
+    assert.equal(agyAsks(menu, PROMPT, { begun: false, resumed: false }), 'Pick a project')
+    for (const how of [{ begun: false, resumed: true }, { begun: true, resumed: false }]) assert.equal(agyAsks(menu, PROMPT, how), undefined)
+    for (const rows of [WORKING, FINISHED, [...HEADER, ...ASKED, 'esc to cancel']]) assert.equal(agyAsks(rows, PROMPT, { begun: false, resumed: false }), undefined, 'its usual screen')
   })
 
   for (const how of [{ begun: false, resumed: true }, { begun: true, resumed: true }, { begun: true, resumed: false }]) {

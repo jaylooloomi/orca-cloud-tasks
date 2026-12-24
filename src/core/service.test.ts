@@ -370,6 +370,21 @@ describe('observing', () => {
     assert.deepEqual(notified, [`${t.id} needs_input`, `${t.id} done`])
   })
 
+  it('shows the question that waits now when another one follows, and does not call the person twice', async () => {
+    const { service, add, claude, notified } = await build()
+    const t = await add('a')
+    await service.confirm(t.id)
+    const ask = async (detail?: string): Promise<string[]> => {
+      claude.seen = { status: 'needs_input', code: 'terminal_asks', detail }
+      await service.observe(t.id)
+      return service.get(t.id)!.evidence.filter((e) => e.code === 'terminal_asks').map((e) => e.detail!)
+    }
+    assert.deepEqual(await ask('Trust this folder?'), ['Trust this folder?'])
+    assert.deepEqual(await ask('Trust this folder?'), ['Trust this folder?'])
+    for (const detail of ['Upload person@example.com?', 'Upload person@example.com?', undefined]) assert.deepEqual(await ask(detail), ['Trust this folder?', 'Upload <e-mail>?'])
+    assert.deepEqual(notified, [`${t.id} needs_input`])
+  })
+
   it('notifies when a task that was unknown already needs somebody to look', async () => {
     const { service, add, claude, notified } = await build()
     const t = await add('a')

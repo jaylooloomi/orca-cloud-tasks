@@ -98,6 +98,10 @@ const REASON: Record<ReasonCode, Both> = {
     '本機的 Codex 指令結束了，但沒有回報本輪完成。雲端任務可能已建立，也可能仍在執行，沒有自動重送。再次送出前，請先到 Codex 確認。'
   ],
   codex_other_task: ['Codex answered for a different cloud task than this one.', 'Codex 回覆的是另一個雲端任務。'],
+  claude_not_started: [
+    'Claude Code uploaded nothing and started no cloud session. Nothing was sent. It uploads a repository only after you have answered Yes in its terminal.',
+    'Claude Code 沒有上傳任何內容，也沒有建立雲端工作階段，任務沒有送出。你在終端機回答「Yes」之後，它才會上傳儲存庫。'
+  ],
   claude_created: ['The cloud session was created and is checked from time to time.', '雲端工作階段已建立，會定時檢查進度。'],
   claude_working: ['Claude was still working at the last check.', '上次檢查時 Claude 仍在執行。'],
   claude_question: ['Claude waits for your answer. Give it in the browser.', 'Claude 正在等你回答，請在瀏覽器回覆。'],
