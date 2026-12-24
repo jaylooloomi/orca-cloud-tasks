@@ -1,14 +1,14 @@
 # 獨立審查的發現與修正
 
-發版前有三次獨立審查，由沒有參與開發的審查者進行。第二、三次審查的每一項，都由第二位審查者重新核對。這裡列出全部項目、修正的 commit 和證明修正的測試。每項修正都先有會失敗的測試，例外寫在[紀錄](verification-log.md)的「失誤」一節。
+發版前有六次獨立審查和一次驗收，由沒有參與開發的人進行。第二、三、五、六次審查的每一項，都由第二位審查者重新核對。這裡列出全部項目（審查 125 項、驗收 11 項）、修正的 commit 和證明修正的測試。改變程式行為的修正都先有會失敗的測試，例外寫在[紀錄](verification-log.md)的「失誤」一節。寫這份文件時，對 `0e883ad` 之後的程式修正的審查還在進行。
 
-「修正」欄寫「文件」的項目沒有改程式，說明欄寫明原因或文件的位置。測試執行方式見 [VERIFICATION.md](VERIFICATION.md)。
+「修正」欄寫「文件」的項目沒有改程式，說明欄寫明原因或文件的位置。寫「不修改」的，是協調者決定維持現狀的項目，說明欄是理由。測試執行方式見 [VERIFICATION.md](VERIFICATION.md)。
 
 ## 第一次審查（對象 `8a36e53`，10 項）
 
 | 編號 | 程度 | 問題 | 修正 | 測試（名稱照原文）或說明 |
 |---|---|---|---|---|
-| 1 | 高 | 沒有實機證據就把 Claude 與 Antigravity 顯示為 `done` | `991956e` | 「is never done, whatever the CLI reports, and never left running or waiting after its end」<br>「passes for Claude, with the end that the session itself reports」<br>Antigravity 不再有 `done`；Claude 的實機證據見紀錄，目前的程式尚待實機測試 |
+| 1 | 高 | 沒有實機證據就把 Claude 與 Antigravity 顯示為 `done` | `991956e` | 「is never done, whatever the CLI reports, and never left running or waiting after its end」<br>「passes for Claude, with the end that the session itself reports」<br>Antigravity 不再有 `done`；Claude 的實機證據見紀錄（在 Orca 裡，`d0ef3ab`） |
 | 2 | 中 | PowerShell 也把彎引號當成引號 | `170966c` | 「is refused for a path that a shell would still interpret」 |
 | 3 | 中 | cmd.exe 終端機會執行專案裡的 `node.cmd` | `170966c`、`b4b738b` | 「works in cmd.exe, and runs nothing that lies in the project」<br>「works in PowerShell 5.1 with a "node" that looks for the real one through cmd.exe」 |
 | 4 | 低 | verify 的 Orca 檢查可能啟動真正的 CLI | `12a6ca8` | 「lets no step of Orca start a CLI that is installed: each gets an empty folder, which is gone afterwards」 |
@@ -100,11 +100,11 @@
 | evidence/N2 | 低 | 沒有回答就結束的一輪，被檢查 24 次 | `b228a4e` | 「is looked at once more, then the person is told, and nothing more is spent」 |
 | evidence/N3 | 低 | 一般回答的開頭像錯誤訊息，就被當成錯誤，而且不保留文字 | `b228a4e` | 「is not what an answer about such errors means」<br>「is not what a long text means that begins with an error」 |
 | evidence/N4 | 低 | 檢查發現又在執行，仍顯示本輪已結束 | `9a15f82` | 「takes back that a turn has ended when a check sees that its session went on, also when no other check comes」<br>「lets a finished turn become unknown only when its session was read and has gone on」 |
-| evidence/N5 | 低 | 切換對話的瞬間，存下另一段對話的回覆 | `cda4059` | 「shows no answer of another conversation that is on the screen before the status says so」<br>「shows no answer either that comes while the screen is read」 |
+| evidence/N5 | 低 | 切換對話的瞬間，存下另一段對話的回覆 | `cda4059` | 「shows no answer of another conversation that is on the screen before the status says so」<br>「shows no answer either that comes while the screen is read」<br>剩下的情況見第五次審查 |
 | evidence/N6 | 低 | 子 agent 還在執行，就顯示「Antigravity 已停下來」並釋出名額 | 文件 | 沒有修正：從未在實機看過這些資料，無法確認格式。寫在 README「已知限制」 |
 | evidence/N7 | 低 | 睡眠超過一小時後，執行中的任務變成沒有消息 | `9a15f82`、`cda4059` | 「still works after the computer slept for two hours, and the next one waits」 |
 | evidence，被忽略的第 1 項 | 中 | 最後的回答被截短時，永遠不算結束 | `b228a4e` | 「is the answer when the end of the turn follows it, because a tool call would have its output there」<br>「has finished also when its answer is so long that the page shows only the start」 |
-| evidence，被忽略的第 2 項 | 低至中 | 重新開啟後，畫面上的舊回答被當成新的詢問 | `cda4059` | 「does not take an old answer on its screen for a prompt」 |
+| evidence，被忽略的第 2 項 | 低至中 | 重新開啟後，畫面上的舊回答被當成新的詢問 | `cda4059` | 「does not take an old answer on its screen for a prompt」<br>剩下的情況見第五次審查 |
 | lifecycle/N-1 | 中 | 剛寫入後的瞬間讀不到，仍顯示「還沒有任務」 | `9a15f82` | 「nor one that it could read for a moment only, when our own key was written」 |
 | lifecycle/N-2 | 中 | 移除任務時，可能強制結束不相關的程式 | `b4b738b` | 「ends no program by its number: after a restart of the computer that can be any program」<br>「is ended when it is removed before it has reached the cloud, and only then (started by a shell)」 |
 | lifecycle/N-3 | 低 | 回答登入問題後沒有新消息，永遠停在「需要你處理」 | `cda4059` | 「gives it back when the person has signed in and sends nothing」<br>「claude: does not need the person for ever when its prompt is gone and nothing comes after it」 |
@@ -114,13 +114,77 @@
 | lifecycle/N-7 | 低 | 修改過的草稿被舊草稿取代 | `9a15f82` | 「but not when the text, the service or the workspace is another one by now」 |
 | lifecycle/N-8 | 低 | 過時卡片上的「捨棄」移除執行中的任務，沒有警告 | `9a15f82` | 「needs the warning for every task that may still run, also when the panel did not know that yet」<br>「removes a task that may still run only when the person was warned」 |
 | lifecycle，被忽略的第 1 項 | 中 | 早已送出的任務變成「失敗，沒有送出任何內容」 | `cda4059` | 「has not failed when the CLI is not found: it was sent long ago」<br>「has not failed when the CLI does not start: it was sent long ago」 |
-| lifecycle，被忽略的第 2 項 | 低 | 設定檔被鎖住的瞬間，仍可能使用額度或刪除檔案 | `9a15f82` | 「uses no quota and deletes nothing because of wrong answers about the settings, as while their file is locked」<br>「starts a waiting one only when the settings say the same twice」 |
-| lifecycle，被忽略的第 3 項 | 低 | 被拒絕的續問文字被刪除 | `be1a229` | 「keeps the text of a follow-up that was refused, also when another window has sent one」 |
+| lifecycle，被忽略的第 2 項 | 低 | 設定檔被鎖住的瞬間，仍可能使用額度或刪除檔案 | `9a15f82`、`ae9b6b6` | 「deletes, checks and sends nothing, however long that lasts, and goes on by the settings after it」<br>「starts a waiting one only while the settings are certain」<br>第一次的修正不夠，見第四次審查的 P1 |
+| lifecycle，被忽略的第 3 項 | 低 | 被拒絕的續問文字被刪除 | `be1a229` | 「keeps the text of a follow-up that was refused, also when another window has sent one」<br>剩下的情況見第五次審查 |
 | security/CMD-1 | 低 | 存下殼層的提示字元（含使用者與電腦名稱），而真正的錯誤遺失 | `b4b738b` | 「the last words of a CLI are what it wrote itself, whatever the shell looks like」<br>「keeps no private things from the screen, and never the prompt of the shell, which names person and computer」 |
 | security/CMD-2 | 低 | Codex 啟動時沒有檢查路徑中的特殊字元 | `b4b738b` | 「codex: is refused at once, with the reason, before anything is sent」 |
-| security/CMD-3 | 低 | PATH 有相對路徑時，macOS 與 Linux 仍會執行專案裡的 `node` | `b4b738b`、`f3f16e2` | 「gives the CLI no PATH that leads into the project, where it would find a "node" or a "git"」<br>「never starts a program that lies in the project folder」 |
+| security/CMD-3 | 低 | PATH 有相對路徑時，macOS 與 Linux 仍會執行專案裡的 `node` | `b4b738b`、`f3f16e2` | 「gives the CLI no PATH that leads into the project, where it would find a "node" or a "git"」<br>「never starts a program that lies in the project folder」<br>剩下的情況見第五次審查 |
 | security，被忽略的第 1 項 | 中 | 檢查 Node 時，拒絕其實可以執行的任務 | `cda4059` | 「claude: a terminal opens also when the plugin finds no Node.js, because its PATH can be another one」 |
 | 未驗證清單 | — | 存檔失敗後重試的兩個防護沒有測試 | `9a15f82` | 「the late result of a start is not written over a newer turn, a newer status or a removal」 |
+
+## 第四次審查（對象 `be1a229`，並對照之後的版本，4 項）
+
+| 編號 | 程度 | 問題 | 修正 | 測試（名稱照原文）或說明 |
+|---|---|---|---|---|
+| P1 | 必修 | 設定檔被鎖住超過 2 秒時，預設值被當成使用者的設定，因此可能刪除檔案或使用額度 | `ae9b6b6`、`f6a0b16` | 「deletes, checks and sends nothing, however long that lasts, and goes on by the settings after it」<br>「goes by the defaults when they are what the person wants, also when it did not run when they were set」<br>「are the defaults when the person went back to them」<br>做法的依據見紀錄，事實 S |
+| P2 | 必修 | 移除啟動中的 Codex 任務時，程式還沒有結束就記錄為已停止 | `04558de` | 「is ended when it is removed also when taskkill fails, and only then recorded as stopped」<br>「is ended when it is removed also when there is no taskkill, and only then recorded as stopped」<br>「are kept after a CLI could not be ended, also when its launcher is gone, until the computer was started again」 |
+| P3 | 必修 | 任務紀錄中的路徑受損，或資料夾被換成連結時，可能讀寫到別處 | `5b8e193` | 「is used only when it has the name of a run of this task and lies where all of them are」<br>「is not used when a link stands in its place, or in the place of the one with all of them」<br>「is the same one when Windows writes its path in another way」<br>「codex: is kept and shown as unknown, and that folder is not used」 |
+| P4 | 必修 | 從未讀到設定時，仍可能發出使用者已關閉的通知 | `c6a71cc` | 「shows no notice about a task before it has read them once, and then by what it read last (off)」<br>「shows no notice about a task before it has read them once, and then by what it read last (on)」<br>其餘見驗收的 F3 |
+
+## 第五次審查（對象 `6b22226` 到 `1d7cbe4` 的修正，13 項）
+
+| 編號 | 程度 | 問題 | 修正 | 測試（名稱照原文）或說明 |
+|---|---|---|---|---|
+| process，被忽略的第 1 項 | 低 | PATH 有相對項目時，PowerShell 會執行專案裡的 `Set-Location.cmd` | `6065e60` | 「works in PowerShell 5.1, and runs nothing that lies in the project」<br>「works in cmd.exe, and runs nothing that lies in the project」<br>「works in Git Bash, and runs nothing that lies in the project」 |
+| process/F1 | 低 | 無法建立執行資料夾時，顯示「無法確定是否已送出」，而且不能再續問 | `55faa1c` | 「codex: a new task has failed, because nothing was sent」<br>「codex: a follow-up was not sent either, and the next one is」 |
+| states/1 | 低 | 一輪已結束後，讀不到的手動檢查會重新開始自動檢查 | `c269739` | 「whose turn ended without an answer is not checked again by itself because a check by hand could not read it」<br>「whose turn ended with a limit is not checked again by itself because a check by hand could not read it」 |
+| states/2 | 低 | 沒有輸入框時，畫面上的舊回答被當成詢問 | `a30f982` | 「asks for nothing with the words of its conversation, with or without its input box ({"begun":true,"resumed":false})」<br>「does not need the person for the words of its answer while a menu is in the place of the input box」 |
+| states/3 | 低 | 過時卡片上的「捨棄」會移除已結束的任務 | `952e50f` | 「discards only what is still a draft, because the person is asked nothing then」<br>「discards a draft, and no task that was one when the panel was drawn」 |
+| state，有爭議的一項 | 低 | 被拒絕的續問文字，仍可能因為更新的順序而消失 | `56348e5` | 「keeps that text also when the list shows the turn of the other window before the refusal comes」 |
+| state，被忽略的一項 | 低 | 沒有認出 Claude 的兩種錯誤訊息 | `d0ef3ab` | 「is unknown, and keeps the text: Your organization is out of usage credits.」<br>「is unknown, and keeps the text: Opus is experiencing high load, please use /」<br>「is not what an answer about such errors means」<br>查程式時另外找到兩種，一併補上 |
+| process，被忽略的第 2 項 | 低 | 一項測試以已結束程式的編號執行 `taskkill` | `bc164fc` | 「goes on when the worker is killed, and a new worker finds the result」<br>只改測試：趁那個程式仍在執行時使用它的編號 |
+| process，被忽略的第 3 項 | 低 | 啟動 Codex 之前，沒有先看任務是否已被移除 | `04558de` | 「starts no CLI whose task was removed a moment ago」 |
+| process/F2 | 低 | asdf、mise 或 nodenv 只在專案中指定 Node 版本時，任務無法啟動 | `e5e6e18` | 寫在 README「已知限制」。逾時的訊息現在會提示原因 |
+| process/F3 | 低 | 在 macOS 和 Linux 上以 Volta 安裝的 Claude，會改用專案自己的版本 | 文件 | 依協調者決定只寫入文件：README「已知限制」 |
+| process/F4 | 低（不確定） | 家目錄本身是 Git 儲存庫時，Codex 可能使用它 | 文件 | 依協調者決定只寫入文件：README「已知限制」 |
+| evidence/N5 剩下的部分 | 低 | 停下來後的 12 秒內切換對話，會存下另一段對話的回答 | 文件 | 依協調者決定只寫入文件：README「已知限制」 |
+
+## 第六次審查（對象 `3b6d793` 到 `0e883ad` 的修正，7 項）
+
+| 編號 | 程度 | 問題 | 修正 | 測試（名稱照原文）或說明 |
+|---|---|---|---|---|
+| process-files/P2-1 | 低 | Windows 不允許啟動 `taskkill` 時，啟動器中斷，Codex 繼續執行，檔案卻被刪除 | `1233c27` | 「is ended when it is removed also when taskkill may not be started, and only then recorded as stopped」<br>「is not recorded as stopped while nothing ends it, and keeps its files until it has ended (taskkill: denied)」 |
+| process-files/P3-1 | 低 | 家目錄暫時沒有回應時，執行中的任務都變成狀態不明，並各發一則通知 | `11d376e` | 「codex: a task that runs stays as it is, nobody is called, and it goes on afterwards」<br>「a task that is just starting is not given up」<br>「is neither taken for a wrong one nor used while nobody can tell what is there」 |
+| process-files，被忽略的第 1 項 | 低 | 家目錄暫時沒有回應時，誤以為檔案已經刪除 | `11d376e` | 「a removed task is remembered until its files have been deleted」 |
+| process-files/R7-1-A | 低 | 在 PowerShell 的受限語言模式中，仍可能執行專案裡的 `node.exe` | 文件 | 依協調者決定只寫入文件：README「已知限制」 |
+| settings-panel/G1 | 低 | 設定檔遺失後，使用者重新設定的值可能仍被當成讀不到 | `f6a0b16` | 「were read when one of them is not the default, also when the mark was lost and the news of it never came」<br>「reads at once what the person sets, so that it still counts after a restart」<br>提示改為「變更任一項設定，之後可以改回來」 |
+| settings-panel/G2 | 低 | 資料夾暫時不能用，會使已結束的 Claude 任務重新開始自動檢查 | `5213ca6` | 「whose turn ended without an answer is still known as that after its folder could not be used for a while, and is not checked again」<br>「with automatic checks turned off is still known as that after its folder could not be used for a while, and is not checked again」<br>「keeps what is known of a turn that has ended, or that is not looked at again by itself」 |
+| settings-panel/G3 | 低 | 專案和執行資料夾同時不存在時，Claude 任務顯示「無法確定是否已送出」 | `b80bdf6` | 「claude: has failed also when something else is wrong as well」<br>「codex: has failed also when something else is wrong as well」 |
+
+## 驗收（對象 `13cc7d7`，11 項）
+
+| 編號 | 程度 | 問題 | 修正 | 測試（名稱照原文）或說明 |
+|---|---|---|---|---|
+| F1 | 高 | 遠端沒有版本標籤，所以依 README 安裝會取得 `main` 的內容 | 合併後 | 由協調者在合併後建立標籤，不在這個 PR 處理 |
+| F2 | 中 | `~/.orca-cloud-tasks` 本身是連結時，檔案會寫到連結指向的地方 | `7a30d56` | 「works behind it, and changes there only what the plugin has named」<br>維持可用，理由見下方。README「隱私與儲存的資料」有說明 |
+| F3 | 中 | 曾經讀到設定後，即使現在讀不到，仍依先前的值發通知 | `f6a0b16` | 「shows no notice by what it read before once the person has turned them off and it cannot read that」<br>「that were read before do not say what the person wants once something was set that cannot be read」<br>設定變更後讀不到新的值時，不再發通知。沒有變更時沿用讀到的值，這是協調者定的規則 |
+| F4 | 中 | README 的權限說明與 Orca 的核准畫面不符 | 文件 | README「安裝」的權限表並列 Orca 的說明和實際用途 |
+| F5 | 低 | 外掛的名稱沒有標示非官方 | 不修改 | 清單的說明和 README 的標題都已寫明 |
+| F6 | 低 | 發布的內容包含測試與文件 | 不修改 | 其中沒有機密，也方便別人驗證 |
+| F7 | 低 | 啟動器只把 `EBUSY` 當成仍有程式在執行 | 不修改 | Windows 對使用中的檔案回報 `EBUSY`（紀錄，事實 Y）。`EPERM` 和 `EACCES` 是權限問題，若也當成仍在執行，啟動器可能永遠不結束 |
+| F8 | 低 | 讀不到設定時，Claude 任務的狀態仍依預設值決定 | 不修改 | 只影響顯示。送出、檢查和刪除都已擋下 |
+| F9 | 低 | 讀不到設定時，仍可以建立草稿 | 不修改 | 只影響草稿。送出、檢查和刪除都已擋下 |
+| F10 | 低 | 有項目略過時，verify 的結束碼仍是 0；macOS 和 Linux 的 CI 不執行 Windows 專用的測試 | 不修改 | 發版以本機 Windows 的完整 verify 加上 CI 的三個系統為準 |
+| F11 | 低 | CHANGELOG 對 Antigravity 狀態的說法與程式不同 | 文件 | CHANGELOG 改為「狀態不明」，並說明已停下來、請開啟終端機確認 |
+
+**F2 的決定：`~/.orca-cloud-tasks` 本身可以是連結。** 使用者可能刻意把它移到別的磁碟。而且這個位置來自家目錄，不是來自任務紀錄，所以受損的紀錄無法改變它。外掛在其中只動自己命名的項目，旁邊的檔案不受影響。`runs` 或其中的執行資料夾被換成連結時，仍然拒絕使用（P3）。
+
+## 在真正的 Orca 裡發現的問題（由協調者測試）
+
+| 版本 | 程度 | 問題 | 修正 | 測試（名稱照原文）或說明 |
+|---|---|---|---|---|
+| `d0ef3ab` | 中 | Claude 詢問是否上傳儲存庫時，任務顯示啟動中，之後變成狀態不明，沒有說明問題 | `4e3c6ae` | 「needs the person at once when it asks whether it may upload the repository, and goes on after a Yes」<br>「has failed, and nothing was sent, after the answer No (exit 0, the question was seen)」<br>「does so also when nobody has seen that question before」<br>「is not one in the person's own text, which the screen repeats」<br>協調者以 `7a30d56` 在 Orca 裡確認已修正 |
+| `3b6d793` | 低 | 工作區清單還在讀取時，選單是空的，看起來像故障 | `0e883ad` | 「says that the workspaces are being read, and offers another try when that failed」<br>讀取失敗時也會說明，並可以重試 |
 
 ## 開發者自己發現的問題
 
@@ -130,7 +194,7 @@
 | npm 安裝的 CLI 會用 PATH 再找一次 Node，仍可能找到專案裡的檔案（由 CI 發現） | `f3f16e2` | 「gives the CLI no PATH that leads into the project, where it would find a "node" or a "git"」 |
 | Codex 從專案啟動時，預設環境可能使用該專案的 GitHub 儲存庫，與確認畫面不符 | `b4b738b` | 「sends the text unchanged, from an empty folder and not from the project, and reports the answer」 |
 | CLI 啟動後的錯誤被記為「無法啟動」 | `b4b738b` | 「does not take an error after the start of the CLI for a CLI that did not start」 |
-| 任務紀錄中的路徑若指向別處，外掛會在那裡建立檔案 | `f3f16e2` | 「and writes nothing outside its own folder, wherever a stored path leads」 |
+| 任務紀錄中的路徑若指向別處，外掛會在那裡建立檔案 | `f3f16e2`、`5b8e193` | 「is used only when it has the name of a run of this task and lies where all of them are」 |
 | 路徑含有某些文字時，Node 24.13 的 `rmSync` 在 Windows 上會讓整個程序結束，或沒有刪除也不報錯 | `170966c` | 「are deleted whatever letters their path holds」 |
 | 已建立移除記號，但紀錄暫時刪不掉的任務，仍留在清單中 | `586ed67` | 「is done as soon as that is saved, also when what is left has to wait」 |
 | 清單已滿時仍會啟動任務，結果卻存不了 | `61d6aaf` | 「starts nothing whose result could not be stored」 |

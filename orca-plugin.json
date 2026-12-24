@@ -14,6 +14,13 @@
     "path": "images/cover.png",
     "alt": "Illustration: three task cards for Codex, Claude and Antigravity, marked Turn finished, Running and Needs you."
   },
+  "screenshots": [
+    {
+      "path": "images/panel.png",
+      "alt": "The panel in three steps: a Claude draft to confirm; a question from Claude and an Antigravity task that has stopped; two finished Codex turns.",
+      "caption": "The panel in Orca, in Traditional Chinese and with sample tasks. It is also available in English."
+    }
+  ],
   "engines": {
     "orca": ">=1.4.320"
   },
