@@ -275,14 +275,14 @@ export class TaskService {
       if (!cur) return undefined
       const patch = { ...seen.patch, ...(seen.patch?.lastReply !== undefined ? { replyTurn: cur.turns } : {}) }
       const last = cur.evidence.at(-1)?.code
+      if (seen.aside || (seen.status !== cur.status && !canTransition(cur.status, seen.status, seen.code))) {
+        const facts = whateverTheStatus(patch)
+        if (!differs(cur, facts)) return undefined
+        const next = { ...cur, ...facts }
+        this.deps.store.put(next)
+        return { next, news: false }
+      }
       if (seen.status !== cur.status) {
-        if (!canTransition(cur.status, seen.status, seen.code)) {
-          const facts = whateverTheStatus(patch)
-          if (!differs(cur, facts)) return undefined
-          const next = { ...cur, ...facts }
-          this.deps.store.put(next)
-          return { next, news: false }
-        }
         const next = transition(cur, seen.status, seen, this.now(), patch)
         this.deps.store.put(next)
         return { next, news: true }

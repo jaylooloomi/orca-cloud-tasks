@@ -26,6 +26,7 @@ const page = (...rows: string[]): string =>
 const FINISHED = page(`[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n  the answer\n`, `[turn ended ${at}]`)
 const WORKING = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls Bash ${at}]\n  {}`)
 const UNANSWERED = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls Bash ${at}]\n  {}`, `[tool output ${at}]\n  ok`, `[turn ended ${at}]`)
+const LIMITED = page(`[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n  Claude usage limit reached. Your limit will reset at 3pm\n`, `[turn ended ${at}]`)
 const ASKING = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls AskUserQuestion ${at}]\n  {"questions":[{"question":"red or blue?"}]}`)
 const MINUTE = 60_000
 
@@ -646,6 +647,38 @@ describe('claude', () => {
       assert.deepEqual([asked.length, last(s.task(id)).code, s.notices], [24, 'claude_no_answer', ['claude_no_answer']])
     })
   })
+
+  for (const [how, ending, code] of [['without an answer', UNANSWERED, 'claude_no_answer'], ['with a limit', LIMITED, 'claude_turn_error']] as const) {
+    it(`whose turn ended ${how} is not checked again by itself because a check by hand could not read it`, async () => {
+      const answers = [ending]
+      const asked: string[] = []
+      const s = await setup({ check: async (_cli, id) => (asked.push(id), answers[0] === 'broken' ? { kind: 'refused', why: 'a failed call', says: 'no access' } : { kind: 'transcript', text: answers[0]! }) })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 3)
+      const byItself = asked.length
+      const isOver = (byHand: number, what: string): void => {
+        assert.deepEqual([asked.length, s.task(id).status, last(s.task(id)).code, s.task(id).checks!.nextAt, s.notices], [byItself + byHand, 'unknown', code, undefined, [code]], what)
+      }
+      isOver(0, 'the end')
+
+      answers[0] = 'broken'
+      const { seen } = await s.service.check(id)
+      assert.deepEqual([seen?.code, seen?.detail], ['claude_unreadable', 'no access'], 'the person who asked is told')
+      await s.later(90 * MINUTE)
+      isOver(1, 'after a check that could not read it')
+      answers[0] = ending
+      await s.service.check(id)
+      await s.later(90 * MINUTE)
+      isOver(2, 'after one that could')
+
+      answers[0] = 'broken'
+      await s.service.check(id)
+      answers[0] = WORKING
+      await s.service.check(id)
+      assert.deepEqual([s.task(id).status, s.task(id).checks!.nextAt !== undefined], ['running', true], 'the person went on in the browser')
+    })
+  }
 
   it('has finished also when its answer is so long that the page shows only the start', async () => {
     const { asked, check } = scripted(page(`[message to Claude ${at}]\n  x\n`, `[Claude or its tool call ${at}, start only]\n  A long report`, `[turn ended ${at}]`))

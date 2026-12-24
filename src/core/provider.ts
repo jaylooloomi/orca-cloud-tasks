@@ -7,6 +7,8 @@ import type { ProviderId, TaskRecord, TaskStatus } from './types'
 export interface Observation extends Reason {
   status: TaskStatus
   patch?: Partial<TaskRecord>
+  /** An answer for the person who asked, and no more: what is known of the task says more, and stays. */
+  aside?: true
 }
 
 /**

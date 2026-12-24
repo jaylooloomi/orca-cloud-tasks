@@ -342,6 +342,18 @@ it('opens a conversation once when two windows ask for it at the same time', asy
 })
 
 describe('observing', () => {
+  it('tells the person what is only an answer to their press, and keeps what is known of the task', async () => {
+    const { service, add, claude, notified } = await build()
+    const t = await add('a')
+    await service.confirm(t.id)
+    claude.seen = { status: 'unknown', code: 'claude_no_answer' }
+    await service.observe(t.id)
+    claude.seen = { status: 'unknown', code: 'claude_unreadable', detail: 'no access', aside: true, patch: { checks: { count: 2, failures: 1, lastAt: 7 }, lastReply: 'not this' } }
+    assert.deepEqual((await service.check(t.id)).seen, { code: 'claude_unreadable', detail: 'no access' })
+    const now = service.get(t.id)!
+    assert.deepEqual([now.evidence.at(-1)!.code, now.checks, now.lastReply, notified.length], ['claude_no_answer', { count: 2, failures: 1, lastAt: 7 }, undefined, 1])
+  })
+
   it('notifies once for each status that needs attention', async () => {
     const { service, add, claude, notified } = await build()
     const t = await add('a')

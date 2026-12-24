@@ -146,6 +146,8 @@ export class ClaudeProvider implements Provider {
       const nextAt = over ? undefined : planned
       const patch = { ...seen.patch, checks: { ...reserved, failures, nextAt } }
       this.spent.set(task.id, patch.checks)
+      // That the turn has ended says more than that it cannot be read now, and it keeps the checks from starting again.
+      if (over && unread) return { ...seen, patch, aside: true }
       if (over || nextAt !== undefined) return { ...seen, patch }
       // Nobody looks again by itself. The person who asked is told what was seen, anybody else that it ends here.
       return { ...seen, status: 'unknown', ...(manual ? {} : { code: 'claude_checks_over' }), patch }
