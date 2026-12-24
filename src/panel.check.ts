@@ -43,16 +43,16 @@ const LIST = tasks(
   { id: 'unclear', provider: 'claude', status: 'unknown', turns: 1, prompt: 'Check the translations.', evidence: why('unknown', 'cli_no_session', 'Error: no network') }
 )
 
+const results = {
+  'workspace.list': { workspaces: [{ id: 'w1', kind: 'worktree', name: 'main', project: 'demo', path: '/work/demo', branch: 'main', hostId: 'local' }], truncated: false }
+}
+
 export default defineCheck({
-  empty: {},
-  emptyLight: { theme: 'light' },
-  tasks: { storage: LIST, settings: { codexEnvironment: 'env_example' } },
-  tasksLight: { storage: LIST, theme: 'light' },
-  wrongEnvironment: { storage: tasks({ id: 'draft', provider: 'codex', prompt: 'x' }), settings: { codexEnvironment: 'not an id' } },
-  allServicesOff: { settings: { codexEnabled: false, claudeEnabled: false, antigravityEnabled: false } },
-  oneWorkspace: {
-    results: {
-      'workspace.list': { workspaces: [{ id: 'w1', kind: 'worktree', name: 'main', project: 'demo', path: '/work/demo', branch: 'main', hostId: 'local' }], truncated: false }
-    }
-  }
+  empty: { results },
+  emptyLight: { results, theme: 'light' },
+  tasks: { results, storage: LIST, settings: { codexEnvironment: 'env_example' } },
+  tasksLight: { results, storage: LIST, theme: 'light' },
+  wrongEnvironment: { results, storage: tasks({ id: 'draft', provider: 'codex', prompt: 'x' }), settings: { codexEnvironment: 'not an id' } },
+  allServicesOff: { results, settings: { codexEnabled: false, claudeEnabled: false, antigravityEnabled: false } },
+  workspacesUnread: {}
 })

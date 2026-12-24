@@ -91,6 +91,7 @@ function closeFollowUp(tasks: TaskSummary[]): void {
 }
 
 async function loadPlaces(): Promise<void> {
+  set(places, { state: 'loading' })
   try {
     const { workspaces, focusedId, hidden } = await plugin.request('workspaces.list')
     set(places, { state: 'ready', value: { workspaces, hidden } })
@@ -241,12 +242,18 @@ function NewTask({ state }: { state: PanelState }) {
           options={offered.map((p) => ({ value: p, label: SERVICE_NAMES[p] }))}
           onChange={(value) => set(service, value as ProviderId)}
         />
-        {where.state === 'ready' && rows.length === 0 ? (
+        {where.state === 'failed' ? (
+          <Row gap="xs" align="center" wrap>
+            <Text size="sm" tone="warning">{t('placesFailed')}</Text>
+            <Button size="sm" onPress={loadPlaces}>{t('tryAgain')}</Button>
+          </Row>
+        ) : where.state === 'ready' && rows.length === 0 ? (
           <Text size="sm" tone="warning">{t('noWorkspaces')}</Text>
         ) : (
           <Select
             label={t('workspace')}
-            value={read(place) ?? undefined}
+            value={where.state === 'ready' ? (read(place) ?? undefined) : undefined}
+            placeholder={where.state === 'loading' ? t('loadingPlaces') : undefined}
             options={rows.slice(0, 500).map((w) => ({ value: w.id, label: w.name }))}
             disabled={where.state !== 'ready'}
             onChange={(value) => set(place, value)}

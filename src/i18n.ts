@@ -216,6 +216,8 @@ const UI = {
   newTask: ['New task', '新任務'],
   service: ['Service', '服務'],
   workspace: ['Workspace', '工作區'],
+  loadingPlaces: ['Loading…', '讀取中…'],
+  placesFailed: ['The workspaces could not be read.', '讀不到工作區。'],
   noWorkspaces: ['Open a workspace on this computer first.', '請先在這台電腦開啟一個工作區。'],
   allDisabled: ['All services are turned off in the plugin settings.', '所有服務都已在外掛設定中關閉。'],
   task: ['Task', '任務內容'],

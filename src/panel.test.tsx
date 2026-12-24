@@ -68,6 +68,30 @@ describe('a new task', () => {
     assert.notEqual(keys[1], keys[2], 'a new task')
   })
 
+  test('says that the workspaces are being read, and offers another try when that failed', async () => {
+    for (const [locale, label, loading, failure, again] of [
+      ['en-US', 'Workspace', 'Loading…', 'The workspaces could not be read.', 'Try again'],
+      ['zh-TW', '工作區', '讀取中…', '讀不到工作區。', '重試']
+    ] as const) {
+      let answer = (): void => undefined
+      let tries = 0
+      const { panel } = await show(state(), {
+        'workspaces.list': () => {
+          if (tries++ === 0) throw hostError('unavailable')
+          return new Promise<typeof PLACES>((r) => (answer = () => r(PLACES)))
+        }
+      }, locale)
+      assert.ok(says(panel, failure) && panel.find({ label }) === null)
+      const pressed = panel.press(button(again))
+      await new Promise((r) => setTimeout(r, 20))
+      const { props, disabled } = panel.find({ label })!
+      assert.deepEqual([props.placeholder, props.value, disabled], [loading, undefined, true])
+      answer()
+      await pressed
+      assert.deepEqual([panel.valueOf({ label }), panel.find({ label })!.disabled], ['here', false])
+    }
+  })
+
   test('needs a workspace on this computer and a service that is turned on', async () => {
     const { panel } = await show(state(), { 'workspaces.list': { workspaces: [], focusedId: null, hidden: 2 } })
     assert.ok(says(panel, 'Open a workspace on this computer first.') && says(panel, '2 on SSH hosts or in WSL are not listed'))
