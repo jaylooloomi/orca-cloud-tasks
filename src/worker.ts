@@ -170,8 +170,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   look()
   clean()
   orca.settings.onDidChange(({ key }) => {
-    settings.changed(key)
-    background('settings', loaded().then(changed))
+    // Reading can write the mark. To read again for that would never end while the mark does not come back.
+    if (!settings.changed(key)) return
+    // Read at once: Orca can be closed before anything else asks, and then the news is forgotten.
+    background('settings', loaded().then(() => settings.read()).then(changed))
   })
   const ticker = setInterval(look, TICK_MS)
   const cleaner = setInterval(clean, CLEAN_UP_MS)

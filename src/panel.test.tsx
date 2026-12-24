@@ -193,9 +193,9 @@ describe('a task in the list', () => {
     const title = 'The settings of this plugin could not be read'
     assert.ok(!says((await show(state([draft()]))).panel, title))
     const { panel } = await show(state([draft(), task({ id: 't2', queued: true, turns: 0 })], { settingsRead: false }), { 'tasks.confirm': { ok: false, code: 'settings_unread' } })
-    assert.ok(says(panel, title) && says(panel, 'nothing is sent, and nothing is checked or deleted by itself'))
+    assert.ok(says(panel, title) && says(panel, 'nothing is sent, nothing is checked or deleted by itself, and you may get no notifications'))
     await panel.press(button('Confirm and send'))
-    assert.ok(says(panel, 'so nothing was sent') && says(panel, 'set one of the settings again'))
+    assert.ok(says(panel, 'so nothing was sent') && says(panel, 'change one of the settings') && says(panel, 'You can change it back'))
   })
 
   test('is told to be checked only while that is possible here', async () => {

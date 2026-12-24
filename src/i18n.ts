@@ -191,8 +191,8 @@ const ERROR: Record<ErrorCode, Both> = {
   ],
   storage_failed: ['Orca could not save this, so nothing was started.', 'Orca 無法儲存，因此沒有啟動任何任務。'],
   settings_unread: [
-    'Orca cannot read the settings of this plugin, so nothing was sent. Try again in a moment. If it stays like this, set one of the settings again.',
-    'Orca 讀不到本外掛的設定，因此沒有送出任何內容。請稍後再試；若一直如此，請到外掛設定把其中一項重新設定一次。'
+    'Orca cannot read the settings of this plugin, so nothing was sent. Try again in a moment. If it stays like this, change one of the settings. You can change it back afterwards.',
+    'Orca 讀不到本外掛的設定，因此沒有送出任何內容。請稍後再試；若一直如此，請到外掛設定變更任一項設定，之後可以改回來。'
   ],
   launch_unsaved: [
     'It is not known whether this was sent: Orca could not save what came after the start. Wait for the list to show it, or look at the service, before you send it again.',
@@ -214,8 +214,8 @@ const UI = {
   tryAgain: ['Try again', '重試'],
   settingsUnread: ['The settings of this plugin could not be read', '讀不到本外掛的設定'],
   settingsUnreadHelp: [
-    'Until Orca can read them, nothing is sent, and nothing is checked or deleted by itself. What you see here about the settings can be the defaults or out of date. If it stays like this, set one of the settings again.',
-    '在 Orca 讀到設定之前，不會送出任務，也不會自動檢查或刪除。這裡顯示的可能是預設值或較早的設定。若一直如此，請到外掛設定把其中一項重新設定一次。'
+    'Until Orca can read them, nothing is sent, nothing is checked or deleted by itself, and you may get no notifications about tasks. What you see here about the settings can be the defaults or out of date. If it stays like this, change one of the settings. You can change it back afterwards.',
+    '在 Orca 讀到設定之前，不會送出任務，也不會自動檢查或刪除，而且可能不會發出任務通知。這裡顯示的可能是預設值或較早的設定。若一直如此，請到外掛設定變更任一項設定，之後可以改回來。'
   ],
   newTask: ['New task', '新任務'],
   service: ['Service', '服務'],

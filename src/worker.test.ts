@@ -243,6 +243,17 @@ describe('the worker', () => {
   })
 
   describe('when Orca cannot read the settings', () => {
+    /** The titles of the notices that come when this task ends. */
+    const told = async (worker: TestWorker, host: MockHost, task: Awaited<ReturnType<typeof runningTask>>): Promise<string[]> => {
+      const { length } = notices(host)
+      task.finish()
+      await reach(worker, task.id, 'done')
+      // It is shown a moment after the task has changed, if it is.
+      await new Promise((r) => setTimeout(r, 300))
+      return notices(host).slice(length).map((n) => n.title)
+    }
+    const byChoice = (on: boolean): string[] => (on ? ['Cloud Tasks · Codex: Turn finished'] : [])
+
     test('deletes, checks and sends nothing, however long that lasts, and goes on by the settings after it', async () => {
       const { due, stored, done } = await threeTasks()
       const file = settingsFile({ claudeAutoCheck: false, retentionDays: 90, maxLive: 1, format: 1 })
@@ -272,22 +283,28 @@ describe('the worker', () => {
         const stored = { format: 1, settings: true, ...Object.fromEntries(tasks.map((t) => [`task.${t.id}`, t.stored])) }
         file.held = true
         const { worker, host } = await start({ results: { ...storage(stored).results, ...file.results } })
-        const seen = async (task: (typeof tasks)[number]): Promise<string[]> => {
-          const { length } = notices(host)
-          task.finish()
-          await reach(worker, task.id, 'done')
-          // It is shown a moment after the task has changed, if it is.
-          await new Promise((r) => setTimeout(r, 300))
-          return notices(host).slice(length).map((n) => n.title)
-        }
-        const expected = wanted ? ['Cloud Tasks · Codex: Turn finished'] : []
-        assert.deepEqual(await seen(tasks[0]!), [], 'nobody knows what the person wants')
+        assert.deepEqual(await told(worker, host, tasks[0]!), [], 'nobody knows what the person wants')
         await press(worker)
         assert.deepEqual(notices(host).map((n) => n.title), ['Cloud Tasks'], 'the person asked')
         file.held = false
-        assert.deepEqual(await seen(tasks[1]!), expected)
+        assert.deepEqual(await told(worker, host, tasks[1]!), byChoice(wanted))
         file.held = true
-        assert.deepEqual(await seen(tasks[2]!), expected, 'as it was read before')
+        assert.deepEqual(await told(worker, host, tasks[2]!), byChoice(wanted), 'as it was read before')
+      })
+
+      test(`shows no notice by what it read before once the person has turned them ${wanted ? 'on' : 'off'} and it cannot read that`, async () => {
+        const tasks = await Promise.all(['four', 'five', 'six'].map((name) => runningTask(`${name}-${wanted}`)))
+        const stored = { format: 1, settings: true, ...Object.fromEntries(tasks.map((t) => [`task.${t.id}`, t.stored])) }
+        const { worker, host } = await start({ storage: stored as never, settings: { format: 1, notifications: !wanted } })
+        assert.deepEqual(await told(worker, host, tasks[0]!), byChoice(!wanted))
+        let held = true
+        host.respond('settings.get', () => ({ settings: { notifications: true, ...(held ? {} : host.data().settings) } }))
+        const person = await mount({ default: () => null, setup: () => void settings.set('notifications', wanted) }, { host })
+        assert.deepEqual(await told(worker, host, tasks[1]!), [], 'what the person wants now is not known')
+        assert.ok(host.callsOf('settings.set').length < 10, 'the news of its own mark does not make it write that again')
+        held = false
+        assert.deepEqual(await told(worker, host, tasks[2]!), byChoice(wanted))
+        await person.unmount()
       })
     }
 
@@ -322,6 +339,22 @@ describe('the worker', () => {
       assert.deepEqual([done(host)[1], (await list(worker)).settingsRead, host.data().settings], [true, true, { retentionDays: 90, format: 1 }])
       await person.unmount()
     })
+  })
+
+  test('reads at once what the person sets, so that it still counts after a restart', async () => {
+    // They were lost, and the panel is not open. After the clean-up at the start nothing else reads them for an hour.
+    const { worker, host } = await start({ storage: { format: 1, settings: true } })
+    await until(() => worker.logs.some((line) => line.startsWith('clean-up failed')), 'the first clean-up')
+    const setAndSetBack = async () => {
+      await settings.set('retentionDays', 30)
+      await settings.set('retentionDays', 7)
+    }
+    const person = await mount({ default: () => null, setup: () => void setAndSetBack() }, { host })
+    await until(() => host.data().settings.retentionDays === 7 && host.data().settings.format === 1, 'the mark')
+    await person.unmount()
+    await worker.deactivate()
+    const next = await start(host.data() as never)
+    assert.equal((await list(next.worker)).settingsRead, true)
   })
 
   test('uses the language of the panel for its own texts, also after a restart', async () => {

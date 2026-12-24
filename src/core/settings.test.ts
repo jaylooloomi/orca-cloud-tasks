@@ -1,8 +1,9 @@
 // When an answer about the person's settings is theirs, and when it is only the defaults.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { memoryKv } from './fakes'
-import { Settings, SettingsError } from './settings'
+import { DEFAULTS, Settings, SettingsError } from './settings'
 
 /**
  * Orca 1.4.320 keeps the settings of a plugin in one file. While it cannot read it, it answers with the
@@ -91,19 +92,61 @@ describe('the settings', () => {
     file.own = {}
     const next = restarted()
     for (const asks of [settings, next]) await unsure(asks)
-    next.changed('format')
+    assert.equal(next.changed('format'), false)
     await unsure(next)
     assert.deepEqual(file.own, {}, 'the news of its own write is no permission for another')
 
-    file.own = { retentionDays: 30 }
-    next.changed('retentionDays')
+    // Set, and set back: it says nothing that the defaults do not say, but the news of it came.
+    file.own = { retentionDays: 7 }
+    await unsure(next)
+    assert.equal(next.changed('retentionDays'), true)
     file.held = true
     await unsure(next)
     file.held = false
-    assert.equal((await next.sure()).retentionDays, 30)
-    assert.deepEqual(file.own, { retentionDays: 30, format: 1 })
+    assert.equal((await next.sure()).retentionDays, 7)
+    assert.deepEqual(file.own, { retentionDays: 7, format: 1 })
     file.own = {}
     await unsure(next)
+  })
+
+  it('were read when one of them is not the default, also when the mark was lost and the news of it never came', async () => {
+    for (const own of [{ retentionDays: 90 }, { claudeAutoCheck: false }, { codexEnvironment: 'env_1' }]) {
+      const { file, settings } = setup(own, memoryKv([['format', 1], ['settings', true]]))
+      const values = await settings.sure()
+      assert.deepEqual([{ ...values, ...own }, file.own], [values, { ...own, format: 1 }])
+    }
+    const { contributes } = JSON.parse(readFileSync('orca-plugin.json', 'utf8')) as { contributes: { settings: Array<{ key: string; default: unknown }> } }
+    assert.deepEqual(DEFAULTS, Object.fromEntries(contributes.settings.map((s) => [s.key, s.default])))
+  })
+
+  it('that were read before do not say what the person wants once something was set that cannot be read', async () => {
+    const { file, settings } = setup({ retentionDays: 90 })
+    const wanted = async () => (await settings.read())?.retentionDays
+    await settings.sure()
+    file.held = true
+    assert.equal(await wanted(), 90)
+    file.own = { ...file.own, retentionDays: 30 }
+    settings.changed('retentionDays')
+    assert.equal(await wanted(), undefined)
+    assert.deepEqual([(await settings.known()).values.retentionDays, (await settings.known()).sure], [90, false], 'shown as what may be out of date')
+    file.held = false
+    assert.equal(await wanted(), 30)
+    file.held = true
+    assert.equal(await wanted(), 30)
+  })
+
+  it('are out of date when something is set while they are being read', async () => {
+    const { file, settings } = setup({ retentionDays: 90, format: 1 })
+    const { get } = file
+    file.get = async () => {
+      file.get = get
+      const answer = await get()
+      settings.changed('retentionDays')
+      return answer
+    }
+    await settings.sure()
+    file.held = true
+    assert.equal(await settings.read(), undefined)
   })
 
   it('are not certain while it is not known whether they were marked before', async () => {
