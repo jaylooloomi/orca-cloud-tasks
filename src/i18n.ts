@@ -210,8 +210,8 @@ const UI = {
   tryAgain: ['Try again', '重試'],
   settingsUnread: ['The settings of this plugin could not be read', '讀不到本外掛的設定'],
   settingsUnreadHelp: [
-    'Until Orca can read them, nothing is sent, and nothing is checked or deleted by itself. What you see here about the settings can be out of date. If it stays like this, set one of the settings again.',
-    '在 Orca 讀到設定之前，不會送出任務，也不會自動檢查或刪除。這裡顯示的設定可能不是最新的。若一直如此，請到外掛設定把其中一項重新設定一次。'
+    'Until Orca can read them, nothing is sent, and nothing is checked or deleted by itself. What you see here about the settings can be the defaults or out of date. If it stays like this, set one of the settings again.',
+    '在 Orca 讀到設定之前，不會送出任務，也不會自動檢查或刪除。這裡顯示的可能是預設值或較早的設定。若一直如此，請到外掛設定把其中一項重新設定一次。'
   ],
   newTask: ['New task', '新任務'],
   service: ['Service', '服務'],

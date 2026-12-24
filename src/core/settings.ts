@@ -34,7 +34,7 @@ export class Settings {
   /** What the person has set. Rejects when that is not certain: no reason to send, check or delete anything. */
   async sure(): Promise<Values> {
     // One at a time: to one that asked first, the mark that another has just set would look lost.
-    const reading = this.chain.then(() => this.read())
+    const reading = this.chain.then(() => this.readFile())
     this.chain = reading.catch(() => undefined)
     try {
       return (this.last = await reading)
@@ -43,7 +43,12 @@ export class Settings {
     }
   }
 
-  /** For what is only shown. Not certain, it is what was read last, or else what Orca answers. */
+  /** What the person has set, as it was read now or before in this run. Undefined when it never was. */
+  async read(): Promise<Values | undefined> {
+    return this.sure().catch(() => this.last)
+  }
+
+  /** For what is only shown. Never read, it is what Orca answers. */
   async known(): Promise<{ values: Values; sure: boolean }> {
     try {
       return { values: await this.sure(), sure: true }
@@ -57,7 +62,7 @@ export class Settings {
     if (key !== MARK) this.setSince = true
   }
 
-  private async read(): Promise<Values> {
+  private async readFile(): Promise<Values> {
     let values = await this.file.get()
     if (!(MARK in values)) {
       if (!this.setSince && (await this.wereMarked())) throw new Error('Orca cannot read the settings of this plugin, or has lost them')

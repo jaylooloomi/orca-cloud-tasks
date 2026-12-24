@@ -51,6 +51,7 @@ describe('the settings', () => {
     file.held = true
     await unsure(settings)
     assert.deepEqual([await settings.known(), kv.data.has('settings')], [{ values: { retentionDays: 7, claudeAutoCheck: true }, sure: false }, false])
+    assert.equal(await settings.read(), undefined, 'the defaults of Orca are not what the person wants')
     file.held = false
     assert.equal((await settings.sure()).retentionDays, 90)
   })
@@ -61,7 +62,7 @@ describe('the settings', () => {
     file.held = true
     for (let i = 0; i < 3; i++) await unsure(settings)
     const { values, sure } = await settings.known()
-    assert.deepEqual([values.retentionDays, sure], [90, false])
+    assert.deepEqual([values.retentionDays, sure, (await settings.read())?.retentionDays], [90, false, 90])
     await unsure(restarted())
     file.held = false
     assert.deepEqual([(await settings.known()).sure, file.writes], [true, ['format']])

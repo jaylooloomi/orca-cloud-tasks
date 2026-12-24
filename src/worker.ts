@@ -92,10 +92,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     removeFiles: (id) => runs.removeTask(id),
     changed,
     notify: (task) => {
-      background(
-        'notification',
-        personal().then((s) => (s.notifications === false ? undefined : orca.host.call('notifications.show', text.notice(lang, task))))
-      )
+      // Before the settings have been read once, nobody knows whether the person wants any.
+      const wanted = settings.read().then((s) => s !== undefined && s.notifications !== false)
+      background('notification', wanted.then((yes) => (yes ? orca.host.call('notifications.show', text.notice(lang, task)) : undefined)))
     }
   })
 

@@ -115,7 +115,28 @@ async function threeTasks() {
     done: (host: MockHost) => [checks() - before, existsSync(two!.runDir!), host.callsOf('terminal.create').length]
   }
 }
+/** A Codex task that runs, as the worker before this one left it, and what its CLI writes at the end. */
+async function runningTask(id: string): Promise<{ id: string; stored: TaskRecord; finish(): void }> {
+  const { appendFileSync, mkdirSync, writeFileSync } = await import('node:fs')
+  const runDir = `${home}/.orca-cloud-tasks/runs/${id}-1`
+  const add = (file: string, ...rows: object[]) => rows.forEach((row) => appendFileSync(`${runDir}/${file}`, `${JSON.stringify(row)}\n`))
+  mkdirSync(runDir, { recursive: true })
+  writeFileSync(`${runDir}/alive`, '')
+  add('events.jsonl', { t: Date.now(), type: 'launcher', pid: process.pid, command: 'codex', args: [] })
+  add('out.jsonl', { type: 'thread.started', thread_id: 'thread-1' })
+  return {
+    id,
+    stored: plain(record({ id, status: 'running', turns: 1, updatedAt: Date.now(), runDir, cloudId: 'thread-1', evidence: [{ at: 1, status: 'running', code: 'codex_running' }] })),
+    finish() {
+      add('out.jsonl', { type: 'item.completed', item: { type: 'agent_message', text: 'ok', phase: 'final_answer' } }, { type: 'turn.completed' })
+      add('events.jsonl', { t: Date.now(), type: 'exit', code: 0 })
+    }
+  }
+}
 const list = (on: TestWorker) => on.request('tasks.list', { locale: 'en' })
+/** On its item in the status bar. */
+const press = (on: TestWorker) => on.command('cloud-tasks.status')
+const notices = (host: MockHost) => host.callsOf('notifications.show') as Array<{ title: string; body: string }>
 const bar = (host: MockHost) => host.callsOf('statusBar.update').at(-1) as { text: string; tone: string; tooltip: string }
 
 describe('the worker', () => {
@@ -244,6 +265,32 @@ describe('the worker', () => {
       assert.deepEqual([done(host), (await list(worker)).settingsRead], [[0, true, 1], true])
     })
 
+    for (const wanted of [false, true]) {
+      test(`shows no notice about a task before it has read them once, and then by what it read last (${wanted ? 'on' : 'off'})`, async () => {
+        const tasks = await Promise.all(['one', 'two', 'three'].map((name) => runningTask(`${name}-${wanted}`)))
+        const file = settingsFile({ format: 1, notifications: wanted })
+        const stored = { format: 1, settings: true, ...Object.fromEntries(tasks.map((t) => [`task.${t.id}`, t.stored])) }
+        file.held = true
+        const { worker, host } = await start({ results: { ...storage(stored).results, ...file.results } })
+        const seen = async (task: (typeof tasks)[number]): Promise<string[]> => {
+          const { length } = notices(host)
+          task.finish()
+          await reach(worker, task.id, 'done')
+          // It is shown a moment after the task has changed, if it is.
+          await new Promise((r) => setTimeout(r, 300))
+          return notices(host).slice(length).map((n) => n.title)
+        }
+        const expected = wanted ? ['Cloud Tasks · Codex: Turn finished'] : []
+        assert.deepEqual(await seen(tasks[0]!), [], 'nobody knows what the person wants')
+        await press(worker)
+        assert.deepEqual(notices(host).map((n) => n.title), ['Cloud Tasks'], 'the person asked')
+        file.held = false
+        assert.deepEqual(await seen(tasks[1]!), expected)
+        file.held = true
+        assert.deepEqual(await seen(tasks[2]!), expected, 'as it was read before')
+      })
+    }
+
     test('tells an open panel when it can read them again', async () => {
       const file = settingsFile({ format: 1, maxLive: 3 })
       const { worker } = await start({ results: file.results })
@@ -289,9 +336,6 @@ describe('the worker', () => {
   })
 
   describe('a press on its item in the status bar', () => {
-    const press = (on: TestWorker) => on.command('cloud-tasks.status')
-    const notices = (host: MockHost) => host.callsOf('notifications.show') as Array<{ title: string; body: string }>
-
     test('says how things are, also when notices about tasks are turned off', async () => {
       const { worker, host } = await start({ settings: { notifications: false } })
       assert.equal(await press(worker), 'Cloud Tasks: 0 running (0 waiting for you), 0 queued. The list is in the Cloud Tasks panel.')
