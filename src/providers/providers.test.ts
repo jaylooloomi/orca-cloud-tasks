@@ -232,56 +232,59 @@ describe('codex', () => {
     await until(async () => (await s.service.check(id), s.task(id).status === 'done'), 'done')
   })
 
-  for (const how of ['by the launcher', 'by a shell'] as const) {
-    it(`is ended when it is removed before it has reached the cloud, and only then (started ${how})`, { skip: how === 'by a shell' && !WINDOWS && 'Windows only' }, async () => {
-      const s = await setup()
-      if (how === 'by a shell') forwarded(s.w, 'codex')
-      /** The launcher, the CLI itself, and what that has started. */
-      const processes = (id: string): number[] => {
-        const { pid, helper } = s.w.calls('codex').at(-1)!
-        return [events(join(s.base, 'runs', `${id}-1`))[0]!.pid!, pid, ...(helper ? [helper] : [])]
-      }
-      s.w.set('codex', { mode: 'silent' })
-      for (const sign of ['new', 'old, as after a sleep of the computer']) {
-        const before = s.w.calls('codex').length
-        const early = await s.send('codex', `early, last sign of life ${sign}`)
-        await until(() => s.w.calls('codex').length > before, 'the CLI')
-        const ends = processes(early)
-        assert.deepEqual(ends.map(isRunning), [true, true, true])
-        const at = new Date(Date.now() - 10 * MINUTE)
-        if (sign !== 'new') utimesSync(join(s.task(early).runDir!, 'alive'), at, at)
-        await s.service.forget(early, { warned: true })
-        // Not a short limit: taskkill asks a service of Windows, which can take seconds to answer.
-        await until(() => !ends.some(isRunning), `the end of the launcher and of the CLI, sign ${sign}`)
-      }
+  // Side by side, because they mostly wait: the launcher looks once a second.
+  describe('that is removed', { concurrency: 8 }, () => {
+    for (const how of ['by the launcher', 'by a shell'] as const) {
+      it(`is ended when it is removed before it has reached the cloud, and only then (started ${how})`, { skip: how === 'by a shell' && !WINDOWS && 'Windows only' }, async () => {
+        const s = await setup()
+        if (how === 'by a shell') forwarded(s.w, 'codex')
+        /** The launcher, the CLI itself, and what that has started. */
+        const processes = (id: string): number[] => {
+          const { pid, helper } = s.w.calls('codex').at(-1)!
+          return [events(join(s.base, 'runs', `${id}-1`))[0]!.pid!, pid, ...(helper ? [helper] : [])]
+        }
+        s.w.set('codex', { mode: 'silent' })
+        for (const sign of ['new', 'old, as after a sleep of the computer']) {
+          const before = s.w.calls('codex').length
+          const early = await s.send('codex', `early, last sign of life ${sign}`)
+          await until(() => s.w.calls('codex').length > before, 'the CLI')
+          const ends = processes(early)
+          assert.deepEqual(ends.map(isRunning), [true, true, true])
+          const at = new Date(Date.now() - 10 * MINUTE)
+          if (sign !== 'new') utimesSync(join(s.task(early).runDir!, 'alive'), at, at)
+          await s.service.forget(early, { warned: true })
+          // Not a short limit: taskkill asks a service of Windows, which can take seconds to answer.
+          await until(() => !ends.some(isRunning), `the end of the launcher and of the CLI, sign ${sign}`)
+        }
 
-      s.w.set('codex', { mode: 'wait' })
-      const late = await s.send('codex', 'late')
-      await s.reach(late, 'running')
-      const { runDir } = s.task(late)
-      await s.service.forget(late, { warned: true })
-      assert.deepEqual([existsSync(join(runDir!, 'stop')), ...processes(late).map(isRunning)], [false, true, true], 'its cloud task exists already')
-    })
-  }
+        s.w.set('codex', { mode: 'wait' })
+        const late = await s.send('codex', 'late')
+        await s.reach(late, 'running')
+        const { runDir } = s.task(late)
+        await s.service.forget(late, { warned: true })
+        assert.deepEqual([existsSync(join(runDir!, 'stop')), ...processes(late).map(isRunning)], [false, true, true], 'its cloud task exists already')
+      })
+    }
 
-  for (const [problem, how] of [['taskkill fails', 'fails'], ['there is no taskkill', 'missing'], ['taskkill may not be started', 'denied']] as const) {
-    it(`is ended when it is removed also when ${problem}, and only then recorded as stopped`, { skip: !WINDOWS && 'Windows only' }, async () => {
-      const { dir, cli } = await removed(how, 'by the launcher')
-      await until(() => events(dir).some((e) => e.type === 'stopped'), 'the record')
+    for (const [problem, how] of [['taskkill fails', 'fails'], ['there is no taskkill', 'missing'], ['taskkill may not be started', 'denied']] as const) {
+      it(`is ended when it is removed also when ${problem}, and only then recorded as stopped`, { skip: !WINDOWS && 'Windows only' }, async () => {
+        const { dir, cli } = await removed(how, 'by the launcher')
+        await until(() => events(dir).some((e) => e.type === 'stopped'), 'the record')
+        assert.deepEqual([isRunning(cli.pid), isRunning(cli.helper!)], [false, false])
+        assert.deepEqual(events(dir).map((e) => e.type), ['launcher', 'spawned', 'stopped'])
+      })
+    }
+
+    for (const how of WINDOWS ? (['fails', 'denied'] as const) : (['fails'] as const)) it(`is not recorded as stopped while nothing ends it, and keeps its files until it has ended (taskkill: ${how})`, async () => {
+      const { s, id, dir, cli } = await removed(how, WINDOWS ? 'by a shell' : 'by the launcher')
+      await until(() => events(dir).some((e) => e.type === 'stop_failed'), 'the record that it goes on')
+      assert.deepEqual([isRunning(cli.pid), isRunning(cli.helper!), existsSync(join(dir, 'out.jsonl')), s.runs.removeTask(id)], [true, true, true, false])
+      assert.equal(events(dir).some((e) => e.type === 'stopped' || e.type === 'exit'), false)
+      s.w.signal('go')
+      await until(() => events(dir).at(-1)!.type === 'stopped', 'its end')
       assert.deepEqual([isRunning(cli.pid), isRunning(cli.helper!)], [false, false])
-      assert.deepEqual(events(dir).map((e) => e.type), ['launcher', 'spawned', 'stopped'])
+      await until(() => s.runs.removeTask(id), 'its files to be deleted')
     })
-  }
-
-  for (const how of WINDOWS ? (['fails', 'denied'] as const) : (['fails'] as const)) it(`is not recorded as stopped while nothing ends it, and keeps its files until it has ended (taskkill: ${how})`, async () => {
-    const { s, id, dir, cli } = await removed(how, WINDOWS ? 'by a shell' : 'by the launcher')
-    await until(() => events(dir).some((e) => e.type === 'stop_failed'), 'the record that it goes on')
-    assert.deepEqual([isRunning(cli.pid), isRunning(cli.helper!), existsSync(join(dir, 'out.jsonl')), s.runs.removeTask(id)], [true, true, true, false])
-    assert.equal(events(dir).some((e) => e.type === 'stopped' || e.type === 'exit'), false)
-    s.w.signal('go')
-    await until(() => events(dir).at(-1)!.type === 'stopped', 'its end')
-    assert.deepEqual([isRunning(cli.pid), isRunning(cli.helper!)], [false, false])
-    await until(() => s.runs.removeTask(id), 'its files to be deleted')
   })
 
   it('ends no program by its number: after a restart of the computer that can be any program', async () => {

@@ -16,8 +16,11 @@ const mode = setting.mode || 'ok'
 const print = (...lines) => process.stdout.write(lines.map((l) => `${typeof l === 'string' ? l : JSON.stringify(l)}\n`).join(''))
 const fail = (text, code) => { process.stderr.write(`${text}\n`); process.exitCode = code }
 const when = (n, then) => { const t = setInterval(() => { if (fs.existsSync(file(n))) { clearInterval(t); then() } }, 25); return t }
-// A test that fails may leave this waiting. It ends together with the folder of that test.
+// A test that fails may leave this waiting. It ends together with the folder of that test, or after a time that
+// no test needs: when the whole run is cut off, nobody deletes the folder.
+const LONGEST = 5 * 60_000
 setInterval(() => fs.existsSync(world) || process.exit(), 100).unref()
+setTimeout(() => process.exit(), LONGEST).unref()
 const log = (more) => fs.appendFileSync(file('calls.jsonl'), `${JSON.stringify({ name, args, pid: process.pid, cwd: process.cwd(), pwd: process.env.PWD, path: process.env.PATH, tty: !!process.stdout.isTTY, ...more })}\n`)
 
 /** The real answer. A follow-up asks for the one before it too. */
@@ -33,7 +36,7 @@ const roles = {
     let text = ''
     process.stdin.setEncoding('utf8').on('data', (d) => (text += d)).on('end', () => {
       // The real one starts programs too, and they write to the same output.
-      const helper = mode === 'silent' && spawn(process.execPath, ['-e', `setInterval(() => require('fs').existsSync(${JSON.stringify(file('go'))}) && process.exit(), 25)`], { stdio: 'inherit' })
+      const helper = mode === 'silent' && spawn(process.execPath, ['-e', `setTimeout(process.exit, ${LONGEST}); setInterval(() => require('fs').existsSync(${JSON.stringify(file('go'))}) && process.exit(), 25)`], { stdio: 'inherit' })
       log({ stdin: text, helper: helper ? helper.pid : undefined })
       const resumed = args[1] === 'resume' ? args.at(-2) : undefined
       const started = { type: 'thread.started', thread_id: resumed || setting.id || 'thread-1' }
