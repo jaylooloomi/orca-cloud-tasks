@@ -17,7 +17,7 @@ import { ClaudeProvider } from './claude'
 import { checkEnv, ClaudeChecks, type ClaudeCheck } from './claude-check'
 import type { CliSource } from './clis'
 import { CodexProvider, resumeArgs, startArgs } from './codex'
-import { CAN_COMPILE, ended, FakeTerminals, forwarded, isRunning, tempDir, TEST_CLIS, until, versionManager, WINDOWS, world, type World } from './fixtures/kit'
+import { CAN_COMPILE, ended, FakeTerminals, forwarded, isRunning, outOfReach, tempDir, TEST_CLIS, until, versionManager, WINDOWS, world, type World } from './fixtures/kit'
 import { readRun, RunFolders } from './runs'
 
 const at = '2026-12-23 15:26 UTC'
@@ -41,6 +41,8 @@ interface Setup {
   options?: Partial<Options>
   autoCheck?: boolean
   check?: ClaudeCheck
+  /** Removing a task and the clean-up delete files too. */
+  deletes?: boolean
 }
 
 async function setup(over: Setup = {}) {
@@ -66,6 +68,7 @@ async function setup(over: Setup = {}) {
     providers,
     now,
     notify: (t) => notices.push(last(t).code),
+    ...(over.deletes ? { removeFiles: (id: string) => runs.removeTask(id) } : {}),
     options: () => ({ maxLive: 4, enabled: { codex: true, claude: true, antigravity: true }, ...over.options })
   })
   const workspace = { id: 'ws-1', name: 'demo', path: tempDir('project-') }
@@ -1559,6 +1562,68 @@ describe('while no folder can be made for a run', () => {
     writeFileSync(join(dir, 'taken'), '')
     await s.service.confirm(t.id)
     assert.deepEqual([s.task(t.id).status, last(s.task(t.id)).code], ['unknown', 'launch_unclear'], 'Orca went back to an older record of a task that was sent')
+  })
+})
+
+describe('while the folder with all runs cannot be reached', () => {
+  for (const provider of PROVIDERS) {
+    it(`${provider}: a task that runs stays as it is, nobody is called, and it goes on afterwards`, async () => {
+      let checked = 0
+      const s = await setup({ check: async () => (checked++, { kind: 'transcript', text: FINISHED }) })
+      s.w.set('codex', { mode: 'wait' })
+      s.w.set('agy', { until: 'go' })
+      const id = await s.send(provider, 'x')
+      await s.reach(id, 'running')
+      const before = plain(s.task(id))
+      const back = outOfReach(s.base)
+      try {
+        await s.later(3 * MINUTE)
+        await s.service.check(id)
+        assert.deepEqual([plain(s.task(id)), s.notices, checked], [before, [], 0])
+      } finally {
+        back()
+      }
+      s.w.signal('go')
+      await s.reach(id, provider === 'antigravity' ? 'unknown' : 'done')
+      assert.deepEqual([last(s.task(id)).code, s.w.calls().length], [{ codex: 'codex_done', claude: 'claude_turn_ended', antigravity: 'agy_stopped' }[provider], 1])
+    })
+  }
+
+  it('a task that is just starting is not given up', async () => {
+    const s = await setup()
+    s.w.set('codex', { mode: 'silent' })
+    const id = await s.send('codex', 'x')
+    await until(() => s.w.calls('codex').length === 1, 'the CLI')
+    const back = outOfReach(s.base)
+    try {
+      s.w.signal('go')
+      await until(() => !isRunning(s.w.calls('codex')[0]!.pid), 'the end of the CLI')
+      await s.later(3 * MINUTE)
+      assert.equal(s.task(id).status, 'starting')
+    } finally {
+      back()
+    }
+    await s.reach(id, 'done')
+  })
+
+  it('a removed task is remembered until its files have been deleted', async () => {
+    const s = await setup({ deletes: true })
+    const id = await s.send('codex', 'x')
+    await s.reach(id, 'done')
+    const dir = s.task(id).runDir!
+    await until(() => readRun(dir, Date.now()).alive === false, 'the end of the launcher')
+    const mark = (): boolean => [...s.kv.data.keys()].some((key) => key.startsWith('removed.'))
+    const back = outOfReach(s.base)
+    try {
+      await s.service.forget(id)
+      await s.service.cleanUp(0)
+      assert.deepEqual([s.runs.removeTask(id), mark()], [false, true])
+    } finally {
+      back()
+    }
+    assert.equal(existsSync(dir), true)
+    await until(async () => (await s.service.cleanUp(0), !existsSync(dir)), 'its files to be deleted')
+    assert.equal(mark(), false)
   })
 })
 

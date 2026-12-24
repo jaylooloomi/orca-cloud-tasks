@@ -1,6 +1,6 @@
 // Helpers for the provider tests: a home folder, a PATH with fake CLIs, and Orca's terminals.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import {
+import fs, {
   chmodSync,
   copyFileSync,
   existsSync,
@@ -13,6 +13,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { rm } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after } from 'node:test'
@@ -35,6 +36,29 @@ after(async () => {
 
 export function tempDir(name = 'dir-'): string {
   return mkdtempSync(join(ROOT, name))
+}
+
+const FILE_CALLS = ['lstatSync', 'statSync', 'existsSync', 'openSync', 'readFileSync', 'readdirSync', 'mkdirSync', 'writeFileSync', 'unlinkSync', 'rmdirSync']
+
+/**
+ * From now on the code in this process reaches nothing in this folder, as with a home on a share that does
+ * not answer: Windows says UNKNOWN then. Returns what ends it.
+ */
+export function outOfReach(folder: string, calls = FILE_CALLS): () => void {
+  const all = fs as unknown as Record<string, (...args: unknown[]) => unknown>
+  const real = Object.fromEntries(calls.map((name) => [name, all[name]!]))
+  for (const name of calls) {
+    all[name] = (path, ...more) => {
+      if (typeof path !== 'string' || !path.startsWith(folder)) return real[name]!(path, ...more)
+      if (name === 'existsSync') return false
+      throw Object.assign(new Error(`UNKNOWN: unknown error, ${name}`), { code: 'UNKNOWN' })
+    }
+  }
+  syncBuiltinESMExports()
+  return () => {
+    Object.assign(all, real)
+    syncBuiltinESMExports()
+  }
 }
 
 let nodeDir: string | undefined

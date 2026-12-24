@@ -3,7 +3,6 @@
 // is based on is in there, so a restarted worker sees exactly what the old one saw.
 import {
   closeSync,
-  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -92,22 +91,36 @@ export class RunFolders {
 
   /**
    * The folder of a task's latest run, for everything that is read, written or deleted in it. Undefined
-   * when the record names none, or one that is not a run of this task, or when a link stands in its place or
-   * in the place of `runs`. The stored path itself is not used: it is made again from the parts of its name.
+   * when the record names none, or one that cannot be used now.
    */
-  dirOf({ id, runDir }: StoredRun): string | undefined {
+  dirOf(task: StoredRun): string | undefined {
+    return this.access(task) === 'usable' ? this.named(task) : undefined
+  }
+
+  /**
+   * Whether the folder that the record names can be used. 'unusable': it is not a run of this task, or a link
+   * stands in its place or in the place of `runs`. So nothing is known of the run, and nobody will find out.
+   * 'out of sight': the home folder does not answer now, so nobody can tell.
+   */
+  access(task: StoredRun): 'usable' | 'unusable' | 'out of sight' {
+    if (task.runDir === undefined) return 'usable'
+    const dir = this.named(task)
+    if (dir === undefined) return 'unusable'
+    for (const folder of [this.runs, dir]) {
+      const found = whatIsAt(folder)
+      if (found === 'something else') return 'unusable'
+      if (found === 'out of sight') return found
+    }
+    return 'usable'
+  }
+
+  /** The stored path itself is not used: it is made again from the parts of its name. */
+  private named({ id, runDir }: StoredRun): string | undefined {
     if (typeof runDir !== 'string' || !TASK_ID.test(id)) return undefined
     const start = join(this.runs, id)
     const stored = alike(runDir)
     const turn = stored.slice(alike(start).length)
-    if (!stored.startsWith(alike(start)) || !TURN.test(turn)) return undefined
-    const dir = start + turn
-    return isPlainOrMissing(this.runs) && isPlainOrMissing(dir) ? dir : undefined
-  }
-
-  /** The record names a folder, and it cannot be used. So nothing is known of the run, and nobody will find out. */
-  isUnusable(task: StoredRun): boolean {
-    return task.runDir !== undefined && this.dirOf(task) === undefined
+    return stored.startsWith(alike(start)) && TURN.test(turn) ? start + turn : undefined
   }
 
   read(task: StoredRun, now: number): RunView {
@@ -176,19 +189,27 @@ export class RunFolders {
 
   /**
    * Deletes the folders of one task, for all its turns. False when one is left, because its launcher still
-   * runs, because its CLI could not be ended, or because Windows keeps a file that is in use.
+   * runs, because its CLI could not be ended, or because Windows keeps a file that is in use; and when nobody
+   * can tell, because the home folder does not answer.
    *
    * There is deliberately no "delete what no task uses": another copy of the plugin (a development
    * load, or `orca plugin check`) has its own storage and shares this folder.
    */
   removeTask(taskId: string): boolean {
-    if (!TASK_ID.test(taskId) || !existsSync(this.runs)) return true
-    if (!isPlainOrMissing(this.runs)) return false
+    if (!TASK_ID.test(taskId)) return true
+    const found = whatIsAt(this.runs)
+    if (found !== 'folder') return found === 'nothing'
+    let names: string[]
+    try {
+      names = readdirSync(this.runs)
+    } catch {
+      return false
+    }
     const now = Date.now()
     /** What ran before that has ended. */
     const computerStarted = now - uptime() * 1000
     let clean = true
-    for (const name of readdirSync(this.runs)) {
+    for (const name of names) {
       if (!name.startsWith(taskId) || !TURN.test(name.slice(taskId.length))) continue
       const dir = join(this.runs, name)
       try {
@@ -349,12 +370,12 @@ function alike(path: string): string {
   return process.platform === 'win32' ? path.replace(/\//g, '\\').toLowerCase() : path
 }
 
-/** False for a link, which leads somewhere else, and for a file. */
-function isPlainOrMissing(folder: string): boolean {
+/** 'something else' is a file, or a link, which leads somewhere else. Only ENOENT means that nothing is there. */
+function whatIsAt(path: string): 'folder' | 'nothing' | 'something else' | 'out of sight' {
   try {
-    return lstatSync(folder).isDirectory()
+    return lstatSync(path).isDirectory() ? 'folder' : 'something else'
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOENT'
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'nothing' : 'out of sight'
   }
 }
 
@@ -364,7 +385,8 @@ function ensurePlain(folder: string): string {
   } catch (err) {
     throw notStarted(err)
   }
-  if (!isPlainOrMissing(folder)) throw notStarted(new Error(`${folder} is a link`))
+  const found = whatIsAt(folder)
+  if (found !== 'folder') throw notStarted(new Error(`${folder} is ${found === 'something else' ? 'a link' : 'not there'}`))
   return folder
 }
 

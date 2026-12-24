@@ -88,7 +88,8 @@ export class AntigravityProvider implements Provider {
   private async read(task: TaskRecord, awakeSince: number): Promise<Observation | undefined> {
     const now = this.now()
     const { runs } = this.options
-    if (runs.isUnusable(task)) return { status: 'unknown', code: 'files_unusable' }
+    const access = runs.access(task)
+    if (access !== 'usable') return access === 'unusable' ? { status: 'unknown', code: 'files_unusable' } : undefined
     const run = runs.read(task, now)
     const resumed = this.reopenedAt(task) !== undefined
     // Its text was sent long ago, so a conversation that cannot be opened again has not failed.

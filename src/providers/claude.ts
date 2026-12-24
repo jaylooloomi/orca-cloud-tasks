@@ -64,8 +64,10 @@ export class ClaudeProvider implements Provider {
   }
 
   async observe(task: TaskRecord, look: LookOptions): Promise<Observation | undefined> {
-    // They name the CLI that started the session, and that is the one that reads it.
-    if (this.options.runs.isUnusable(task)) {
+    // Its files name the CLI that started the session, and that is the one that reads it.
+    const access = this.options.runs.access(task)
+    if (access === 'out of sight') return undefined
+    if (access === 'unusable') {
       return { status: 'unknown', code: 'files_unusable', ...(task.checks ? { patch: { checks: { ...task.checks, nextAt: undefined } } } : {}) }
     }
     if (task.cloudId !== undefined) return this.observeSession(task, task.cloudId, look)

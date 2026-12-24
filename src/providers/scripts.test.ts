@@ -11,7 +11,7 @@ import { LaunchError } from '../core/provider'
 import { ClaudeChecks } from './claude-check'
 import type { CliSource } from './clis'
 import { startArgs } from './codex'
-import { CAN_COMPILE, ended, FakeTerminals, forwarded, nodeOnly, nodeShim, npmShim, plant, tempDir, TEST_CLIS, until, versionManager, WINDOWS, world, type World } from './fixtures/kit'
+import { CAN_COMPILE, ended, FakeTerminals, forwarded, nodeOnly, nodeShim, npmShim, outOfReach, plant, tempDir, TEST_CLIS, until, versionManager, WINDOWS, world, type World } from './fixtures/kit'
 import type { Racer } from './fixtures/race'
 import { quotePath, readRun, RunFolders, terminalCommand, type RunSpec } from './runs'
 import { STATUSLINE_SCRIPT } from './scripts'
@@ -538,6 +538,21 @@ describe('the folder that a stored task names', () => {
       assert.throws(() => all.ensureNeutral(), LaunchError, 'nor does a CLI start behind one')
       assert.deepEqual([tree(place), readdirSync(place)], [before, ['task-1']])
     }
+  })
+
+  it('is neither taken for a wrong one nor used while nobody can tell what is there', () => {
+    const { runs, dir, task } = prepare('x')
+    const back = outOfReach(runs.base, ['lstatSync'])
+    try {
+      assert.equal(runs.access(task), 'out of sight')
+      refused(runs, 'task', dir)
+      assert.equal(runs.removeTask('task'), false)
+      assert.throws(() => runs.create(runs.pathOf('task', 2), { cli: 'claude', args: [], prompt: 'none', cwd: runs.base }), (err: LaunchError) => err instanceof LaunchError && err.nothingStarted)
+    } finally {
+      back()
+    }
+    assert.deepEqual([runs.access(task), runs.access({ id: 'task' }), readdirSync(runs.runs), readdirSync(dir).includes('stop')], ['usable', 'usable', ['task-1'], false])
+    assert.equal(runs.removeTask('task'), true)
   })
 
   it('is the same one when Windows writes its path in another way', { skip: !WINDOWS && 'Windows only' }, () => {
