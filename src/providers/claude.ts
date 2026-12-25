@@ -13,6 +13,7 @@ import { hasNode, openTerminal, screenOf, type TerminalOptions } from './termina
 import { Silence, withoutLauncher } from './waiting'
 
 export interface ClaudeOptions extends TerminalOptions {
+  originalOnly?: boolean
   runs: RunFolders
   /** The person's settings allow checks without being asked. Each one uses some quota. `sure` as in ServiceDeps.options. */
   autoCheck: (sure?: boolean) => boolean | Promise<boolean>
@@ -37,7 +38,7 @@ export class ClaudeProvider implements Provider {
   private queue: Promise<unknown> = Promise.resolve()
   /** What this worker knows of each task's checks. A stored record that goes back must not bring checks back. */
   private readonly spent = new Map<string, ClaudeChecksMade>()
-  private readonly silence = new Silence()
+  readonly silence = new Silence()
 
   constructor(private readonly options: ClaudeOptions) {
     this.now = options.now ?? Date.now
@@ -151,8 +152,9 @@ export class ClaudeProvider implements Provider {
       const failures = unread && auto ? checks.failures + 1 : 0
       const planned = next(failures)
       const seen = decideClaude(reading)
-      if (task.returnRoute && seen.patch?.lastReply !== undefined) {
+      if ((this.options.originalOnly || task.returnRoute) && seen.patch?.lastReply !== undefined) {
         seen.patch.originalTurn = reading.state === 'turn_ended' && reading.originalTurn === true
+        if (this.options.originalOnly && !seen.patch.originalTurn) delete seen.patch.lastReply
       }
       if (reading.state === 'unanswered' && (wasUnanswered(task, this.now()) || (!manual && planned === undefined))) seen.code = 'claude_no_answer'
       const over = unread ? turnEnded(task) : seen.status === 'done' || seen.status === 'failed' || TURN_OVER.has(seen.code)
@@ -183,7 +185,7 @@ export class ClaudeProvider implements Provider {
     const outcome = await this.options.check(cli, sessionId, this.options.runs.ensureNeutral())
     switch (outcome.kind) {
       case 'transcript':
-        return readTranscript(outcome.text, task.returnRoute ? task.prompt : undefined)
+        return readTranscript(outcome.text, this.options.originalOnly || task.returnRoute ? task.prompt : undefined)
       case 'refused':
         return { state: 'unreadable', why: outcome.why, code: outcome.code, says: outcome.says }
       case 'extra_tools':

@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
-const { execute, Refusal } = await import('./agent-command.mjs')
+const { execute, Refusal, pump } = await import('./agent-command.mjs')
 function launcher() {
   const path = join(homedir(), '.orca-cloud-tasks', 'agent-v1', 'host.json')
   const stat = lstatSync(path)
@@ -32,6 +32,15 @@ async function run(...args) {
   return response.result
 }
 try {
+  if (process.argv.length === 3 && process.argv[2] === '--delivery-pulse') {
+    const root = dirname(dirname(fileURLToPath(import.meta.url)))
+    const { treeHash } = await import('./mcp-server.mjs')
+    if (basename(dirname(root)) !== 'jaylooloomi.cloud-tasks' || treeHash(root) !== basename(root))
+      throw new Refusal('unverified_install')
+    launcher()
+    await pump({ home: homedir(), installHash: basename(root), run })
+    process.exit(0)
+  }
   if (process.argv.length !== 3 || process.stdin.isTTY) throw new Refusal('expected_json_stdin')
   let data = ''
   for await (const chunk of process.stdin.setEncoding('utf8')) {

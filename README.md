@@ -87,6 +87,12 @@ The trusted worker runs as your OS account and launches local programs. Orca gra
 
 The Bot can call `cloud_dispatch` and `cloud_wait`, then report the answer here. Ask it to continue the same cloud Codex task to use `cloud_continue`. These calls can spend quota. Use trusted local agents. The caller decides whether you requested cloud work. The plugin checks the installation and session but cannot authenticate a chat message or distinguish every forwarded instruction.
 
+### What if I leave before the answer arrives?
+
+Ask the **same project chat or Bot** to *“Read my Cloud Tasks inbox.”* Look under **Needs attention → Awaiting pickup** in the sidebar. Every unclaimed turn keeps its own result, including the first answer after a Codex follow-up. A receipt means the calling agent confirmed that result. It cannot tell whether a person saw it.
+
+For direct requests made with 1.1.0 or later, the installed plugin resumes checking when Orca runs again. A supported idle local chat can receive a short automated pickup notice and one reminder after an hour. A notice can wake the chat and consume agent quota. It contains no task text, answer or receipt. Busy, closed, group and terminal sessions may receive no notice. Keep the original session, workspace and interface (MCP or CLI). A new chat cannot claim another chat’s answers. [Delivery and recovery](docs/DELIVERY.md)
+
 ### Prefer to review first?
 
 Ask *“Draft a task for cloud Codex. Let me check it before sending.”* Your Bot prepares a draft and shows a short code. Match it to the code above the sidebar editor. Check the service and text, edit if needed, then **click Send to cloud once**. You can also discard it. No item comment is needed. Drafting costs no cloud quota.
@@ -114,6 +120,8 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 | `cloud_follow_up` | Continue the same Codex conversation with a new owner instruction for the completed turn. Uses quota. |
 | `cloud_get` | Read a saved result in the original session without contacting the provider. |
 | `cloud_wait` | Refresh progress on an existing task. Claude checks can use quota. A timeout is a reason to check the same task again. |
+| `cloud_inbox` | List pending deliveries with `{}`. Pass a delivery `id` to read one result and its private receipt. |
+| `cloud_ack` | After incorporating the result in this chat, pass its delivery `id` and `receipt`. Repeating this confirmation is safe. |
 
 **Why can’t my Bot see the tools?** Orca controls delivery by client and workspace. Bots need separate host MCP access. Some clients omit session information. If the plugin cannot verify the scope, it declines the request. A local Bot with permission to run commands can use the verified CLI below. Otherwise use the sidebar. The plugin does not edit Agent settings.
 
@@ -158,7 +166,9 @@ Follow up Codex #12ab34cd 1
 Add a case where the browser times out.
 ```
 
-For direct dispatch the sidebar shows progress only. Ask the original Agent for the reply. It must call `wait` to refresh status. There is no guaranteed automatic wake-up.
+For direct dispatch, the sidebar shows progress and pending pickup counts. Read results in the original chat. Automatic wake-up depends on Orca and an available chat. Claude replies are returned only when the full transcript confirms the submitted turn. Antigravity can return useful text while the status remains unknown.
+
+For CLI recovery from the verified installation use `node scripts/agent.mjs inbox` with `{}` on stdin. Read one result with `{"id":"<delivery ID>"}`. After incorporating it, call `node scripts/agent.mjs ack` with that delivery’s `id` and `receipt` on stdin. The inbox uses the original session and workspace without the original request key. Keep receipts private. Drafts, older item commands and sidebar tasks retain their existing access rules.
 
 <details>
 <summary>Installation checks, private request keys and command reference</summary>
@@ -200,7 +210,7 @@ The list spans workspaces under one OS account. Notifications may reveal status.
 
 Orca plugin storage holds panel and legacy tasks (up to 100), including text, replies, paths and IDs. Older workflows could send repositories. Your home folder's `.orca-cloud-tasks` contains launch files and potentially unredacted output. Panel run files normally age out after 7 days (1–90), subject to tracking and active use.
 
-Agent text, replies, private MCP request keys and run data live separately in `agent-v1/private.json` and `agent-v1/jobs`. Do not assume panel retention applies. The `rows` feed carries neutral IDs, service, timestamps, turns and progress only. It cannot launch work or retrieve replies. Each scan considers up to 512 entries and shows the latest 100 valid summaries updated within 30 days. Other programs under the same OS account can access these files.
+Agent text, replies, pending deliveries, private MCP request keys and run data live separately in `agent-v1/private.json` and `agent-v1/jobs`. Local return addresses in `agent-v1/addresses` hold the Orca session ID. Confirmation removes the pending copy. Original records, run files and addresses can remain. Keep the directory private. Other programs under the same OS account can access it. The neutral feed scans up to 512 entries and shows the latest 100 valid summaries within 30 days, plus unclaimed deliveries. At 500 pending deliveries or near the 6 MiB database limit, collect results before sending more work.
 </details>
 
 ## Remove it

@@ -7,6 +7,7 @@ export const PAGE = 10
 export const MAX_MARKS = 200
 
 export function group(row: TaskRow): 'attention' | 'active' | 'ended' {
+  if (row.pendingDelivery) return 'attention'
   if (row.queued || row.status === 'starting' || row.status === 'running') return 'active'
   if (row.status === 'failed' || (row.status === 'done' && row.provider !== 'antigravity')) return 'ended'
   return 'attention'

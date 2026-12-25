@@ -1,8 +1,9 @@
 // The agent owns the work. These files are display data, never TaskStore records.
 import { randomUUID } from 'node:crypto'
-import { lstatSync, opendirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { lstatSync, statSync, opendirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { directory, read } from './agent-files'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, delimiter, isAbsolute } from 'node:path'
+import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { PROVIDERS, STATUSES, type ProviderId } from './core/types'
 import type { TaskRow } from './core/view'
@@ -52,6 +53,7 @@ export class AgentFeed {
   private readonly root: string
   private readonly lease: string
   private written?: string
+  private pumping = false
 
   constructor(home: string) {
     this.base = join(home, '.orca-cloud-tasks')
@@ -108,7 +110,67 @@ export class AgentFeed {
     } catch { /* If inaccessible, the lease still expires after 60 seconds. */ }
   }
 
-  rows(now = Date.now()): TaskRow[] {
+  // This process never reads private.json. Its metadata detects a missing
+  // public projection after an interrupted write. Only the fixed installed
+  // helper opens the database and verifies the original destination.
+  private deliveries(now: number, installed: boolean): TaskRow[] {
+    if (!directory(this.base, false) || !directory(this.root, false)) return []
+    const db = lstatSync(join(this.root, 'private.json'), { throwIfNoEntry: false })
+    if (!db?.isFile() || db.nlink !== 1 || db.size > 6 * 1024 * 1024) return []
+    const rows: TaskRow[] = []
+    let due = true
+    try {
+      const index = JSON.parse(read(join(this.root, 'delivery-index.json'), 256 * 1024))
+      if (index.version !== 1 || !Array.isArray(index.rows) || index.rows.length > 512) throw Error()
+      for (const entry of index.rows) {
+        const { id, provider, status, createdAt, updatedAt, turns, pendingDelivery } = entry
+        if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id) || !Number.isSafeInteger(pendingDelivery) ||
+            pendingDelivery < 1 || pendingDelivery > 512 || !['failed','unknown','done'].includes(status)) continue
+        // Unacknowledged results survive the 30-day history filter.
+        if (!Number.isSafeInteger(updatedAt) || updatedAt > now + 60_000) continue
+        const row = parse(id + '.json', JSON.stringify({ version: 1, id, provider, status,
+          createdAt, updatedAt, turns, queued: false }), updatedAt)
+        if (row) rows.push({ ...row, pendingDelivery })
+      }
+      due = index.size !== db.size || Math.abs(index.mtime - db.mtimeMs) >= 1 || index.live !== this.agentLive() ||
+        (index.wake !== null && (!Number.isSafeInteger(index.wake) || index.wake <= now))
+    } catch { /* Rebuild from the durable source. */ }
+    if (installed && due && !this.pumping && this.written) this.pulse()
+    return rows
+  }
+
+  private pulse(): void {
+    const root = dirname(dirname(ENTRY))
+    if (basename(dirname(root)) !== 'jaylooloomi.cloud-tasks' || !/^[a-f0-9]{64}$/.test(basename(root))) return
+    const executable = process.platform === 'win32' ? 'node.exe' : 'node'
+    const node = (process.env.PATH ?? '').split(delimiter).map(dir => dir.replace(/^"(.*)"$/, '$1'))
+      .filter(isAbsolute).map(dir => join(dir, executable)).find(file => {
+        try { return statSync(file).isFile() } catch { return false }
+      })
+    if (!node) return
+    const env = { ...process.env }
+    for (const key in env) if (/^(ORCA_|GIT_|NODE_OPTIONS$|NODE_PATH$|OLDPWD$|INIT_CWD$)/i.test(key)) delete env[key]
+    this.pumping = true
+    try {
+      execFile(node, [ENTRY, '--delivery-pulse'], { env, cwd: this.root, windowsHide: true, timeout: 180000 },
+        () => { this.pumping = false })
+    } catch { this.pumping = false }
+  }
+
+  rows(now = Date.now(), installed = false): TaskRow[] {
+    const pending = this.deliveries(now, installed)
+    const list = this.recent(now)
+    const byId = new Map(list.map(r => [r.id, r]))
+    for (const row of pending) {
+      const current = byId.get(row.id)
+      if (current && current.provider === row.provider && current.turns >= row.turns && current.updatedAt >= row.updatedAt)
+        current.pendingDelivery = row.pendingDelivery
+      else byId.set(row.id, row)
+    }
+    return [...byId.values()]
+  }
+
+  private recent(now: number): TaskRow[] {
     const path = join(this.root, 'rows')
     if (!directory(this.base, false) || !directory(this.root, false) || !directory(path, false)) return []
     const rows: TaskRow[] = []

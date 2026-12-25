@@ -547,3 +547,8 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - Windows、Orca 1.4.322、Node 24.13.0。標籤 v1.0.0 指向 `d99758f4858429dbea86f4fa3852ca3e5e05d945`。同一份程式執行 `npm run verify:repeat` 三輪各八項全過，74、65、86 秒。[PR](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51818533793) 及[合併後](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51819339445)三平台 CI 通過。
 - GitHub 安裝版由本機 Bot 呼叫 dispatch、wait、get。三家各一筆合成題，Linux 與隨機答案相符，Codex 用 continue 續問並保留原編號。Antigravity 開啟原會話後狀態仍為不明。驗收腳本寫證據時誤讀空的 observe 結果，用原紀錄確認兩次結束與同一會話，未重送。MCP 用戶端列出九個工具。
 - 320、380、455 像素安裝版與合成資料視窗確認圖示，18 筆篩選失敗後剩 6 筆，封存與還原僅限已結束的 15 筆，重啟後 18 筆仍在。未確認每種輸入法、各引擎原生探索與系統通知送達。淺色選取與未選取的背景同為 #f5f5f5，舊版選取外框測試先失敗，1.0.1 增加主題色外框。
+
+### 2026-12-26　1.1.0 回傳驗證準備
+
+- Windows、Orca 1.4.322、Node 24.13。新跨輪測試在舊實作無法執行背景查詢。初版曾在背景和前景同時查詢時鎖定，也把會話識別碼寫入任務資料庫。現已分離地址，背景遇忙延後。原 100 筆同時展開測試在新分頁只看見 30 筆，改驗四頁 30、30、30、10 筆完整可讀。
+- 4f250db 在隔離目錄以 orca plugin test 重跑面板、Agent 摘要與兩組整合測試，36 項通過。60f26c7 以 node --test scripts/mcp-server.test.mjs 測 13 項通過，包含私庫暫時拒讀、單次通知失敗、原對話未確認、跨輪及停用測試。這些測試使用模擬主機。正式安裝版的完整 SHA、三輪、三平台及雲端驗收結果另見 [1.1.0 發版紀錄](https://github.com/jaylooloomi/orca-cloud-tasks/releases/tag/v1.1.0)。

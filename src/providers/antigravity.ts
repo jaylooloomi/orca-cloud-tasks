@@ -41,7 +41,7 @@ export class AntigravityProvider implements Provider {
   private readonly now: () => number
   /** Tasks whose agent had stopped at the last look, after which work, and when that was reported first. */
   private readonly stops = new Map<string, { worked?: number; reportedAt?: number }>()
-  private readonly silence = new Silence()
+  readonly silence = new Silence()
 
   constructor(private readonly options: AntigravityOptions) {
     this.now = options.now ?? Date.now

@@ -9,6 +9,7 @@ const status = atom<Filter>('all')
 const service = atom<ProviderId | null>(null)
 const filed = atom(false)
 const limit = atom(PAGE)
+const page = atom(0)
 const pending = atom<string | null>(null)
 const archived = atom<string[]>('history-archive-v1', [], { persist: 'plugin' })
 const labels = { all: 'historyAll', active: 'historyActive', attention: 'historyAttention',
@@ -44,6 +45,7 @@ export function taskHistory<T extends { task: TaskRow }>(ordered: T[], lang: Lan
   const count = (label: string, n: number) => label + ' · ' + n
   function resetView() {
     collapse()
+    set(page, 0)
     set(limit, PAGE)
     historyChanged()
   }
@@ -141,5 +143,17 @@ export function taskHistory<T extends { task: TaskRow }>(ordered: T[], lang: Lan
   const more = view.more > 0 ? <Button size="sm" variant="ghost" onPress={() => set(limit, read(limit) + PAGE)}>
     {count(t('earlier'), view.more)}
   </Button> : null
-  return { bar, single, more, visible: view.visible }
+  // Pending deliveries can outlive the normal history window.
+  const size = PAGE * 3
+  const pages = Math.ceil(view.visible.length / size)
+  if (pages <= 1) return { bar, single, more, visible: view.visible }
+  const current = Math.min(read(page), pages - 1)
+  const go = (n: number) => { collapse(); set(page, n) }
+  const navigation = <Box direction="row" gap="xs" align="center">
+    <Button size="xs" variant="ghost" disabled={current === 0} onPress={() => go(current - 1)}>{t('previousPage')}</Button>
+    <Text muted size="xs">{String(current + 1) + ' / ' + pages}</Text>
+    <Button size="xs" variant="ghost" disabled={current + 1 >= pages} onPress={() => go(current + 1)}>{t('nextPage')}</Button>
+  </Box>
+  return { bar: <Stack gap="xs">{bar}{navigation}</Stack>, single, more: current + 1 === pages ? more : null,
+    visible: view.visible.slice(current * size, (current + 1) * size) }
 }

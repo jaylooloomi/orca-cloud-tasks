@@ -13,6 +13,13 @@ it('never archives an unresolved task or treats a stopped Antigravity session as
   }
   assert.equal(group(row('two', { provider: 'antigravity' }).task), 'attention')
   assert.equal(group(row('three', { queued: true, status: 'pending' }).task), 'active')
+  for (const status of ['failed', 'done'] as const) {
+    const waiting = row('unread', { status, pendingDelivery: 2 })
+    const view = history([waiting], [stamp(waiting.task)], false, 'attention', null, PAGE)
+    assert.deepEqual(view.visible, [waiting])
+    assert.deepEqual(view.eligible, [])
+    assert.equal(view.archivedCount, 0)
+  }
 })
 
 it('paginates only ended records and shows all attention and active tasks', () => {
