@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.1.0-informational" alt="version 1.1.0"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.1.1-informational" alt="version 1.1.1"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
   <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
@@ -72,6 +72,8 @@
 | **OpenAI Codex** | 閱讀本輪回覆，符合條件時可以續問。命令列工具的預設帳號可能與 Orca 帳號不同。 |
 | **Claude Code** | 查看回覆，遇到提問時開啟原終端機。查詢進度可能額外消耗額度。 |
 | **Google Antigravity** | 追蹤進度。停止後請到原終端機查看。「狀態不明」表示命令列工具無法確認結果。 |
+
+在 Windows 上，1.1.0 版會把每一次 Antigravity 的 MCP 呼叫都拒絕，回報 `unverified_install`，因為 Orca 傳給外掛的是單純的 `orca` 名稱。1.1.1 版改為讀取外掛自己的租約（lease）中記錄的 CLI 路徑，其餘檢查維持不變。目前只有以替身工具完成的測試，尚未做 Antigravity 的實機測試。
 
 Claude 和 Antigravity 需要一個開著的本機工作區來放置終端機。遇到登入或信任提示，請先核對帳號和資料夾。若出現預期外的上傳要求，請拒絕。無法確定是否已送出時，先確認原任務，避免重複派工。
 
