@@ -21,6 +21,8 @@ export function canContinue(t: TaskRecord): boolean {
  */
 export function offersFollowUp(t: TaskRecord): boolean {
   if (!canContinue(t)) return false
-  if (t.evidence.at(-1)?.code === 'follow_up_not_sent') return true
-  return t.replyTurn === t.turns && typeof t.lastReply === 'string' && /[^\s\p{C}]/u.test(t.lastReply)
+  // A retry still needs the answer that came before it on record.
+  const answered = typeof t.lastReply === 'string' && /[^\s\p{C}]/u.test(t.lastReply)
+  if (t.evidence.at(-1)?.code === 'follow_up_not_sent') return answered
+  return t.replyTurn === t.turns && answered
 }

@@ -525,6 +525,27 @@ describe('the worker', () => {
     assert.equal(w.calls().length, before)
   })
 
+  test('a stopped Antigravity turn with its CLI reopened: no Follow up and one close_cli note, until that CLI closes', async () => {
+    const { appendFileSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')
+    const dir = `${home}/.orca-cloud-tasks/runs/agy-open-1`
+    const events = `${dir}/events.jsonl`
+    const alive = `${dir}/alive`
+    mkdirSync(dir, { recursive: true })
+    // The launcher of the reopened CLI is this test process, and it keeps its sign of life.
+    writeFileSync(events, JSON.stringify({ type: 'launcher', command: 'node', args: [], pid: process.pid, t: Date.now() }) + '\n')
+    writeFileSync(alive, '')
+    const at = Date.now()
+    const stopped = record({ id: 'agy-open', provider: 'antigravity', panel: true, status: 'unknown', turns: 1, replyTurn: 1, lastReply: 'the answer', cloudId: 'conv-1', prompt: 'first', runDir: dir, createdAt: at, updatedAt: at, evidence: [{ at, status: 'unknown', code: 'agy_stopped' }] })
+    const { worker } = await start({ storage: { 'task.agy-open': JSON.parse(JSON.stringify(stopped)) } })
+    const open = (await worker.request('tasks.get', { id: 'agy-open' })).task!
+    assert.deepEqual([open.can.followUp, open.followUpNote], [false, 'close_cli'])
+    // The reopened CLI exits and prints its id again: the button is back, and no note is shown.
+    rmSync(alive, { force: true })
+    appendFileSync(events, JSON.stringify({ type: 'exit', t: Date.now(), code: 0 }) + '\n')
+    const closed = (await worker.request('tasks.get', { id: 'agy-open' })).task!
+    assert.deepEqual([closed.can.followUp, closed.followUpNote], [true, undefined])
+  })
+
   test('removes a task that may still run only when the person was warned', async () => {
     const { worker } = await start({ storage: { 'task.runs': plain(record({ id: 'runs', status: 'running', turns: 1, updatedAt: Date.now() })) as never } })
     for (const input of [{ id: 'runs', warned: false }, { id: 'runs' }, { id: 'runs', warned: 'yes' }]) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { canContinue } from './followup'
+import { canContinue, offersFollowUp } from './followup'
 import { canTransition } from './state'
 import { record } from './fakes'
 import type { ReasonCode, TaskRecord, TaskStatus } from './types'
@@ -51,5 +51,14 @@ describe('after Esc was accepted and the agent stopped', () => {
     assert.equal(stoppedWithAnswer({ provider: t.provider, status: t.status, reason: t.evidence.at(-1), reply: t.lastReply, replyTurn: t.replyTurn, turns: t.turns }), true)
     assert.equal(canContinue(t), false, 'no printed id: no follow-up')
     assert.equal(canContinue({ ...t, cloudId: 'c-1' }), true, 'with the printed id, and the CLI closed, the service allows it')
+  })
+})
+
+describe('offersFollowUp: a retry needs an answer on record', () => {
+  const unsent = (lastReply: string | undefined) => record({ provider: 'antigravity', status: 'unknown', cloudId: 'c-1', turns: 2, replyTurn: 1, lastReply, evidence: [{ at: 1, status: 'unknown', code: 'follow_up_not_sent' }] })
+  it('a retry without an earlier non-blank answer is not offered', () => {
+    assert.equal(offersFollowUp(unsent(undefined)), false)
+    assert.equal(offersFollowUp(unsent('  \n ')), false, 'blank text is no answer')
+    assert.equal(offersFollowUp(unsent('earlier answer')), true)
   })
 })
