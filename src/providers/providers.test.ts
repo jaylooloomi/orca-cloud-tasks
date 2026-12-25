@@ -1015,6 +1015,80 @@ describe('antigravity', () => {
     await s.service.tick()
     assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'agy_closed'], 'idle after a resume proves nothing')
   })
+
+  it('a follow-up sends its text to the same conversation, and only its own answer is kept for it', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id printed at the end')
+    const cloudId = s.task(id).cloudId!
+    // A signal that stays would end the next CLI at once: it is removed, and each CLI gets its own.
+    rmSync(join(s.w.dir, 'quit'), { force: true })
+
+    await s.service.followUp(id, 'second', 1)
+    await until(() => s.w.calls('agy').length === 2, 'the second start')
+    const args = s.w.calls('agy')[1]!.args
+    assert.deepEqual(args.slice(-2), [`--conversation=${cloudId}`, '-i=second'])
+    await until(async () => (await s.service.tick(), s.task(id).turns === 2 && s.task(id).lastReply === 'answer of second'), 'the answer of the follow-up')
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, s.task(id).replyTurn], ['unknown', 'agy_stopped', 2])
+
+    // The conversation the id names is the one that was continued: nothing else was started.
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId === cloudId && last(s.task(id)).code === 'agy_stopped' && s.task(id).turns === 2), 'the end')
+    assert.equal(s.w.calls('agy').length, 2, 'nothing else was started')
+  })
+
+  it('a follow-up that prints another conversation at its end is not shown as the same one', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id')
+    rmSync(join(s.w.dir, 'quit'), { force: true })
+    s.w.set('agy', { mode: 'other-id' })
+    await s.service.followUp(id, 'second', 1)
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'answer of second'), 'the answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).turns === 2 && s.task(id).evidence.at(-1)!.code === 'agy_other_conversation'), () => 'the refusal')
+    assert.equal(s.task(id).cloudId, '01234567-89ab-4cde-8f01-23456789abcd')
+  })
+
+  it('a follow-up that could not start is shown as not sent, keeps the answer, and is not sent twice', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id')
+    rmSync(join(s.w.dir, 'quit'), { force: true })
+    // The folder of runs is in the way: no run folder of the next turn can be made.
+    const aside = `${s.runs.runs}-aside`
+    renameSync(s.runs.runs, aside)
+    writeFileSync(s.runs.runs, '')
+    await s.service.followUp(id, 'second', 1)
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, s.task(id).lastReply], ['unknown', 'follow_up_not_sent', 'the answer'])
+    assert.equal(s.w.calls('agy').length, 1, 'nothing was started')
+
+    unlinkSync(s.runs.runs)
+    renameSync(aside, s.runs.runs)
+    await s.service.followUp(id, 'second', s.task(id).turns)
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'answer of second'), 'the answer of the next turn')
+    assert.equal(s.w.calls('agy').length, 2)
+  })
+
+  it('a second follow-up for a turn that is already there is refused', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id')
+    await s.service.followUp(id, 'second', 1)
+    await assert.rejects(s.service.followUp(id, 'third', 1), (err: { message?: string }) => /turn_changed/.test(String(err.message ?? err)))
+  })
 })
 
 describe('antigravity, with a CLI that the test plays', () => {
