@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.1.1-informational" alt="version 1.1.1"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.2.0-informational" alt="version 1.2.0"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
   <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
@@ -232,7 +232,7 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 - 面板 Claude 自動檢查約一分鐘後開始，間隔逐步拉長至十分鐘，正常最多 24 次。舊版每次約 US$0.0005 到 0.0008，依帳號與版本而變。展開列不查服務。「立即檢查」與 Agent 的 `wait` 可能額外使用 Claude 額度，關閉自動檢查後仍可手動查。
 - 「已回覆」只表示本輪有可讀答案。Codex 依完成事件，Claude 依工作階段紀錄判斷本輪結束。請自行驗證答案，Claude 的錯誤可能像一般回覆。Antigravity 可直接在雲端執行命令，停止也可能是取消、提問或錯誤，只能列為「狀態不明」。請核對原終端機。
 - 需要信任或登入時，請本人核對原終端機、路徑與帳號再決定。若意外要求上傳專案，停止並拒絕。Claude 螢幕閱讀模式可能漏判上傳選單，約 90 秒後變為狀態不明。舊流程回答後可能仍顯示先前問題達 90 秒。請勿因此重送。Antigravity 啟動時只為這次工作階段信任專用空目錄。停止的範圍見下方「停止任務」。
-- **停止任務。** 只在排隊中、尚未送出的任務，可以收回，不會送出任何內容。執行中的 Antigravity 任務按「停止」後會先確認，然後只在該任務自己的終端機、且終端機以輸入列顯示任務文字時按一次 Esc。命令列工具印出 `Interrupted` 後狀態才會改變；在那之前面板只顯示「已要求停止」。Claude 的雲端工作階段沒有外掛能使用的停止指令，面板會顯示工作階段網址，只有擁有者能在該網頁停止。Codex 在 codex-cli 0.179.0 沒有停止指令，請到 Codex 網頁停止。關閉 Claude 的終端機不會影響雲端，因為它的命令列工具已經結束。關閉 Antigravity 的終端機未經測試。
+- **停止任務。** 只在排隊中、尚未送出的任務，可以收回，不會送出任何內容。執行中的 Antigravity 任務按「停止」後會先確認，然後只在該任務自己的終端機、且終端機以輸入列顯示任務文字時按一次 Esc。命令列工具印出 `Interrupted` 後狀態才會改變；在那之前面板只顯示「已要求停止」。停止後的 Antigravity 任務會顯示「已停止，有回答可看」與最後的回答，此標籤不表示這一輪已完成。Antigravity 停止後遠端的狀態沒有確認。停止只適用於側欄任務。Claude：面板會顯示工作階段網址，只有擁有者能在該網頁停止，續問也在該網頁進行。Codex 在 codex-cli 0.179.0 沒有停止指令，請到 Codex 網頁停止。關閉 Claude 的終端機不會影響雲端，因為它的命令列工具已經結束。關閉 Antigravity 的終端機未經測試。
 - 只支援本機。Windows 終端機啟動依賴 PowerShell。外掛環境可能不含代理伺服器設定。Claude 內部紀錄工具或 CLI 版本變動都可能使狀態失準。
 
 <details>
