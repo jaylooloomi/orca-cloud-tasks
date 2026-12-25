@@ -1015,6 +1015,128 @@ describe('antigravity', () => {
     await s.service.tick()
     assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'agy_closed'], 'idle after a resume proves nothing')
   })
+
+  it('a follow-up sends its text to the same conversation, and only its own answer is kept for it', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id printed at the end')
+    const cloudId = s.task(id).cloudId!
+    // A signal that stays would end the next CLI at once: it is removed, and each CLI gets its own.
+    rmSync(join(s.w.dir, 'quit'), { force: true })
+
+    await s.service.followUp(id, 'second', 1)
+    await until(() => s.w.calls('agy').length === 2, 'the second start')
+    const args = s.w.calls('agy')[1]!.args
+    assert.deepEqual(args.slice(-2), [`--conversation=${cloudId}`, '-i=second'])
+    await until(async () => (await s.service.tick(), s.task(id).turns === 2 && s.task(id).lastReply === 'answer of second'), 'the answer of the follow-up')
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, s.task(id).replyTurn], ['unknown', 'agy_stopped', 2])
+
+    // The conversation the id names is the one that was continued: nothing else was started.
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId === cloudId && last(s.task(id)).code === 'agy_stopped' && s.task(id).turns === 2), 'the end')
+    assert.equal(s.w.calls('agy').length, 2, 'nothing else was started')
+  })
+
+  it('a follow-up that prints another conversation at its end is not shown as the same one', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id')
+    rmSync(join(s.w.dir, 'quit'), { force: true })
+    s.w.set('agy', { mode: 'other-id' })
+    await s.service.followUp(id, 'second', 1)
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'answer of second'), 'the answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).turns === 2 && s.task(id).evidence.at(-1)!.code === 'agy_other_conversation'), () => 'the refusal')
+    assert.equal(s.task(id).cloudId, '01234567-89ab-4cde-8f01-23456789abcd')
+  })
+
+  it('a follow-up whose folder cannot be made is not sent, is not shown as sent, and is not repeated', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id')
+    rmSync(join(s.w.dir, 'quit'), { force: true })
+    // The folder of the next turn is in the way, so the CLI cannot be handed the text.
+    writeFileSync(s.runs.pathOf(id, 2), '')
+    await s.service.followUp(id, 'second', 1)
+    // Not provable as unsent, so it is unknown and is never sent again by a retry.
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, s.task(id).lastReply], ['unknown', 'launch_unclear', 'the answer'])
+    assert.equal(s.w.calls('agy').length, 1, 'nothing was started')
+    // Its folder cannot be read, so the CLI cannot be shown to be closed: no second start, whatever the turn number.
+    await assert.rejects(s.service.followUp(id, 'second', 2), (err: { code?: string }) => err.code === 'cli_open')
+    assert.equal(s.w.calls('agy').length, 1)
+  })
+
+  it('stopped with its CLI still open: a follow-up is refused before anything is sent, and the turn is not used', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    // Nothing has ended the CLI: it stays open at its prompt, so no id is printed yet.
+    assert.equal(s.task(id).cloudId, undefined)
+    await assert.rejects(s.service.followUp(id, 'second', 1), (err: { code?: string }) => err.code === 'cli_open')
+    assert.deepEqual([s.task(id).turns, s.task(id).status, last(s.task(id)).code, s.task(id).followUp], [1, 'unknown', 'agy_stopped', undefined])
+    assert.equal(s.w.calls('agy').length, 1, 'no second CLI was started')
+    assert.equal(s.service.followUpNote(s.task(id)), 'close_cli')
+    // The same refusal is given again, and nothing about the first turn changes.
+    await assert.rejects(s.service.followUp(id, 'second', 1), (err: { code?: string }) => err.code === 'cli_open')
+    assert.equal(s.task(id).turns, 1)
+  })
+
+  it('reopened, and its CLI is still alive: a follow-up is refused, and it is not sent beside that CLI', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id')
+    rmSync(join(s.w.dir, 'quit'), { force: true })
+    assert.equal(await s.service.open(id), 'resumed')
+    await until(() => s.w.calls('agy').length === 2, 'the reopened CLI')
+    await assert.rejects(s.service.followUp(id, 'second', 1), (err: { code?: string }) => err.code === 'cli_open')
+    assert.equal(s.task(id).turns, 1)
+    assert.equal(s.w.calls('agy').length, 2, 'the reopened CLI is the only one')
+    // Once it is closed, the same follow-up can be sent.
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.service.busy(s.task(id)) === false), () => 'the reopened CLI closed ' + JSON.stringify(s.task(id).evidence.slice(-2)))
+    await s.service.followUp(id, 'second', 1)
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'answer of second'), 'the answer of the follow-up')
+    assert.equal(s.w.calls('agy').length, 3)
+  })
+
+  it('a note about follow-up only for a stopped turn: none while starting, running or waiting for the person', async () => {
+    const s = await setup()
+    s.w.set('agy', { mode: 'work' })
+    const id = await s.send('antigravity', 'first')
+    assert.equal(s.task(id).status, 'starting')
+    assert.equal(s.service.followUpNote(s.task(id)), undefined)
+    await s.reach(id, 'running')
+    assert.equal(s.service.followUpNote(s.task(id)), undefined, 'running: the CLI is working, nobody is told to close it')
+    const asking = await setup()
+    asking.w.set('agy', { mode: 'ask' })
+    const waiting = await asking.send('antigravity', 'first')
+    await asking.reach(waiting, 'needs_input')
+    assert.equal(asking.service.followUpNote(asking.task(waiting)), undefined, 'needs_input: no note')
+  })
+
+  it('a second follow-up for a turn that is already there is refused', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id')
+    await s.service.followUp(id, 'second', 1)
+    await assert.rejects(s.service.followUp(id, 'third', 1), (err: { message?: string }) => /turn_changed/.test(String(err.message ?? err)))
+  })
 })
 
 describe('antigravity, with a CLI that the test plays', () => {

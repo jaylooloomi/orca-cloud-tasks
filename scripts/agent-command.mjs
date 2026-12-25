@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { randomBytes, createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promptProblem } from '../src/core/prompt.ts'
+import { canContinue } from '../src/core/followup.ts'
 import { TaskService } from '../src/core/service.ts'
 import { TaskStore, isTaskRecord } from '../src/core/store.ts'
 import { liveCount } from '../src/core/scheduler.ts'
@@ -496,8 +497,9 @@ async function step(cmd, input, options, root) {
       requireThat(existing && existing.turns >= receipt.turn, 'unknown_outcome')
       requireThat(existing.turns === receipt.turn, 'turn_changed')
     } else {
-      requireThat(start ? !existing : provider === 'codex' && existing.turns === input.after &&
-        existing.status === 'done' && existing.cloudId, 'invalid_turn')
+      requireThat(start ? !existing : existing?.provider === provider && existing.turns === input.after && canContinue(existing), 'invalid_turn')
+      // Refused before any receipt is kept: a refusal must not spend the request or the turn.
+      if (!start) requireThat(!service.busy(existing), 'cli_open')
       requireThat(!promptProblem(provider, input.prompt.trim()), 'invalid_prompt')
       requireThat(!db.grants[grant], 'instruction_already_used')
       if (!start) requireThat(store.list().filter(t => t.id.startsWith(id.slice(0, 8)) && db.owners[t.id] === owner).length === 1, 'ambiguous_task')

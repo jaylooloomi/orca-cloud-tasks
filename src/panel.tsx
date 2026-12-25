@@ -24,7 +24,7 @@ const edited = atom(false)
 const available = atom<string | null>(null)
 // Persist only an opaque receipt. A reload or edit after a lost response is not a fresh dispatch.
 const requestKey = atom('pending-dispatch-key', '', { persist: 'plugin' })
-const follow = atom<{ id: string; after: number } | null>(null)
+const follow = atom<{ id: string; after: number; provider: ProviderId } | null>(null)
 const replies = atom<Record<string, string>>({})
 let revision = 0
 let opened = 0
@@ -47,7 +47,8 @@ async function showDetail(row?: TaskRow) {
 }
 
 function canAsk(row: TaskRow) {
-  return row.panel && row.provider === 'codex' && row.status === 'done' && row.turns > 0 && row.answeredTurn === row.turns
+  // Only what the core allows (core/followup.ts): a finished Codex turn, or a stopped Antigravity turn.
+  return row.panel && row.followUp === true && row.turns > 0 && row.answeredTurn === row.turns
 }
 
 function emptyComposer(selected: ProviderId | null = null) {
@@ -142,6 +143,7 @@ function error(lang: Lang, result: Answer) {
     case 'no_workspace': return ui(lang, 'unsafe')
     case 'service_disabled': case 'settings_unread': return ui(lang, 'unavailable')
     case 'task_changed': case 'turn_changed': case 'not_done': return ui(lang, 'changed')
+    case 'cli_open': return ui(lang, 'closeCliFirst')
     case 'prompt_size': case 'prompt_characters': case 'prompt_is_session': case 'prompt_is_command': return ui(lang, 'invalid')
     default: return ui(lang, 'uncertain')
   }
@@ -197,7 +199,7 @@ function compose(lang: Lang) {
   const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
   const settings = read(enabled)
   const target = read(follow)
-  const provider = target ? 'codex' : read(service)
+  const provider = target ? target.provider : read(service)
   const source = target ? null : read(suggestion)
   const shareWith = source ? read(sharing) : null
   const waiting = read(available)
@@ -211,7 +213,7 @@ function compose(lang: Lang) {
     if (!ready || !provider || target !== read(follow)) return t('changed')
     if (target) {
       if (value !== read(replies)[slot]) return t('changed')
-      const result = await plugin.request('tasks.followUp', { ...target, text: value })
+      const result = await plugin.request('tasks.followUp', { id: target.id, after: target.after, text: value })
       if (!result.ok) return error(lang, result)
       set(replies, { ...read(replies), [slot]: '' })
       set(follow, null)
@@ -294,7 +296,7 @@ function compose(lang: Lang) {
           : <Box grow minWidth={0}><Text muted size="xs">{t('textOnly')}</Text></Box>}
         <Box shrink={false}>
           <Button size="sm" icon="cloud" variant="solid" tone="accent" disabled={!ready || locked} onPress={send}>
-            {locked ? t('sending') : target ? t('followSend') : t('send')}
+            {locked ? t('sending') : target ? t(target.provider === 'antigravity' ? 'followSendAgy' : 'followSend') : t('send')}
           </Button>
         </Box>
       </Box>
@@ -357,6 +359,8 @@ function details(row: TaskRow, lang: Lang) {
   return (
     <Stack gap="sm">
       {stopped ? <Text size="sm">{ui(lang, 'agyStoppedAnswer')}</Text> : d.reason && !redundant ? <Text size="sm">{reasonText(lang, d.reason.code, d.reason.because)}</Text> : null}
+      {d.followUpNote ? <Text size="sm">{t(d.followUpNote === 'close_cli' ? 'closeCliFirst' : 'noConversationId')}</Text> : null}
+      {d.provider === 'claude' && d.link && !d.can.followUp ? <Text size="sm">{t('claudeNoFollowUp')} {d.link}</Text> : null}
       {(current || stopped) && d.reply ? <Text>{answerText(d.reply)}</Text> : null}
       <Box direction="row" wrap gap="xs">
         {d.hasTerminal ? <Button size="sm" disabled={locked} onPress={() => act(lang, async () => {
@@ -370,7 +374,7 @@ function details(row: TaskRow, lang: Lang) {
             </Button> : null}
         {current && canAsk(row) && d.can.followUp
           ? <Button size="xs" icon="agent" variant="ghost" disabled={locked} onPress={() => {
-              set(follow, { id: d.id, after: d.turns })
+              set(follow, { id: d.id, after: d.turns, provider: d.provider })
               set(expanded, null)
               set(notice, '')
               void showDetail()

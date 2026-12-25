@@ -372,3 +372,34 @@ test('discard and expiry keep only an opaque receipt and cannot authorize a late
   }
   assert.ok(!readdirSync(root).includes('private.json'))
 })
+
+test('cloud_continue for Antigravity: one turn per request, a wrong turn is refused, an open CLI blocks it', async t => {
+  const { home, root } = sandbox(t)
+  const agy = new FakeProvider('antigravity')
+  agy.supportsFollowUp = true
+  agy.seen = { status: 'unknown', code: 'agy_stopped', patch: { cloudId: '01234567-89ab-4cde-8f01-23456789abcd', lastReply: 'ANSWER' } }
+  const options = { home, session, run: fakeOrca, providers: { codex: new FakeProvider('codex'), claude: new FakeProvider('claude'), antigravity: agy } }
+  const first = await execute('dispatch', { provider: 'antigravity', prompt: 'first', requestId: '1'.repeat(32), key: 'a'.repeat(32) }, options)
+  const { id } = first
+  assert.equal((await execute('wait', { id, key: 'a'.repeat(32), timeoutMs: 7000 }, options)).reply, 'ANSWER')
+  assert.deepEqual(agy.sent, ['first'])
+
+  const continued = { id, key: 'a'.repeat(32), after: 1, prompt: 'second', requestId: '2'.repeat(32) }
+  // The CLI of this conversation is still open: nothing is sent, and the same request is not used up by the refusal.
+  agy.busy = () => true
+  await assert.rejects(execute('continue', continued, options), /cli_open/)
+  assert.deepEqual(agy.sent, ['first'])
+  agy.busy = () => false
+
+  // A turn that is not the last one the person saw is refused.
+  await assert.rejects(execute('continue', { ...continued, after: 2, requestId: '3'.repeat(32) }, options), /invalid_turn/)
+  assert.deepEqual(agy.sent, ['first'])
+
+  const sent = await execute('continue', continued, options)
+  assert.equal(sent.turns, 2)
+  assert.deepEqual(agy.sent, ['first', 'second'])
+  // The same request again is the same turn: it is not sent a second time.
+  const again = await execute('continue', continued, options)
+  assert.equal(again.turns, 2)
+  assert.deepEqual(agy.sent, ['first', 'second'])
+})

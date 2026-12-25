@@ -72,7 +72,8 @@ export const REASONS = [
   'agy_silent',
   'agy_error',
   'agy_closed',
-  'agy_not_reopened'
+  'agy_not_reopened',
+  'agy_other_conversation'
 ] as const
 export type ReasonCode = (typeof REASONS)[number]
 

@@ -1,6 +1,7 @@
 // What the panel gets to see of a task. Long texts stay out of the list, because Orca draws at most
 // 512 KiB in one panel; the details of one task have them in full.
 import { stoppedWithAnswer } from './agy-answer'
+import { canContinue } from './followup'
 import { clip, type Evidence, type ProviderId, type TaskRecord, type TaskStatus } from './types'
 import { scrub } from './private'
 import { stopWay, type StopWay } from './stop'
@@ -40,6 +41,8 @@ export interface TaskDetail extends TaskSummary {
   /** True only when the original terminal is still bound to a panel task. */
   hasTerminal?: true
   canRestore?: true
+  /** Why a stopped task has no follow-up here: see TaskService.followUpNote. */
+  followUpNote?: 'close_cli' | 'no_id'
   prompt: string
   workspacePath: string
   reply?: string
@@ -69,6 +72,8 @@ export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'panel' | 'shortTitl
   pendingDelivery?: number
   /** A stopped Antigravity agent whose answer was read. Only this flag goes to the list, never the text. */
   stoppedAnswer?: true
+  /** Only the follow-up flag goes to the list (core/followup.ts). */
+  followUp?: true
 }
 
 /** Explicit allowlist for tasks.list. A new detail field must never reach the panel by default. */
@@ -76,6 +81,7 @@ export function rowOf(t: TaskRecord): TaskRow {
   return {
     id: t.id,
     ...(t.panel === true ? { panel: true as const } : {}),
+    ...(canContinue(t) ? { followUp: true as const } : {}),
     provider: t.provider,
     shortTitle: taskLabel(t.shortTitle, t.prompt),
     answeredTurn: typeof t.lastReply === 'string' && /[^\s\p{C}]/u.test(t.lastReply) ? t.replyTurn : undefined,
@@ -105,7 +111,7 @@ export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): 
     nextCheckAt: t.checks?.nextAt,
     can: {
       check: t.status !== 'pending' && t.runDir !== undefined,
-      followUp: t.provider === 'codex' && t.status === 'done' && t.cloudId !== undefined,
+      followUp: canContinue(t),
       open: t.terminalId !== undefined || (t.provider === 'antigravity' && t.cloudId !== undefined)
     }
   }

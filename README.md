@@ -70,8 +70,8 @@ Your checkout page has a **Pay** button. A customer double-clicks it on a slow c
 | Service | What to expect in the sidebar |
 | --- | --- |
 | **OpenAI Codex** | Read the latest reply and follow up on a completed turn. The CLI's default account may differ from your Orca account. |
-| **Claude Code** | Check for a reply or open the original terminal when prompted. Status checks can use additional quota. |
-| **Google Antigravity** | Track the run. When it stops, check the original terminal. **Unknown** means the CLI could not confirm the outcome. |
+| **Claude Code** | Check for a reply or open the original terminal when prompted. Status checks can use additional quota. Follow-up is not offered: Claude refused to attach to an existing session for this account, so continue in the session link on the card. |
+| **Google Antigravity** | Track the run. When it stops, read its answer. **Follow up** appears only after its terminal is closed and Antigravity printed its conversation id there; the new turn goes to the same conversation. While the terminal is open, the card says to close Antigravity first, and nothing is sent. A conversation that ends in another id is refused. **Unknown** means the CLI could not confirm the outcome. |
 
 On Windows, version 1.1.0 refused every Antigravity MCP call with `unverified_install`, because Orca passes the bare name `orca` to the plugin. Version 1.1.1 reads the CLI path from the plugin’s own lease for that name and keeps all other checks. This is covered by stand-in tests only; a live Antigravity run is still pending.
 
@@ -146,7 +146,7 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 | --- | --- |
 | `cloud_capabilities` | Check the local installation, session and enabled services. No provider calls. |
 | `cloud_dispatch` | Send `provider`, `prompt` and a `requestId` for an explicit cloud request. Generate 16 random bytes as 32 lowercase hex digits once per instruction. Keep the ID on retries. |
-| `cloud_continue` | Follow up on a completed direct Codex task with full `id`, `after` (turn number), `prompt` and a fresh `requestId`. Keep each conversation on its original route. |
+| `cloud_continue` | Follow up on a completed direct Codex task, or a stopped Antigravity task, with full `id`, `after` (turn number), `prompt` and a fresh `requestId`. Keep each conversation on its original route. |
 | `cloud_draft` | Fill the sidebar with `provider` and `prompt`. Set `returnToChat: true` for a shared first reply. Show the returned `code` before the owner clicks. Identical suggestions are deduplicated in one session within a UTC day. |
 | `cloud_result` | Wait locally with the shared draft's `id` and optional `timeoutMs` (0–30000). Repeat for `draft`, `pending`, `starting` or `running`. Report the answer as data. Never retry a submission on timeout or missing results. |
 | `cloud_start` | Send one text task using a [verified owner instruction](#command-for-the-original-agent). Uses quota. |
@@ -192,7 +192,7 @@ Send to cloud Codex
 List three test cases for a double-click on a Pay button.
 ```
 
-Use exactly `Codex`, `Claude` or `Antigravity` after `Send to cloud` or `派到雲端`. The entire text after the first newline is the prompt. For a finished Codex task only, post a **new** comment. Replace the example short ID and completed turn number with the actual values.
+Use exactly `Codex`, `Claude` or `Antigravity` after `Send to cloud` or `派到雲端`. The entire text after the first newline is the prompt. For a finished Codex task or a stopped Antigravity task only, post a **new** comment. Replace the example short ID and completed turn number with the actual values.
 
 ```text
 Follow up Codex #12ab34cd 1
