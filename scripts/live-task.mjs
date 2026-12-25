@@ -112,9 +112,11 @@ export async function liveTask(options) {
   let shown = ''
   const run = (task) => runs.read(task, now())
   /** Looks as often as the plugin does, and prints every new reason. `unknown` is the end, unless `goesOn`. */
+  // Time that the CLI has waited for a person, over all its questions together (`person` is the budget).
+  let asked = 0
+  let askedSince
   async function until(what, ok, { time = limit, goesOn = false } = {}) {
     const end = Date.now() + time
-    let asking
     for (;;) {
       await service.tick()
       const task = service.get(id)
@@ -122,8 +124,13 @@ export async function liveTask(options) {
       const state = `${task.status}: ${last.code}${last.detail ? ` (${last.detail})` : ''}, cloud id ${short(task.cloudId)}`
       if (state !== shown) say((shown = state))
       if (ok(task, last)) return task
-      asking = task.status === 'needs_input' ? (asking ?? Date.now()) : undefined
-      if (asking !== undefined && Date.now() - asking > person) throw new Error(`${what} waits for a person: ${state}`)
+      if (task.status === 'needs_input') askedSince ??= Date.now()
+      else if (askedSince !== undefined) {
+        asked += Date.now() - askedSince
+        askedSince = undefined
+      }
+      const waited = asked + (askedSince === undefined ? 0 : Date.now() - askedSince)
+      if (waited > person) throw new Error(`${what} waits for a person: ${state}`)
       // A Claude session that could not be read once is read again, as in the plugin.
       const over = task.status === 'failed' || (task.status === 'unknown' && !goesOn && task.checks?.nextAt === undefined)
       if (over) throw new Error(`${what}: ${state}`)

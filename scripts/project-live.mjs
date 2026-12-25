@@ -20,7 +20,12 @@ import { liveTask, short } from './live-task.mjs'
 import { orca, OrcaTerminals } from './orca-terminals.mjs'
 
 const REPOSITORY = 'https://github.com/jaylooloomi/orca-cloud-tasks.git'
-const { values } = parseArgs({ options: { live: { type: 'boolean', default: false } } })
+const { values } = parseArgs({
+  options: { live: { type: 'boolean', default: false }, 'wait-for-owner': { type: 'boolean', default: false } }
+})
+// With --wait-for-owner, the person answers the CLI's questions in its terminal: up to 25 minutes of questions in
+// total, then the run keeps watching. The script never answers, types into or focuses the terminal.
+const OWNER_WAIT = { person: 25 * 60_000, limit: 40 * 60_000, title: 'Cloud Tasks project test' }
 const clis = checkSource(cliSource())
 const started = Date.now()
 const masked = (text) => text.replace(/\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f-]{18,}/gi, '$1…')
@@ -48,11 +53,12 @@ async function main() {
   const checkout = join(mkdtempSync(join(tmpdir(), 'cloud-tasks-project-clone-')), 'orca-cloud-tasks')
   const cloned = spawnSync('git', ['clone', '--quiet', '--depth', '1', REPOSITORY, checkout], { encoding: 'utf8', windowsHide: true })
   if (cloned.status !== 0) return finish('FAIL', 1, 'the clone from GitHub failed')
-  const port = new OrcaTerminals({})
+  const wait = values['wait-for-owner'] ? OWNER_WAIT : {}
+  const port = new OrcaTerminals({ title: wait.title })
   try {
     const { proved, task } = await liveTask({
       provider: 'claude', clis, base, project: checkout, port, say, repository: true,
-      version: undefined
+      version: undefined, ...wait
     })
     finish('PASS', 0, `${proved.join(', ')}; cloud id ${short(task.cloudId)}`)
   } catch (err) {

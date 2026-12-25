@@ -57,11 +57,13 @@ export class OrcaTerminals {
   opened = []
 
   /** `profile`: { folder, note }, for shellWithProfile(). Every answer of a terminal gets `patience` ms. */
-  constructor({ run = orca, profile, every = 250, patience = 10_000 } = {}) {
-    Object.assign(this, { orca: run, profile, every, patience })
+  /** `title`: replaces the title that the plugin gives its terminals, for a run that the person watches. */
+  constructor({ run = orca, profile, every = 250, patience = 10_000, title } = {}) {
+    Object.assign(this, { orca: run, profile, every, patience, title })
   }
 
   async create({ title, command }) {
+    title = this.title ?? title
     if (this.profile === undefined) return this.open(title, command)
     const id = await this.open(title, shellWithProfile(this.profile))
     const end = Date.now() + this.patience
