@@ -42,27 +42,45 @@ export interface TaskDetail extends TaskSummary {
   history: Evidence[]
 }
 
-/** The original title field is a prompt excerpt. Never use it as a display name. */
+/** Reject paths and obvious secrets before clipping a separately supplied label. */
 export function displayName(value: unknown): string | undefined {
   if (typeof value !== 'string' || !value.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\\/@:~]/u.test(value) || scrub(value) !== value) return undefined
   return clip(value.trim().replace(/ +/g, ' '), 24)
+}
+
+export function taskLabel(value: unknown, prompt: string): string | undefined {
+  const label = displayName(value)
+  if (!label) return undefined
+  const first = prompt.trim().split(/\r?\n/, 1)[0]!.replace(/\s+/g, ' ').trim()
+  const prefix = label.replace(/…$/, '')
+  if (first === label || (label.endsWith('…') && first.startsWith(prefix))) return undefined
+  return label
+}
+
+export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'shortTitle' | 'answeredTurn' | 'status' | 'queued' | 'createdAt' | 'updatedAt' | 'turns'>
+
+/** Explicit allowlist for tasks.list. A new detail field must never reach the panel by default. */
+export function rowOf(t: TaskRecord): TaskRow {
+  return {
+    id: t.id,
+    provider: t.provider,
+    shortTitle: taskLabel(t.shortTitle, t.prompt),
+    answeredTurn: typeof t.lastReply === 'string' && /[^\s\p{C}]/u.test(t.lastReply) ? t.replyTurn : undefined,
+    status: t.status,
+    queued: t.queued,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+    turns: t.turns
+  }
 }
 
 export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): TaskSummary {
   const environment = t.status === 'pending' && !t.queued ? draftEnvironment : t.environment
   const last = t.evidence.at(-1)
   return {
-    id: t.id,
-    provider: t.provider,
-    shortTitle: typeof t.shortTitle !== 'string' || t.shortTitle.trim() === t.prompt.split(/\r?\n/, 1)[0]?.trim() ? undefined : displayName(t.shortTitle),
-    answeredTurn: typeof t.lastReply === 'string' && /[^\s\p{C}]/u.test(t.lastReply) ? t.replyTurn : undefined,
+    ...rowOf(t),
     title: clip(t.prompt.replace(/\s+/g, ' ').trim(), TITLE_CHARS),
-    status: t.status,
-    queued: t.queued,
     workspaceName: t.workspace.name,
-    createdAt: t.createdAt,
-    updatedAt: t.updatedAt,
-    turns: t.turns,
     link: t.link,
     cloudId: t.cloudId,
     reason: last?.detail === undefined ? last : { ...last, detail: clip(last.detail, REASON_CHARS) },

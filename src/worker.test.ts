@@ -140,6 +140,23 @@ const notices = (host: MockHost) => host.callsOf('notifications.show') as Array<
 const bar = (host: MockHost) => host.callsOf('statusBar.update').at(-1) as { text: string; tone: string; tooltip: string }
 
 describe('the worker', () => {
+  test('sends only display fields to the list, leaving private fields on the record', async () => {
+    const entry = record({
+      id: 'listing', status: 'done', turns: 1, shortTitle: 'Cart checks',
+      prompt: 'Never display the source text', lastReply: 'Private result', replyTurn: 1,
+      workspace: { id: 'here', name: 'Private project', path: '/private/path' },
+      link: 'https://example.invalid/private', updatedAt: Date.now(),
+      evidence: [{ at: 1, status: 'done', code: 'codex_done', detail: 'Private detail' }]
+    })
+    const { worker } = await start({ storage: { 'task.listing': plain(entry) as never } })
+    const { tasks } = await list(worker)
+    assert.deepEqual(tasks, [{
+      id: entry.id, shortTitle: entry.shortTitle, provider: entry.provider, status: 'done',
+      createdAt: entry.createdAt, updatedAt: entry.updatedAt, turns: 1, answeredTurn: 1, queued: false
+    }])
+    assert.equal((await worker.request('tasks.get', { id: entry.id })).task?.prompt, entry.prompt)
+  })
+
   test('starts empty, with the settings of the manifest and its item in the status bar', async () => {
     const { worker, host } = await start()
     assert.deepEqual(await worker.request('tasks.list', { locale: 'en' }), {
@@ -197,6 +214,7 @@ describe('the worker', () => {
     assert.deepEqual(w.calls('codex').map((c) => c.stdin), ['first', 'second'])
     assert.equal(bar(host).text, 'Cloud 0')
     assert.deepEqual(host.callsOf('notifications.show').map((n) => (n as { title: string }).title), ['Cloud Tasks · Codex: Turn finished', 'Cloud Tasks · Codex: Turn finished'])
+    assert.ok(notices(host).every(({ body }) => body && !/first|second/.test(body)))
     assert.ok(worker.posts.some((p) => p.event === 'tasks.changed'))
   })
 
@@ -237,7 +255,7 @@ describe('the worker', () => {
     })
     const { worker } = await start({ settings: { claudeEnabled: false }, storage: { 'task.off': task as never } })
     await until(async () => (await worker.request('tasks.list', { locale: 'en' })).tasks[0]?.status === 'unknown', 'the look after the start')
-    const shown = (await worker.request('tasks.list', { locale: 'en' })).tasks[0]!
+    const shown = (await worker.request('tasks.get', { id: task.id })).task!
     assert.deepEqual([shown.reason?.code, shown.nextCheckAt], ['claude_checks_off', undefined])
     assert.equal(w.calls().length, before)
   })
@@ -270,7 +288,7 @@ describe('the worker', () => {
       assert.deepEqual([w.calls('codex').length, (await worker.request('tasks.get', { id: made.id })).task?.status], [calls, 'pending'])
 
       file.held = false
-      const reason = async () => (await list(worker)).tasks.find((t) => t.id === due)?.reason?.code
+      const reason = async () => (await worker.request('tasks.get', { id: due })).task?.reason?.code
       await until(async () => (await reason()) === 'claude_checks_off', 'the look by the settings', 20_000)
       await until(() => host.callsOf('terminal.create').length === 1, 'the task that waits: its slot is free now', 20_000)
       assert.deepEqual([done(host), (await list(worker)).settingsRead], [[0, true, 1], true])

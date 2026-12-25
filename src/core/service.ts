@@ -1,6 +1,7 @@
 // TaskService: the rules for creating, confirming, starting, observing and removing tasks.
 // It has no Orca or Node imports, so every rule here is tested with fake providers.
 import { promptProblem, type PromptProblem } from './prompt'
+import { taskLabel } from './view'
 import { LaunchError, type Observation, type OpenResult, type Provider } from './provider'
 import { since } from './schedule'
 import { liveCount, nextQueued } from './scheduler'
@@ -36,6 +37,7 @@ export class ServiceError extends Error {
 export interface CreateInput {
   provider: ProviderId
   prompt: string
+  shortTitle?: string
   idempotencyKey: string
   workspace: TaskWorkspace | undefined
 }
@@ -138,6 +140,7 @@ export class TaskService {
     const prompt = input.prompt.trim()
     const problem = promptProblem(input.provider, prompt)
     if (problem) throw new ServiceError(problem)
+    const shortTitle = taskLabel(input.shortTitle, prompt)
     const { workspace } = input
     if (!workspace) throw new ServiceError('no_workspace')
     const options = await this.deps.options()
@@ -153,6 +156,7 @@ export class TaskService {
         id: this.newId(),
         provider: input.provider,
         prompt,
+        ...(shortTitle ? { shortTitle } : {}),
         createdAt: at,
         updatedAt: at,
         status: 'pending',

@@ -1,7 +1,7 @@
 // All texts the plugin shows, in English and Traditional Chinese. The panel follows Orca's language
 // (zh* is Traditional Chinese) and tells the worker, which cannot read it. Text from a vendor is
 // shown as received. The types make sure that no code lacks a text in either language.
-import { clip, type ProviderId, type ReasonCode, type TaskRecord, type TaskStatus } from './core/types'
+import type { ProviderId, ReasonCode, TaskRecord, TaskStatus } from './core/types'
 
 export type Lang = 'en' | 'zh-TW'
 type Both = readonly [en: string, zh: string]
@@ -197,9 +197,9 @@ export const worker = {
       `${live} running (${waiting} waiting for you), ${queued} queued. The list is in the Cloud Tasks panel.`,
       `執行中 ${live} 個（其中 ${waiting} 個需要你處理），排隊 ${queued} 個。清單在「Cloud Tasks」面板。`
     ]),
-  notice: (lang: Lang, { provider, prompt, status, evidence }: TaskRecord): { title: string; body: string } => {
+  notice: (lang: Lang, { provider, status, evidence }: TaskRecord): { title: string; body: string } => {
     const name = `Cloud Tasks · ${SERVICE_NAMES[provider]}`
-    const task = clip(prompt.replace(/\s+/g, ' '), 120)
+    const task = pick(lang, ['See the Cloud Tasks panel.', '請在「雲端任務」查看進度。'])
     const { code, because } = evidence.at(-1)!
     // The status alone would not say what to do, or would tell of the turn before.
     if (status === 'unknown' || code === 'follow_up_not_sent') {

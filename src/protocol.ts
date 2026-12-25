@@ -4,10 +4,10 @@ import type { OpenResult } from './core/provider'
 import type { ErrorCode } from './core/service'
 import type { Reason } from './core/state'
 import type { ProviderId } from './core/types'
-import type { TaskDetail, TaskSummary } from './core/view'
+import type { TaskDetail, TaskRow } from './core/view'
 
 export interface PanelState {
-  tasks: TaskSummary[]
+  tasks: TaskRow[]
   /** Stored tasks that this version cannot read. */
   unreadable: number
   live: number

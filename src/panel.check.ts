@@ -2,11 +2,11 @@
 import { defineCheck } from 'orca/testing'
 import { record } from './core/fakes'
 import { plain, type TaskRecord } from './core/types'
-import { summaryOf } from './core/view'
+import { rowOf } from './core/view'
 import type { PanelState } from './protocol'
 
 const sample = (id: string, shortTitle: string, fields: Partial<TaskRecord>) =>
-  plain(summaryOf(record({ id, shortTitle, prompt: 'Hidden sample instruction', turns: 1, ...fields }), undefined))
+  plain(rowOf(record({ id, shortTitle, prompt: 'Hidden sample instruction', turns: 1, ...fields })))
 
 const examples = [
   sample('1', '檢查登入異常', { status: 'needs_input' }),

@@ -9,7 +9,7 @@ import { INVALID_ENVIRONMENT, ServiceError, TaskService, type ErrorCode, type Op
 import { Settings, SettingsError, type Values } from './core/settings'
 import { StorageError, TaskStore, type KeyValue } from './core/store'
 import { plain, type ProviderId, type TaskWorkspace } from './core/types'
-import { detailOf, summaryOf } from './core/view'
+import { detailOf, rowOf } from './core/view'
 import { langOf, ui, worker as text, type Lang } from './i18n'
 import type { Answer, WorkspaceRow } from './protocol'
 import { AntigravityProvider } from './providers/antigravity'
@@ -210,7 +210,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const environment = o.environment === INVALID_ENVIRONMENT ? undefined : o.environment
     const tasks = service.list()
     return {
-      tasks: plain(tasks.map((t) => summaryOf(t, environment))),
+      tasks: plain(tasks.map(rowOf)),
       unreadable: store.droppedOnLoad,
       live: liveCount(tasks),
       maxLive: o.maxLive,

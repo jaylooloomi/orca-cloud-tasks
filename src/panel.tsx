@@ -1,9 +1,9 @@
 import { atom, Box, env, Heading, plugin, read, Separator, set, Skeleton, Stack, Text, type PanelContext } from 'orca'
-import { displayName, type TaskSummary } from './core/view'
+import { displayName, type TaskRow } from './core/view'
 import { langOf, statusText, ui, type Lang } from './i18n'
 import type {} from './protocol'
 
-const tasks = atom<TaskSummary[] | null>(null)
+const tasks = atom<TaskRow[] | null>(null)
 const failed = atom(false)
 
 export function setup(ctx: PanelContext): void {
@@ -23,13 +23,13 @@ export function setup(ctx: PanelContext): void {
   void refresh()
 }
 
-function priority(t: TaskSummary): number {
+function priority(t: TaskRow): number {
   if (t.status === 'needs_input') return 0
   if (t.status === 'starting' || t.status === 'running') return 1
   return t.status === 'pending' && t.queued ? 2 : 3
 }
 
-function status(t: TaskSummary, lang: Lang) {
+function status(t: TaskRow, lang: Lang) {
   const text = statusText(lang, t.status, t.queued)
   switch (t.status) {
     case 'needs_input': return <Text tone="warning" size="sm">⚠ {ui(lang, 'waiting')}</Text>
@@ -47,7 +47,7 @@ function status(t: TaskSummary, lang: Lang) {
   return <Text muted size="sm">⊖ {statusText(lang, 'unknown')}</Text>
 }
 
-function rows(list: TaskSummary[], lang: Lang) {
+function rows(list: TaskRow[], lang: Lang) {
   // Number by creation order, independently of the changing status order.
   const ordered = [...list].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
   const names = ordered.map((t, i) => displayName(t.shortTitle) ?? `${ui(lang, 'fallback')} ${i + 1}`)

@@ -2,14 +2,14 @@ import { afterEach, assert, hostError, mockHost, mount, test as anyTest, type Te
 import { limited, record } from './core/fakes'
 import { MAX_STORED_TASKS } from './core/store'
 import { plain, REASONS, type TaskRecord } from './core/types'
-import { summaryOf, type TaskSummary } from './core/view'
+import { rowOf, type TaskRow } from './core/view'
 import { reasonText } from './i18n'
 import * as panelModule from './panel'
 import type { PanelState } from './protocol'
 
 const test = limited(anyTest)
-const task = (fields: Partial<TaskRecord> = {}) => plain(summaryOf(record({ turns: 1, prompt: 'secret command', ...fields }), undefined))
-const state = (tasks: TaskSummary[], unreadable = 0): PanelState => ({
+const task = (fields: Partial<TaskRecord> = {}) => plain(rowOf(record({ turns: 1, prompt: 'secret command', ...fields })))
+const state = (tasks: TaskRow[], unreadable = 0): PanelState => ({
   tasks, unreadable, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true },
   environment: { state: 'none' }, autoCheck: true, settingsRead: true, node: true
 })
@@ -29,7 +29,7 @@ async function show(list: () => PanelState, locale = 'zh-TW', theme: 'light' | '
 }
 
 test('reads only the list, reports the locale and follows changes', async () => {
-  let tasks: TaskSummary[] = []
+  let tasks: TaskRow[] = []
   const { tree, refresh, host } = await show(() => state(tasks))
   assert.ok(tree().includes('雲端任務') && tree().includes('目前沒有雲端任務'))
   tasks = [task({ shortTitle: '補上購物車測試', status: 'running' })]
@@ -105,7 +105,9 @@ test('uses a neutral label for a copied first line, old drafts and secret-like n
   const tasks = [
     task({ id: 'a', prompt: 'private text\nmore', shortTitle: ' private text ', turns: 0 }),
     task({ id: 'b', shortTitle: 'Bearer ' + 'x'.repeat(22) }),
-    task({ id: 'c', shortTitle: 'Task 1' })
+    task({ id: 'c', shortTitle: 'Task 1' }),
+    task({ id: 'd', prompt: 'private instruction long enough to be clipped', shortTitle: 'private instruction long enough to be clipped' }),
+    task({ id: 'e', prompt: 'private instruction long enough to be clipped', shortTitle: 'private instruction long…' })
   ]
   const { tree } = await show(() => state(tasks), 'en-US')
   assert.ok(!/private|Bearer|secret/.test(tree()))
