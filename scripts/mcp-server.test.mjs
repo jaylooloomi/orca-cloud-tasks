@@ -171,6 +171,9 @@ test('recovery rebuilds stale slots, rows and the index from committed results e
   assert.equal(JSON.parse(readFileSync(row)).status, 'done')
   assert.equal(JSON.parse(readFileSync(slots)), 0)
   assert.equal(JSON.parse(readFileSync(index)).rows[0].pendingDelivery, 1)
+  mkdirSync(lock)
+  await e.pulse()
+  assert.equal(existsSync(lock), false)
   const other = join(e.root, 'blocked')
   linkSync(join(e.root, 'private.json'), other)
   assert.ok((await call('ack', delivery)).error)
@@ -178,6 +181,24 @@ test('recovery rebuilds stale slots, rows and the index from committed results e
   assert.equal((await call('inbox', { id: delivery.id })).reply, 'saved')
   assert.ok((await call('ack', delivery)).acknowledged)
   assert.equal(e.codex.launched.length, 1)
+})
+
+test('an unknown terminal result stops polling once its last watcher exits', async t => {
+  const e = fixture(t)
+  const agy = new FakeProvider('antigravity')
+  const options = { home: e.home, session, run: e.run, providers: { antigravity: agy } }
+  const key = 'd'.repeat(32)
+  const { id } = await execute('dispatch', { provider: 'antigravity', key, prompt: 'text', requestId: 'e'.repeat(32) }, options)
+  agy.watch = true
+  agy.seen = { status: 'unknown', code: 'agy_stopped' }
+  const poll = () => JSON.parse(readFileSync(join(e.root, 'private.json'))).routes[id].pollAt
+  await execute('wait', { id, key }, options)
+  assert.ok(poll())
+  agy.watch = false
+  await execute('wait', { id, key }, options)
+  assert.equal(poll(), undefined)
+  assert.equal((await execute('inbox', {}, options)).pending.length, 1)
+  assert.equal(agy.launched.length, 1)
 })
 
 test('a reservation interrupted before beginTurn is reported without relaunch or a leaked slot', async t => {

@@ -571,10 +571,12 @@ async function step(cmd, input, options, root) {
     reason: task.evidence.at(-1)?.code, terminal: task.terminalId, link: task.link }
   if (cmd !== 'get') {
     const route = db.routes?.[id]
-    if (route && route.turn === turns && (route.pollAt || (status === 'unknown' && options.providers[provider].watches?.(task)))) {
+    if (route && route.turn === turns) {
       const now = options.now ?? Date.now()
-      route.pollAt = Math.max(now + (status === 'needs_input' || status === 'unknown' ? 60000 : 20000), task.checks?.nextAt ?? 0)
-      if (status === 'unknown' && provider === 'codex' && now - task.updatedAt >= 86400000) delete route.pollAt
+      const follow = ['starting', 'running', 'needs_input'].includes(status) ||
+        (status === 'unknown' && (provider === 'codex' ? now - task.updatedAt < 86400000 : options.providers[provider].watches?.(task)))
+      if (follow) route.pollAt = Math.max(now + (status === 'needs_input' || status === 'unknown' ? 60000 : 20000), task.checks?.nextAt ?? 0)
+      else delete route.pollAt
       route.failures = 0
       save()
     }
@@ -611,7 +613,7 @@ export async function executeTool(cmd, input, options) {
 }
 
 // Reclaim only an exact, orphaned process marker. A slow live process, PID
-// reuse or an old, unmarked directory is never enough to break the lock.
+// reuse or a marker we cannot recognize is never enough to break the lock.
 async function acquire(root, wait) {
   const dir = join(root, 'command.lock')
   const until = Date.now() + wait
@@ -635,6 +637,12 @@ async function acquire(root, wait) {
       if (!['EEXIST','ENOTEMPTY','EPERM','EACCES'].includes(err.code)) throw err
       try {
         const files = readdirSync(directory(dir))
+        // A reaper itself may have died after removing an orphan's marker.
+        // An atomic acquisition always has a marker, so rmdir cannot remove it.
+        if (!files.length) {
+          rmdirSync(dir)
+          continue
+        }
         const pid = files.length === 1 && /^([1-9]\d{0,8})-[a-f0-9]{32}$/.exec(files[0])?.[1]
         if (pid) {
           try { process.kill(Number(pid), 0) } catch (e) {
