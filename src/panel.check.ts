@@ -1,4 +1,4 @@
-// Only the read-only panel receives sample summaries. Nothing enters worker storage.
+// Only the preview panel receives these fixtures. Nothing enters worker storage.
 import { defineCheck } from 'orca/testing'
 import { record } from './core/fakes'
 import { plain, type TaskRecord } from './core/types'
@@ -24,7 +24,17 @@ function scene(tasks: PanelState['tasks'], theme: 'dark' | 'light' = 'dark', unr
   return { theme, requests: { 'tasks.list': state } }
 }
 
+function suggestion() {
+  const { requests } = scene(examples)
+  const draft = { id: 'a'.repeat(32), provider: 'antigravity' as const, prompt: '請為購物車的折扣計算列出三個測試案例。' }
+  return { requests: {
+    'tasks.list': { ...requests['tasks.list'], draftId: draft.id },
+    'tasks.agentDraft': { draft }
+  } }
+}
+
 export default defineCheck({
+  suggestion: suggestion(),
   empty: scene([]),
   emptyLight: scene([], 'light'),
   tasks: scene(examples),

@@ -18,7 +18,7 @@
     {
       "path": "images/panel.png",
       "alt": "Orca sidebar with a task input, service picker and send button above a list of Claude, Codex and Antigravity tasks.",
-      "caption": "Cloud Tasks in Orca with sample Agent tasks. Traditional Chinese, dark theme."
+      "caption": "Offline preview in Traditional Chinese with sample tasks and a Codex reply."
     }
   ],
   "engines": {

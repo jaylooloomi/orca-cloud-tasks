@@ -11,7 +11,7 @@ import * as panel from './panel'
 
 const test = limited(run)
 const field = { label: 'New task' }
-const service = { label: 'Select service' }
+const codex = { type: 'Button', text: 'Codex' }
 const send = { type: 'Button', text: 'Send to cloud' }
 const discard = { type: 'Button', text: 'Discard draft' }
 const source = 'synthetic task'
@@ -69,7 +69,7 @@ for (const action of ['send', 'discard']) {
       const { view, worker, list, tree } = first
       assert.deepEqual((await list()).tasks, [])
       assert.equal(view.valueOf(field), source, 'the idle composer should load the file without a press')
-      assert.equal(view.valueOf(service), 'codex')
+      assert.equal(view.find(codex)?.props.icon, 'check')
       assert.deepEqual(await worker.request('tasks.agentDraft', { id }), { draft })
       assert.deepEqual(await worker.request('tasks.agentDraft', { id: 'b'.repeat(32) }), { draft: null })
       assert.equal((await worker.request('tasks.receipt', { key })).id, null)

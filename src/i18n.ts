@@ -164,8 +164,8 @@ export function adviceText(lang: Lang, code: ReasonCode, canCheck: boolean): str
 }
 
 const UI = {
-  textOnly: ['Text only · no project upload', '只送文字 · 不傳專案'],
-  suggested: ['Agent draft · Source unverified. Review the text and service.', 'Agent 草稿 · 來源未驗證，請核對文字與服務。'],
+  textOnly: ['Text only · no files', '只送文字 · 不傳專案'],
+  suggested: ['Agent draft · Source unverified. Review the text and service.', 'Agent 草稿來源未驗證，請核對服務與文字。'],
   waitingDraft: ['An Agent draft is waiting. Finish your current draft first.', '有一份 Agent 草稿，請先處理目前的內容。'],
   loadDraft: ['Load draft', '載入草稿'],
   discardDraft: ['Discard draft', '捨棄草稿'],

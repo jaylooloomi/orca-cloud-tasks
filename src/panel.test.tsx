@@ -36,7 +36,7 @@ test('reads only the list, reports the locale and follows changes', async () => 
   await refresh()
   assert.ok(tree().includes('補上購物車測試') && tree().includes('執行中'))
   assert.ok(!/Card|CodeView|secret|old private|demo|沒有雲端/.test(tree()))
-  assert.ok(panel!.find({ label: '選擇服務' }) && panel!.find({ label: '新任務' }))
+  assert.ok(panel!.find({ type: 'Toolbar', label: '選擇服務' }) && panel!.find({ label: '新任務' }))
   assert.equal(panel!.find({ type: 'Button', text: '派到雲端' })?.disabled, true)
   const calls = host.callsOf('plugin.request') as { name: string; input?: unknown; data?: unknown }[]
   assert.deepEqual(calls.map(c => c.name), ['tasks.list', 'tasks.list'])
@@ -127,10 +127,45 @@ test('worker reasons retain both translations', async () => {
 const button = (text: string) => ({ type: 'Button', text })
 const row = { type: 'ListItem' }
 const field = { label: '新任務' }
-const pick = { label: '選擇服務' }
+const selectedService = (p: TestPanel) => p.findAll({ type: 'Button' }).filter(b => b.props.icon === 'check').map(b => b.text)
 const send = button('派到雲端')
 const answered = () => record({ panel: true, id: 'codex-turn', turns: 1, replyTurn: 1, lastReply: 'this answer',
   prompt: 'private original', provider: 'codex', cloudId: 'demo', status: 'done' })
+
+test('the native service toolbar starts unselected, tracks one choice and respects disabled services', async () => {
+  const data = state([])
+  data.enabled.claude = false
+  const { host } = await show(() => data)
+  const v = panel!
+  assert.deepEqual(selectedService(v), [])
+  assert.equal(v.find(button('Claude'))?.disabled, true)
+  await v.type(field, 'synthetic request')
+  assert.equal(v.find(send)?.disabled, true)
+  await v.press(button('Antigravity'))
+  assert.deepEqual(selectedService(v), ['Antigravity'])
+  await v.press(button('Codex'))
+  assert.deepEqual(selectedService(v), ['Codex'])
+  assert.equal(v.find(send)?.disabled, false)
+  assert.equal(host.callsOf('plugin.request').length, 1)
+})
+
+test('native disclosure shows one copy of a reply and leaves untrusted links inert', async () => {
+  const t = answered()
+  t.lastReply = 'Example `add(2, 3)` returns `5`. [text](https://example.invalid)'
+  t.evidence.push({ at: 10, status: 'done', code: 'codex_done' })
+  panel = await mount(panelModule, { locale: 'zh-TW', host: mockHost({ requests: {
+    'tasks.list': state([plain(rowOf(t))]),
+    'tasks.get': () => ({ task: plain(detailOf(t, undefined)) })
+  } }) })
+  assert.equal(panel.find(row)?.props.icon, 'next')
+  await panel.press(row)
+  assert.equal(panel.find(row)?.props.icon, 'expand')
+  assert.deepEqual(panel.findAll({ type: 'Code' }).map(c => c.text), ['add(2, 3)', '5'])
+  assert.equal(panel.find({ type: 'Link' }), null)
+  assert.ok(!JSON.stringify(panel.tree()).includes('Codex 已完成這一輪'))
+  await panel.press(row)
+  assert.equal(panel.find({ type: 'Code' }), null)
+})
 
 test('typing and selecting never dispatch, only the button sends one text-only request', async () => {
   const requests: unknown[] = []
@@ -140,7 +175,7 @@ test('typing and selecting never dispatch, only the button sends one text-only r
   } })
   panel = await mount(panelModule, { host, locale: 'zh-TW' })
   await panel.type(field, '  ')
-  await panel.select(pick, 'claude')
+  await panel.press(button('Claude'))
   assert.ok(panel.find(send)?.disabled)
   await panel.type(field, '列出三步\n先只解釋', { replace: true })
   assert.equal(requests.length, 0)
@@ -165,7 +200,7 @@ test('a lost dispatch response retains the draft and its request key', async () 
       return { ok: true, id: 'recovered' }
     }
   } }) })
-  await panel.select(pick, 'antigravity')
+  await panel.press(button('Antigravity'))
   await panel.type(field, 'keep')
   await panel.press(send)
   assert.equal(panel.valueOf(field), 'keep')
@@ -185,7 +220,7 @@ test('reload and edits preserve the opaque receipt until a separate draft is exp
     'tasks.dispatch': input => { keys.push(input.key); return { ok: false, code: 'task_changed' } }
   } }) })
   assert.ok(JSON.stringify(panel.tree()).includes('已查到上次任務'))
-  await panel.select(pick, 'codex')
+  await panel.press(button('Codex'))
   await panel.type(field, 'another request')
   await panel.press(send)
   assert.deepEqual(keys, [key])
@@ -215,7 +250,7 @@ test('Codex follow-up stays on its own turn and preserves the new task draft', a
     'tasks.get': () => ({ task: plain(detailOf(task, undefined)) }),
     'tasks.followUp': input => { turns.push(input); return { ok: true } }
   } }) })
-  await panel.select(pick, 'claude')
+  await panel.press(button('Claude'))
   await panel.type(field, 'new draft')
   const ask = button('續問這筆')
   const reply = { label: '續問內容' }
@@ -223,7 +258,7 @@ test('Codex follow-up stays on its own turn and preserves the new task draft', a
   assert.ok(JSON.stringify(panel.tree()).includes('this answer'))
   assert.ok(!JSON.stringify(panel.tree()).includes('private original'))
   await panel.press(ask)
-  assert.equal(panel.find(pick), null)
+  assert.equal(panel.find({ type: 'Toolbar' }), null)
   await panel.type(reply, 'what happened?')
   await panel.press(button('取消續問'))
   assert.equal(panel.valueOf(field), 'new draft')
@@ -233,7 +268,7 @@ test('Codex follow-up stays on its own turn and preserves the new task draft', a
   await panel.press(button('續問 Codex'))
   assert.deepEqual(turns, [{ id: task.id, after: 1, text: 'what happened?' }])
   assert.equal(panel.valueOf(field), 'new draft')
-  assert.equal(panel.valueOf(pick), 'claude')
+  assert.deepEqual(selectedService(panel), ['Claude'])
   await panel.press(row)
   task.turns++
   task.status = 'running'
@@ -270,7 +305,7 @@ test('failed text only returns to the composer by choice and never overwrites th
   await panel.type(field, '', { replace: true })
   await panel.press(button('帶回草稿'))
   assert.equal(panel.valueOf(field), 'try later')
-  assert.equal(panel.valueOf(pick), 'claude')
+  assert.deepEqual(selectedService(panel), ['Claude'])
   assert.equal(panel.host.callsOf('plugin.request').length, 2)
 })
 
@@ -286,18 +321,18 @@ test('an incoming suggestion respects the text being typed, including changes du
     'tasks.dispatch': input => { sent = input; incoming = false; return { ok: true, id: 'new' } }
   } }) })
   await panel.type(field, 'my text')
-  await panel.select(pick, 'claude')
+  await panel.press(button('Claude'))
   incoming = true
   await panel.post('tasks.changed', { live: 0 })
   assert.equal(panel.valueOf(field), 'my text')
-  assert.equal(panel.valueOf(pick), 'claude')
+  assert.deepEqual(selectedService(panel), ['Claude'])
   assert.equal(reads, 0)
   await panel.type(field, '', { replace: true })
   await panel.press(button('載入草稿'))
   assert.equal(panel.valueOf(field), hint.prompt)
-  assert.equal(panel.valueOf(pick), 'codex')
+  assert.deepEqual(selectedService(panel), ['Codex'])
   await panel.type(field, 'my edited version', { replace: true })
-  await panel.select(pick, 'claude')
+  await panel.press(button('Claude'))
   await panel.post('tasks.changed', { live: 0 })
   assert.equal(reads, 1)
   assert.equal(sent, undefined)
@@ -343,12 +378,12 @@ for (const edit of ['text', 'service']) test('keeps ' + edit + ' edits when a di
     'tasks.dispatch': input => { inputs.push(input); return { ok: true, id: 'another' } }
   } }) })
   if (edit === 'text') await panel.type(field, 'my private edits', { replace: true })
-  else await panel.select(pick, 'claude')
+  else await panel.press(button('Claude'))
   visible = false
   await panel.post('tasks.changed', { live: 0 })
   const text = edit === 'text' ? 'my private edits' : 'original suggestion'
   assert.equal(panel.valueOf(field), text)
-  assert.equal(panel.valueOf(pick), edit === 'service' ? 'claude' : 'codex')
+  assert.deepEqual(selectedService(panel), [edit === 'service' ? 'Claude' : 'Codex'])
   assert.equal(panel.find(send)?.disabled, true)
   assert.ok(!JSON.stringify(panel.persisted).includes(text))
   await panel.press(button('改為另一筆草稿'))

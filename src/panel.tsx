@@ -1,4 +1,4 @@
-import { atom, Box, Button, env, Heading, List, ListItem, plugin, read, Select, set, Skeleton, Stack, Text, Textarea, type PanelContext } from 'orca'
+import { atom, Badge, Box, Button, Code, env, Heading, List, ListItem, plugin, read, Separator, set, Skeleton, Stack, Text, Textarea, Toolbar, type PanelContext } from 'orca'
 import { MAX_PROMPT_CHARS, PROVIDERS, type ProviderId } from './core/types'
 import { displayName, type TaskDetail, type TaskRow } from './core/view'
 import { langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang } from './i18n'
@@ -149,6 +149,32 @@ async function act(lang: Lang, fn: () => Promise<string>) {
   }
 }
 
+function servicePicker(lang: Lang, provider: ProviderId | null) {
+  const settings = read(enabled)
+  const label = ui(lang, 'pick')
+  // Keep the labels in place when the check appears. Antigravity needs the widest segment.
+  return (
+    <Box background="muted" radius="md" padding="xs">
+      <Toolbar label={provider ? label + ' · ' + SERVICE_NAMES[provider] : label} gap="xs">
+        {PROVIDERS.map(p => (
+          <Box key={p} grow width={p === 'antigravity' ? '37%' : '28%'}>
+            <Stack align="stretch">
+              <Button size="xs" variant={provider === p ? 'outline' : 'ghost'}
+                icon={provider === p ? 'check' : undefined}
+                disabled={read(busy) || !settings?.[p]} onPress={() => {
+                  if (read(busy) || read(follow) || !read(enabled)?.[p] || p === read(service)) return
+                  if (read(suggestion)) set(edited, true)
+                  set(service, p)
+                  set(notice, '')
+                }}>{SERVICE_NAMES[p]}</Button>
+            </Stack>
+          </Box>
+        ))}
+      </Toolbar>
+    </Box>
+  )
+}
+
 function compose(lang: Lang) {
   const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
   const settings = read(enabled)
@@ -187,10 +213,11 @@ function compose(lang: Lang) {
     return t('submitted')
   })
   return (
-    <Stack gap="xs">
+    <Stack gap="sm">
       <Box direction="row" align="center" justify="between" wrap gap="xs">
         <Heading level={2}>{t('title')}</Heading>
-        <Text muted size="sm">{target ? 'Codex #' + target.id.slice(0, 8) : t('textOnly')}</Text>
+        {target ? <Text muted size="xs">Codex #{target.id.slice(0, 8)}</Text>
+          : !provider ? <Text muted size="xs">{t('pick')}</Text> : null}
       </Box>
       {stale ? (
         <Box direction="row" align="center" wrap gap="xs">
@@ -204,16 +231,18 @@ function compose(lang: Lang) {
           }}>{t('separate')}</Button>
         </Box>
       ) : source ? (
-        <Box direction="row" align="center" wrap gap="xs">
-          <Text tone="warning" size="sm">{t('suggested')}</Text>
-          <Button size="sm" variant="ghost" disabled={locked || !!read(requestKey)} onPress={() => act(lang, async () => {
-            if (source !== read(suggestion) || read(requestKey)) return t('changed')
-            const result = await plugin.request('tasks.discardDraft', { id: source })
-            if (!result.ok) return error(lang, result)
-            clearSuggestion()
-            set(available, null)
-            return t('draftCleared')
-          })}>{t('discardDraft')}</Button>
+        <Box direction="row" align="center" gap="xs">
+          <Box grow minWidth={0}><Text tone="warning" size="xs">{t('suggested')}</Text></Box>
+          <Box shrink={false}>
+            <Button size="xs" variant="ghost" disabled={locked || !!read(requestKey)} onPress={() => act(lang, async () => {
+              if (source !== read(suggestion) || read(requestKey)) return t('changed')
+              const result = await plugin.request('tasks.discardDraft', { id: source })
+              if (!result.ok) return error(lang, result)
+              clearSuggestion()
+              set(available, null)
+              return t('draftCleared')
+            })}>{t('discardDraft')}</Button>
+          </Box>
         </Box>
       ) : waiting && !target ? (
         <Box direction="row" align="center" wrap gap="xs">
@@ -222,6 +251,7 @@ function compose(lang: Lang) {
             : <Text muted size="sm">{t('waitingDraft')}</Text>}
         </Box>
       ) : null}
+      {!target ? servicePicker(lang, provider) : null}
       <Textarea label={target ? t('followLabel') : t('task')} labelHidden
         placeholder={target ? t('followLabel') : t('prompt')} value={value} rows={source ? 5 : 2}
         maxLength={MAX_PROMPT_CHARS} disabled={locked}
@@ -236,23 +266,13 @@ function compose(lang: Lang) {
         }} />
       <Box direction="row" gap="sm" align="center" justify="between">
         {target
-          ? <Button size="sm" variant="ghost" disabled={locked} onPress={async () => {
+          ? <Button size="xs" variant="ghost" disabled={locked} onPress={async () => {
               set(follow, null)
               if (waiting && emptyComposer()) await loadSuggestion(waiting, revision)
             }}>{t('cancel')}</Button>
-          : <Box grow minWidth={0}>
-              <Select label={t('pick')} labelHidden placeholder={t('pick')} value={provider ?? ''}
-                options={PROVIDERS.map(p => ({ value: p, label: SERVICE_NAMES[p], disabled: !settings?.[p] }))}
-                disabled={locked || !settings} onChange={v => {
-                  if (!read(busy) && v !== read(service) && PROVIDERS.some(p => p === v)) {
-                    if (read(suggestion)) set(edited, true)
-                    set(service, v as ProviderId)
-                    set(notice, '')
-                  }
-                }} />
-            </Box>}
+          : <Box grow minWidth={0}><Text muted size="xs">{t('textOnly')}</Text></Box>}
         <Box shrink={false}>
-          <Button size="sm" variant="solid" disabled={!ready || locked} onPress={send}>
+          <Button size="sm" icon="cloud" variant="solid" tone="accent" disabled={!ready || locked} onPress={send}>
             {locked ? t('sending') : target ? t('followSend') : t('send')}
           </Button>
         </Box>
@@ -281,6 +301,14 @@ async function toggle(task: TaskRow) {
   await showDetail(active)
 }
 
+// Style short inline code without making links, images or HTML in replies actionable.
+function answerText(reply: string) {
+  if (reply.includes('``')) return reply
+  const parts = reply.split(/`([^`\r\n]+)`/)
+  if (parts.length === 1 || parts.length > 65) return reply
+  return parts.map((part, i) => i % 2 ? <Code key={String(i)}>{part}</Code> : part)
+}
+
 function details(row: TaskRow, lang: Lang) {
   const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
   if (!row.panel) {
@@ -300,10 +328,11 @@ function details(row: TaskRow, lang: Lang) {
   if (!d || !same(row, d)) return <Text muted size="sm">{t(d === undefined ? 'waitingReply' : 'unavailableDetail')}</Text>
   const current = d.status === 'done' && d.turns === d.replyTurn && d.answeredTurn === d.turns
   const locked = read(busy)
+  const redundant = current && d.reply && (d.reason?.code === 'codex_done' || d.reason?.code === 'claude_turn_ended')
   return (
-    <Stack gap="xs">
-      {d.reason ? <Text size="sm">{reasonText(lang, d.reason.code, d.reason.because)}</Text> : null}
-      {current && d.reply ? <Text>{d.reply}</Text> : null}
+    <Stack gap="sm">
+      {d.reason && !redundant ? <Text size="sm">{reasonText(lang, d.reason.code, d.reason.because)}</Text> : null}
+      {current && d.reply ? <Text>{answerText(d.reply)}</Text> : null}
       <Box direction="row" wrap gap="xs">
         {d.hasTerminal ? <Button size="sm" disabled={locked} onPress={() => act(lang, async () => {
           const result = await plugin.request('tasks.focus', { id: d.id, after: d.turns })
@@ -315,7 +344,7 @@ function details(row: TaskRow, lang: Lang) {
               {t(d.provider === 'claude' ? 'quota' : 'check')}
             </Button> : null}
         {current && canAsk(row) && d.can.followUp
-          ? <Button size="sm" disabled={locked} onPress={() => {
+          ? <Button size="xs" icon="agent" variant="ghost" disabled={locked} onPress={() => {
               set(follow, { id: d.id, after: d.turns })
               set(expanded, null)
               set(notice, '')
@@ -342,25 +371,29 @@ function priority(t: TaskRow): number {
 function status(t: TaskRow, lang: Lang) {
   const text = statusText(lang, t.status, t.queued)
   switch (t.status) {
-    case 'needs_input': return <Text tone="warning" size="sm">⚠ {ui(lang, 'waiting')}</Text>
+    case 'needs_input': return <Badge tone="warning">{ui(lang, 'waiting')}</Badge>
     case 'starting':
-    case 'running': return <Text tone="accent" size="sm">◔ {text}</Text>
-    case 'pending': return <Text muted size="sm">◷ {text}</Text>
-    case 'failed': return <Text tone="danger" size="sm">⊗ {text}</Text>
+    case 'running': return <Badge>{text}</Badge>
+    case 'pending': return <Text muted size="xs">{text}</Text>
+    case 'failed': return <Text tone="danger" size="xs">{text}</Text>
     case 'done':
       if (t.provider !== 'antigravity') {
         return t.turns > 0 && t.answeredTurn === t.turns
-          ? <Text tone="success" size="sm">✓ {ui(lang, 'answered')}</Text>
-          : <Text muted size="sm">◉ {ui(lang, 'ended')}</Text>
+          ? <Badge tone="success">{ui(lang, 'answered')}</Badge>
+          : <Text muted size="xs">{ui(lang, 'ended')}</Text>
       }
   }
-  return <Text muted size="sm">⊖ {statusText(lang, 'unknown')}</Text>
+  return <Text muted size="xs">{statusText(lang, 'unknown')}</Text>
+}
+
+function defaultName(task: TaskRow) {
+  return SERVICE_NAMES[task.provider] + ' #' + task.id.slice(0, 8)
 }
 
 function rows(list: TaskRow[], lang: Lang) {
   // Number by creation order, independently of the changing status order.
   const ordered = [...list].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
-  const names = ordered.map((t, i) => displayName(t.shortTitle) ?? (t.panel ? SERVICE_NAMES[t.provider] + ' #' + t.id.slice(0, 8) : undefined) ?? `${ui(lang, 'fallback')} ${i + 1}`)
+  const names = ordered.map((t, i) => displayName(t.shortTitle) ?? (t.panel ? defaultName(t) : undefined) ?? `${ui(lang, 'fallback')} ${i + 1}`)
   return ordered.map((task, i) => {
     const name = names[i]!
     const title = names.indexOf(name) === names.lastIndexOf(name) ? name : `${i + 1} · ${name}`
@@ -379,18 +412,25 @@ export default function Panel() {
       {error || (list && !read(enabled)) ? <Button size="sm" onPress={refresh}>{ui(lang, 'refresh')}</Button> : null}
       {!error && !list ? <Skeleton lines={2} label={ui(lang, 'loading')} /> : null}
       {!error && list?.length === 0 ? <Text muted>{ui(lang, 'empty')}</Text> : null}
+      {list?.length ? <Separator /> : null}
       {rows(list ?? [], lang).map(({ task, title }) => (
         <Stack key={task.id} gap="xs">
           <List>
-            <ListItem current={read(expanded) === task.id} disabled={error || read(busy)} onPress={() => toggle(task)}>
+            <ListItem icon={read(expanded) === task.id ? 'expand' : 'next'} disabled={error || read(busy)} onPress={() => toggle(task)}>
               <Box direction="row" align="center" gap="xs" grow minWidth={0}>
-                <Box grow minWidth={0}><Text truncate>{title}</Text></Box>
+                {title === defaultName(task)
+                  ? <Box direction="row" align="center" grow minWidth={0} gap="xs">
+                      <Text weight="medium" truncate>{SERVICE_NAMES[task.provider]}</Text>
+                      <Text muted size="xs" truncate>{'#' + task.id.slice(0, 8)}</Text>
+                    </Box>
+                  : <Box grow minWidth={0}><Text truncate>{title}</Text></Box>}
                 <Box shrink={false}>{status(task, lang)}</Box>
-                <Text muted>{read(expanded) === task.id ? '⌄' : '›'}</Text>
               </Box>
             </ListItem>
           </List>
-          {!error && read(expanded) === task.id ? details(task, lang) : null}
+          {!error && read(expanded) === task.id ? (
+            <Box background="muted" radius="md" padding="md">{details(task, lang)}</Box>
+          ) : null}
         </Stack>
       ))}
     </Stack>

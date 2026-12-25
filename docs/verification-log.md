@@ -497,3 +497,10 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 以正式安裝入口 `node scripts/agent.mjs draft` 送入本機合成文字，並以相同 key 測試不含事件的 `start`。兩次都回傳 draft、submitted false，檔案內容相同。於 `orca plugin shot jaylooloomi.cloud-tasks --width 320` 與 455 檢查，實機深色面板自動選好 Codex 和文字，來源未驗證提示、捨棄與送出按鈕都可見，無載入錯誤。當時 runs 為空，也沒有 Agent 私有任務。
 - 19:45:17 面板確認，19:45:43 執行中，19:45:48 已回覆（台北時間）。核對面板任務的防重記號、原合成文字、唯一執行目錄、雲端編號存在及當輪回覆。回覆以簡單加法示範單元測試，面板顯示已回覆。驗收腳本未代按送出或重送，沒有紀錄可證明操作者身分。原始截圖留在本機，沒有把任務識別碼或私密 key 寫入本紀錄。這筆計入本輪 Codex 一筆新任務，不能充當 Linux 隨機挑戰或原對話直接派工的證據。
 - 本機 `node scripts/repeat-verify.mjs` 前兩輪的完整型別檢查失敗。測試對可變陣列斷言等同空陣列，使 TypeScript 將元素縮窄成 never。改為核對長度後第三輪通過，因過程有變更，整組失敗，須重跑。此次修正只影響測試與文件。
+
+### 2026-12-25　服務選擇與任務回覆
+
+- Windows、Orca 1.4.322、Node 24.13.0。上一版 6779fa67f5122a1e02f2ba4ea4404fdf5d8ed957 的乾淨工作樹連跑三輪 L1，每輪八項全過（56、58、56 秒）。[CI 51780231942](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51780231942) 三平台通過，CI 不含桌面 Orca 測試。GitHub 安裝版核對原七項權限、內容雜湊、設定與面板原任務後通過。
+- 本次在上述版本上改用 Orca 的 Toolbar、Button、Badge 和 ListItem 圖示。原生元件測試以 mockHost 掛載面板，另用假的終端機和 CLI 測派工。隔離複本跑 panel、composer-integration、agent-draft-integration 三組共 28 項通過，另有九個純展示情境。舊選單測試改用真按鈕，補測服務停用、未選取、勾號唯一、展開及收合、避免重複提示與回覆中的行內程式碼。可用 orca plugin check . 驗七個情境，含 suggestion，再用 orca plugin test . 跑完整測試。
+- 視窗可見時 Orca 拒絕 shot --scenario。以 Orca 原始碼 d3459086193 的 PluginDeclarativeView 及安裝版樣式在本機 Chromium 離線重繪測試元件樹，禁止外部請求。320、455、700 px 各跑深淺色，含回覆、兩種已選服務、停用選項、草稿、任務清單、英文與空清單。48 個版面未見橫向溢位。左右鍵、Home、End 在停用 Claude 時正確移至 Antigravity 或 Codex。這是離線版面證據，不列為 L3 桌面操作。
+- images/sidebar.png 為 420 px 寬的離線預覽，images/panel.png 為 660 px 寬的展開狀態，均以兩倍像素輸出。第一次清單圖寬度未達 1280 px，已重繪並通過 orca plugin validate .。兩張都只使用範例資料。此次未向雲端送出任務。完整提交、三輪 L1 與安裝結果續記於 [PR #1](https://github.com/jaylooloomi/orca-cloud-tasks/pull/1)。

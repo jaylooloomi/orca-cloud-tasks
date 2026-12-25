@@ -3,6 +3,7 @@ import { assert, mockHost, mount, mountWorker, test as run } from 'orca/testing'
 import { mkdirSync, writeFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { SERVICE_NAMES } from './i18n'
 import { limited } from './core/fakes'
 import { FakeTerminals, tempDir, TEST_CLIS, until, world } from './providers/fixtures/kit'
 import * as main from './worker'
@@ -41,8 +42,8 @@ async function fixture(feed = false) {
   const view = await mount(panel, { host, locale: 'zh-TW' })
   const list = async () => (await worker.request('tasks.list', { locale: 'zh-TW' })).tasks
   const tree = () => JSON.stringify(view.tree())
-  async function submit(provider: string, text: string) {
-    await view.select({ label: '選擇服務' }, provider)
+  async function submit(provider: 'codex' | 'claude' | 'antigravity', text: string) {
+    await view.press(button(SERVICE_NAMES[provider]))
     await view.type(field, text)
     assert.equal(w.calls().length, 0)
     const presses = await Promise.allSettled([view.press(button('派到雲端')), view.press(button('派到雲端'))])
@@ -64,7 +65,7 @@ async function fixture(feed = false) {
   return { host, worker, view, list, tree, submit, finish, w, terminals, project, id }
 }
 
-for (const provider of ['claude', 'antigravity']) {
+for (const provider of ['claude', 'antigravity'] as const) {
   test(provider + ' opens in the selected workspace but executes outside its Git checkout', async () => {
     const f = await fixture()
     try {
@@ -137,7 +138,7 @@ test('Codex redraws each actual turn and never reuses a previous answer while wa
 test('a completed agent row cannot become a panel follow-up', async () => {
   const f = await fixture(true)
   try {
-    assert.ok(f.tree().includes('Codex #1234abcd'))
+    assert.match(f.view.find(row)!.text, /Codex\s*#1234abcd/)
     await f.view.press(row)
     assert.ok(f.tree().includes('請回原對話'))
     assert.equal(f.view.find(button('續問這筆')), null)
