@@ -14,10 +14,13 @@ Cloud Tasks is an unofficial [Orca](https://orca.dev) plugin for **OpenAI Codex*
 
 ## Why use Cloud Tasks?
 
-**Ask where you already work, and get the answer back in the same place.** Without it, every cloud agent has its own command, terminal and way of showing progress, and you have to remember where each question went.
+**When your computer is short on resources, delegate the task to a cloud agent.** If it is already busy with builds, tests or several local agents, you do not have to squeeze in one more. The work runs in the cloud. Your computer only sends the task, tracks it and collects the answer, which leaves more power for what you are doing.
+
+You also stay in Orca. Without Cloud Tasks, every cloud agent has its own command, terminal and way of showing progress, and you have to remember where each question went.
 
 | What you get | How it works |
 | --- | --- |
+| **Less load on your computer** | The agent runs in the cloud. Locally you need only the plugin and a lightweight command-line tool. |
 | **One place for three services** | Send to Codex, Claude or Antigravity from one sidebar and see every task in one list. |
 | **Keep working while it runs** | Hand off a question and go back to your code. The list shows what is running, what has replied and what needs you. |
 | **Your Agent can delegate for you** | Ask in ordinary chat. A supported local Agent or Bot sends the task and brings a Codex or verified Claude reply back to that chat. |
