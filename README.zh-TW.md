@@ -237,7 +237,7 @@ npm run verify:repeat
 
 開發建議使用 Node.js 24。重複驗證要求工作樹乾淨、提交已推送，同一版連續通過三次。Orca 桌面檢查需要本機已安裝 Orca。若有略過項目，驗證仍未完成。實際派工測試需要 `--live` 且會消耗額度，請先閱讀[驗證流程](docs/VERIFICATION.md)。
 
-[設計規劃](docs/PLAN.md) · [Agent 工具探索](docs/AGENT-DISCOVERY.md) · [更新紀錄](CHANGELOG.md) · [MIT 授權](LICENSE)
+[設計規劃](docs/PLAN.md) · [專案交接](docs/HANDOFF.md) · [Agent 工具探索](docs/AGENT-DISCOVERY.md) · [更新紀錄](CHANGELOG.md) · [MIT 授權](LICENSE)
 
 回報安全問題時請描述影響，避免公開機密或可用來重現問題的敏感細節。
 

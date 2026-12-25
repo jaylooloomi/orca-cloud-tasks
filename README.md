@@ -237,7 +237,7 @@ npm run verify:repeat
 
 Use Node.js 24 for development. The repeat check requires a clean, pushed commit and three consecutive passes. Orca desktop checks require a local installation. A skipped check leaves verification incomplete. Live smoke tests require `--live` and consume quota. Read the [verification protocol](docs/VERIFICATION.md) before running them.
 
-[Design](docs/PLAN.md) · [Agent discovery](docs/AGENT-DISCOVERY.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+[Design](docs/PLAN.md) · [Handoff (Traditional Chinese)](docs/HANDOFF.md) · [Agent discovery](docs/AGENT-DISCOVERY.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
 For a security report, describe the impact without posting secrets or reproduction details publicly.
 
