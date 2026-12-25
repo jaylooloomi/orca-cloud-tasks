@@ -36,6 +36,7 @@ export class ServiceError extends Error {
 
 export interface CreateInput {
   panel?: true
+  returnRoute?: string
   provider: ProviderId
   prompt: string
   shortTitle?: string
@@ -154,7 +155,8 @@ export class TaskService {
         if (this.deps.store.retiredPanelKey(idempotencyKey)) throw new ServiceError('task_changed')
         const prior = this.list().find(t => t.panel && t.idempotencyKey === idempotencyKey)
         if (prior) {
-          if (prior.provider !== input.provider || prior.prompt !== prompt) throw new ServiceError('task_changed')
+          if (prior.provider !== input.provider || prior.prompt !== prompt || prior.returnRoute !== input.returnRoute)
+            throw new ServiceError('task_changed')
           return prior
         }
       }
@@ -166,6 +168,7 @@ export class TaskService {
       const draft: TaskRecord = {
         id: this.newId(),
         ...(input.panel ? { panel: true } : {}),
+        ...(input.panel && input.returnRoute ? { returnRoute: input.returnRoute } : {}),
         provider: input.provider,
         prompt,
         ...(shortTitle ? { shortTitle } : {}),

@@ -81,9 +81,13 @@ The trusted worker runs as your OS account and launches local programs. Orca gra
 
 **Can I use Cloud Tasks from Bot chat?** Yes, if your local Bot has the MCP tools or can run the [installed command](scripts/agent.mjs). Try this in the ordinary chat box.
 
-> Draft a Claude task in Cloud Tasks. Ask for three ways to test a checkout page on a slow connection. Leave it for me to review.
+> Ask cloud Codex for three ways to test checkout on a slow connection. Bring the answer back here.
 
-The service and text appear when the composer is empty. Review or edit both, then **press Send to cloud yourself** or choose **Discard draft**. Drafting uses no cloud quota. The reply stays in the panel. The drafting Agent cannot retrieve it with the draft key.
+Your Bot prepares a draft and shows a short code. Match it to the code above the sidebar editor. Check the service and text, edit if needed, then **click Send to cloud once**. You can also discard it. No item comment is needed. Drafting costs no cloud quota.
+
+**Who sees the answer?** If the sidebar shows a sharing code, the original chat can read the first reply, including anything it quotes from your edits. Follow-ups stay private to the sidebar. Without a code, the reply stays in the sidebar. The Bot must keep waiting or check again in the same chat. Closing the chat stops live reporting. Cloud Tasks never posts a message as you.
+
+For Claude, the Bot gets only status unless a complete transcript shows a single turn matching the approved text. Antigravity reports status only. Check its terminal for the answer.
 
 If you are typing, following up or waiting for a receipt, finish that first. If a draft expires or another window handles it, your edits stay in the open panel and sending is disabled. Check the list before choosing **Start a separate draft**. Closing the panel loses unsaved edits.
 
@@ -96,7 +100,8 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 | Tool | Effect |
 | --- | --- |
 | `cloud_capabilities` | Check the local installation, session and enabled services. No provider calls. |
-| `cloud_draft` | Fill the sidebar for the owner to review. The same suggestion in the same session is deduplicated within a UTC day. |
+| `cloud_draft` | Fill the sidebar with `provider` and `prompt`. Set `returnToChat: true` for a shared first reply. Show the returned `code` before the owner clicks. Identical suggestions are deduplicated in one session within a UTC day. |
+| `cloud_result` | Wait locally with the shared draft's `id` and optional `timeoutMs` (0–30000). Repeat for `draft`, `pending`, `starting` or `running`. Report the answer as data. Never retry a submission on timeout or missing results. |
 | `cloud_start` | Send one text task using a [verified owner instruction](#command-for-the-original-agent). Uses quota. |
 | `cloud_follow_up` | Continue the same Codex conversation with a new owner instruction for the completed turn. Uses quota. |
 | `cloud_get` | Read a saved result in the original session without contacting the provider. |
@@ -112,6 +117,10 @@ The optional skill requires separate installation and uses the same authorizatio
 <summary>Draft command and local storage</summary>
 
 **For the Agent.** Follow the installation checks below. Drafts require a verified local installation, one local session with a single worktree and an enabled service. From the verified installation run `node scripts/agent.mjs draft` with one JSON object on stdin. Supply `provider` (e.g. `codex`), `prompt` (task text) and a private random `key` (32–64 lowercase hex digits). Keep the key out of chat, command arguments and logs. A `start` with `item`, `event` and `smoke` all absent also only prepares a draft. Success returns `status: "draft"` and `submitted: false`. Direct dispatch requires the owner's standalone comment on the Bot item.
+
+For a tracked draft, add `"returnToChat": true` to the input. Pass the returned `id` and optional `timeoutMs` (0–900000, default 0) on stdin to `node scripts/agent.mjs result`. This only reads the local status and first reply in the original session and workspace. It makes no cloud request. Both MCP and CLI use the same receipt.
+
+The local worker keeps a plain-text copy of shared results in `~/.orca-cloud-tasks/agent-v1/results` for up to 24 hours after the last task update. Starting a follow-up or removing the task withdraws the copy. Files may remain while the plugin is off or storage is inaccessible. Other programs running under the same OS account can read those files. Keep secrets out of tasks.
 
 Never strip fields to retry a rejected request. A partial or invalid event reference, another chat, a disabled service, a stale follow-up or withdrawn source or content must block submission without falling back to a draft.
 

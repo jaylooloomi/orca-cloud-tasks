@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { FakeTerminals, tempDir, TEST_CLIS, until, world } from '../src/providers/fixtures/kit.ts'
 import { liveTask } from './live-task.mjs'
+import { PrivateRuns } from './agent-command.mjs'
 
 /** Ends the CLI the way its stand-in understands it. What the real one needs is in orca-terminals.test.mjs. */
 class Terminals extends FakeTerminals {
@@ -47,6 +48,12 @@ async function send(provider, setting, more = {}) {
 }
 
 describe('the live task', { concurrency: true }, () => {
+  it('can check Antigravity using the installed command’s empty-directory guard', async () => {
+    const project = tempDir('empty-')
+    const runs = new PrivateRuns(tempDir('trusted-run-'), TEST_CLIS, project)
+    const { proved, error, output } = await send('antigravity', { mode: 'solve', until: 'seen' }, { project, runs })
+    assert.deepEqual([error, proved], [undefined, ['new task: running, stopped, answered', 'reopened', 'never "done"']], output)
+  })
   it('passes for Codex, with a follow-up and the environment that was named', async () => {
     const { w, proved, error, output } = await send('codex', { mode: 'solve' }, { followUp: true, environment: 'env_1' })
     assert.deepEqual([error, proved], [undefined, ['new task', 'follow-up']], output)

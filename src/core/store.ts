@@ -35,7 +35,9 @@ export function isTaskRecord(value: unknown): value is TaskRecord {
     typeof t.updatedAt === 'number' &&
     typeof t.queued === 'boolean' &&
     typeof t.idempotencyKey === 'string' &&
-      (t.panel === undefined || (t.panel === true && !t.environment)) &&
+    (t.panel === undefined || (t.panel === true && !t.environment)) &&
+    (t.returnRoute === undefined || (t.panel === true && /^panel:agent-[a-f0-9]{32}$/.test(t.idempotencyKey) &&
+      typeof t.returnRoute === 'string' && /^[a-f0-9]{64}$/.test(t.returnRoute))) &&
     typeof t.turns === 'number' &&
     typeof w === 'object' &&
     w !== null &&

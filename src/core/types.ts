@@ -122,6 +122,10 @@ export interface TaskRecord {
   idempotencyKey: string
   /** Created with the dedicated text-only panel action. Never inferred from a public status file. */
   panel?: true
+  /** Private route for the first response of an explicitly shared sidebar draft. */
+  returnRoute?: string
+  /** True only when Claude's full transcript confirms this answer is to the original request. */
+  originalTurn?: boolean
   workspace: TaskWorkspace
   /** Turns started so far: 1 for the task, +1 per follow-up. */
   turns: number

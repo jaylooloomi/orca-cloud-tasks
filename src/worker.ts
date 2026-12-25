@@ -2,6 +2,7 @@
 // src/core; this file only adapts Orca's API to them.
 import { AgentFeed } from './agent-feed'
 import { AgentDraftSlot } from './agent-draft'
+import { publishResults } from './agent-result'
 import { isLive } from './core/state'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -102,6 +103,13 @@ export default function activate(orca: OrcaWorkerApi): void {
   let generation = 0
   let initialized = false
   const activeAgentCount = () => external.filter(t => isLive(t.status)).length
+  const shared = new Set<string>()
+  let resultsAllowed = false
+  const syncResults = (): string[] => {
+    if (!feed || stopped || !resultsAllowed) return []
+    try { return publishResults(homedir(), service.list(), shared) }
+    catch { orca.log('Chat result sync unavailable'); return [] }
+  }
   const syncFeed = async () => {
     if (!feed || stopped) return
     const revision = ++generation
@@ -112,7 +120,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       .every(key => !(key in values) || typeof values[key] === 'boolean') &&
       (!('maxLive' in values) || values.maxLive === policy.maxLive)
     const enabled = valid ? policy.enabled : { codex: false, claude: false, antigravity: false }
-    feed.publish({ enabled, maxLive: policy.maxLive, autoCheck: !!valid && checksBySelf(values) }, liveCount(service.list()))
+    resultsAllowed = !!valid
+    feed.publish({ enabled, maxLive: policy.maxLive, autoCheck: !!valid && checksBySelf(values), results: syncResults() }, liveCount(service.list()))
     const rows = feed.rows().filter(row => !service.get(row.id))
     const previous = new Map(external.map(row => [row.id, row]))
     const nextDraft = pendingDraft()?.id
@@ -141,6 +150,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** The panel reads again, and the status bar follows. */
   const changed = (): void => {
     if (feed && initialized) {
+      try { feed.setResults(syncResults()) }
+      catch { orca.log('Chat result update unavailable') }
       try { feed.setPanelLive(liveCount(service.list())) }
       catch { orca.log('Cannot synchronize panel capacity') }
     }
@@ -261,6 +272,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.settings.onDidChange(({ key }) => {
     // Reading can write the mark. To read again for that would never end while the mark does not come back.
     if (!settings.changed(key)) return
+    resultsAllowed = false
     // The event has only a key. A quick off/on may already read as enabled, so invalidate
     // the previous queue grant for that provider on either edge, without waiting for a slot.
     const provider = (['codex', 'claude', 'antigravity'] as const).find(p => key === p + 'Enabled')
@@ -342,7 +354,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('tasks.agentDraft', async input => {
     await ready()
     const draft = pendingDraft()
-    return { draft: draft && input?.id === draft.id && (await settings.known()).sure ? draft : null }
+    if (!draft || input?.id !== draft.id || !(await settings.known()).sure) return { draft: null }
+    const { returnRoute, ...fields } = draft
+    return { draft: returnRoute ? { ...fields, shareWith: returnRoute.slice(0, 12) } : fields }
   })
   orca.panels.handle('tasks.discardDraft', input => answer('discard draft', async () => {
     if (dispatchingDraft || !drafts?.finish(input?.id)) throw new ServiceError('task_changed')
@@ -359,7 +373,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('tasks.dispatch', (input) =>
     answer('dispatch', async () => {
       if (!input || typeof input.key !== 'string' || !/^[a-zA-Z0-9_-]{16,64}$/.test(input.key) ||
-          Object.keys(input).some(k => !['provider', 'prompt', 'key'].includes(k))) throw new ServiceError('task_changed')
+          Object.keys(input).some(k => !['provider', 'prompt', 'key', 'shareWith'].includes(k))) throw new ServiceError('task_changed')
       const key = 'panel:' + input.key
       const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : ''
       const existing = service.list().find(t => t.panel && t.idempotencyKey === key)
@@ -380,12 +394,16 @@ export default function activate(orca: OrcaWorkerApi): void {
       let path: string
       try { path = runs.panelDirectory() } catch { throw new ServiceError('no_workspace') }
       const draftId = input.key.startsWith('agent-') ? input.key.slice(6) : undefined
+      const source = draftId ? pendingDraft() : undefined
+      const returnRoute = source?.returnRoute
+      // A stale panel that did not show sharing cannot opt in. Never route from caller input.
+      if (input.shareWith !== returnRoute?.slice(0, 12)) throw new ServiceError('task_changed')
       if (draftId !== undefined) {
-        if (dispatchingDraft || !draftId || pendingDraft()?.id !== draftId) throw new ServiceError('task_changed')
+        if (dispatchingDraft || !draftId || source?.id !== draftId) throw new ServiceError('task_changed')
         dispatchingDraft = true
       }
       try {
-        const task = await service.create({ panel: true, provider, prompt, idempotencyKey: key, workspace: { id, name: 'Cloud Tasks', path } })
+        const task = await service.create({ panel: true, provider, prompt, returnRoute, idempotencyKey: key, workspace: { id, name: 'Cloud Tasks', path } })
         await service.confirm(task.id, { sidebarRetry: true })
         if (draftId) {
           // An accepted task is authoritative even if local cleanup needs a later retry.
