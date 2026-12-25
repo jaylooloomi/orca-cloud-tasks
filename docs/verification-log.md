@@ -467,3 +467,10 @@ Windows，Orca 1.4.322，Node 24.13.0。驗證版本 `aecf4cf3ecf46a80d5ad478641
 - 實際開發版核准原七項權限，清單見[安裝說明](../README.zh-TW.md#安裝)。Orca 深色 320、455 px 空清單零錯誤。尚不能證明有資料時的版面、淺色、真實派工或安裝版行為。
 - 唯讀核對 [CI 51770729290 第一次執行](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51770729290/attempts/1) 的完整提交相符。Windows、Ubuntu 成功，macOS 26 Intel 的核心與供應商測試失敗（87.8 秒）。失敗案例涵蓋本機呼叫與會話隔離、競爭程序在回應遺失後只保留一次。整體失敗，原因待查。
 - 新版兩入口尚未實際送出雲端任務，未上架。三家實測、同筆續問、完整 L3、獨立審查、三平台全綠、三輪 L1、GitHub 重裝及收錄後市集安裝仍依[發版條件](VERIFICATION.md#發版條件全部必要)執行。
+
+## 2026-12-25　修正 macOS 測試路徑與派工限制
+
+- macOS 暫存位置的 /var 可能是連結。只將測試目錄改為實體路徑，供應商啟動前仍拒絕連結。提交 `06cc95a9ba1f6becf6321ca4a7f36aef315254c9` 的 [CI 51771867083](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51771867083) 三平台首次通過。CI 沒有桌面 Orca。
+- Windows、Orca 1.4.322，先核對沒有進行中或失讀的任務，再以 `orca plugin dev load` 載入 `9d53c99ce4229b8655ae1ca7e8da8cc7199cfaf6`。核對七項權限未變，租約指向同版入口及 Orca 隨附的命令列工具。僅依工作目錄查找的前版沒有取得命令列路徑。沒有派工。
+- Windows 隔離空目錄，`node --test scripts/agent-command.test.mjs` 四項通過。啟動、續問、留言及來源以假服務測試。轉傳、問答、內容不符、跨對話、過期及送出前變更都不能派工，重試同一事件不多送。只證實模擬結果。
+- `095e5be54f7f43be5d772981ba0d0ac4009f4cf1` 的程式在 Windows 執行 `node scripts/verify.mjs`，八項全過。先重現滿載時關閉再開啟服務會送出舊排隊項目、完成項目淘汰後舊請求可再送。修正後含重啟的測試通過。新測試曾將 true 推斷成 boolean，使兩項型別檢查失敗，已修正。此輪非發版三連驗證，沒有動用雲端額度。
