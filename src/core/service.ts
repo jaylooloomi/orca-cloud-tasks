@@ -20,6 +20,7 @@ export type ServiceErrorCode =
   | 'settings_changed'
   | 'not_supported'
   | 'not_done'
+  | 'cli_open'
   | 'turn_changed'
   | 'task_changed'
   | 'busy'
@@ -243,6 +244,8 @@ export class TaskService {
       if (!this.deps.providers[t.provider].supportsFollowUp) throw new ServiceError('not_supported')
       if (isThere(t)) return undefined
       if (t.turns !== after) throw new ServiceError('turn_changed')
+      // A second CLI beside an open one would be a second start of the same conversation. Nothing is sent then.
+      if (this.busy(t)) throw new ServiceError('cli_open')
       if (!canContinue(t)) throw new ServiceError('not_done')
       if (t.panel && (t.replyTurn !== t.turns || !t.lastReply?.trim())) throw new ServiceError('not_done')
       if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
@@ -253,6 +256,21 @@ export class TaskService {
     this.changed()
     if (started) await this.launch(started, prompt)
     return this.require(id)
+  }
+
+  /** True while the CLI of this task's conversation may still be open. Never closes or types into it. */
+  busy(t: TaskRecord): boolean {
+    return this.deps.providers[t.provider].busy?.(t) === true
+  }
+
+  /**
+   * Why a stopped task has no follow-up button, in words the panel can say: the CLI is still open, or no id was
+   * printed when it closed. Undefined when there is nothing to say.
+   */
+  followUpNote(t: TaskRecord): 'close_cli' | 'no_id' | undefined {
+    if (t.provider !== 'antigravity' || canContinue(t)) return undefined
+    if (this.busy(t)) return 'close_cli'
+    return t.status === 'unknown' && t.evidence.at(-1)?.code === 'agy_stopped' ? 'no_id' : undefined
   }
 
   /** The person asked to look now. Returns what was seen, also when it changes nothing. */

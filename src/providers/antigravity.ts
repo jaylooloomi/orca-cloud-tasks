@@ -139,6 +139,20 @@ export class AntigravityProvider implements Provider {
     return { ...seen, patch }
   }
 
+  /**
+   * A second CLI on the same conversation would be started beside an open one. Counted busy also when the run
+   * files cannot be read: then the CLI cannot be shown to be closed.
+   */
+  busy(task: TaskRecord): boolean {
+    const now = this.now()
+    const opened = this.reopenedAt(task)
+    if (this.options.runs.access(task) !== 'usable') return true
+    const run = this.options.runs.read(task, now)
+    // Opened again, but its launcher has not reported yet: the CLI may be starting (as in open()).
+    const starting = opened !== undefined && !run.launcher && !run.notStarted && since(opened, now) < LAUNCH_DEADLINE_MS
+    return run.alive || starting
+  }
+
   /** The person can go on in the terminal, and the exit of the CLI prints the id. */
   watches(task: TaskRecord): boolean {
     const now = this.now()

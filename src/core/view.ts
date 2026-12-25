@@ -37,6 +37,8 @@ export interface TaskDetail extends TaskSummary {
   /** True only when the original terminal is still bound to a panel task. */
   hasTerminal?: true
   canRestore?: true
+  /** Why a stopped task has no follow-up here: see TaskService.followUpNote. */
+  followUpNote?: 'close_cli' | 'no_id'
   prompt: string
   workspacePath: string
   reply?: string

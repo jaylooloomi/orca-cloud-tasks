@@ -71,7 +71,7 @@ Your checkout page has a **Pay** button. A customer double-clicks it on a slow c
 | --- | --- |
 | **OpenAI Codex** | Read the latest reply and follow up on a completed turn. The CLI's default account may differ from your Orca account. |
 | **Claude Code** | Check for a reply or open the original terminal when prompted. Status checks can use additional quota. Follow-up is not offered: Claude refused to attach to an existing session for this account, so continue in the session link on the card. |
-| **Google Antigravity** | Track the run. When it stops, read its answer and use **Follow up**: the new turn is sent to the same conversation. A conversation that ends in another id is refused. **Unknown** means the CLI could not confirm the outcome. |
+| **Google Antigravity** | Track the run. When it stops, read its answer. **Follow up** appears only after its terminal is closed and Antigravity printed its conversation id there; the new turn goes to the same conversation. While the terminal is open, the card says to close Antigravity first, and nothing is sent. A conversation that ends in another id is refused. **Unknown** means the CLI could not confirm the outcome. |
 
 On Windows, version 1.1.0 refused every Antigravity MCP call with `unverified_install`, because Orca passes the bare name `orca` to the plugin. Version 1.1.1 reads the CLI path from the plugin’s own lease for that name and keeps all other checks. This is covered by stand-in tests only; a live Antigravity run is still pending.
 

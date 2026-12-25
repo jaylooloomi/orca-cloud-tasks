@@ -340,6 +340,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!task) return { task: null }
     const detail = detailOf(task, environment === INVALID_ENVIRONMENT ? undefined : environment)
     if (task.panel && task.queueRevoked && task.status === 'pending' && !task.queued) detail.canRestore = true
+    const note = service.followUpNote(task)
+    if (note) detail.followUpNote = note
     if (task.panel && task.turns === 1 && task.status === 'failed' && detail.reason &&
         NOT_SENT.has(detail.reason.code)) detail.canRestore = true
     return { task: plain(detail) }

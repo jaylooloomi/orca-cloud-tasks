@@ -498,6 +498,8 @@ async function step(cmd, input, options, root) {
       requireThat(existing.turns === receipt.turn, 'turn_changed')
     } else {
       requireThat(start ? !existing : existing?.provider === provider && existing.turns === input.after && canContinue(existing), 'invalid_turn')
+      // Refused before any receipt is kept: a refusal must not spend the request or the turn.
+      if (!start) requireThat(!service.busy(existing), 'cli_open')
       requireThat(!promptProblem(provider, input.prompt.trim()), 'invalid_prompt')
       requireThat(!db.grants[grant], 'instruction_already_used')
       if (!start) requireThat(store.list().filter(t => t.id.startsWith(id.slice(0, 8)) && db.owners[t.id] === owner).length === 1, 'ambiguous_task')

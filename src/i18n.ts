@@ -193,6 +193,11 @@ const UI = {
   followLabel: ['Follow-up', '續問內容'],
   followSend: ['Ask Codex again', '續問 Codex'],
   followSendAgy: ['Send to Antigravity again', '再次續問 Antigravity'],
+  closeCliFirst: ['To follow up here, close Antigravity in its terminal first.', '要在這裡續問，請先在終端機關閉 Antigravity。'],
+  noConversationId: [
+    'Antigravity did not print its conversation id when it closed, so follow-up is not offered here. Open its terminal to continue by hand.',
+    'Antigravity 關閉時沒有顯示對話編號，這裡無法續問。請開啟終端機手動繼續。'
+  ],
   claudeNoFollowUp: ['Claude cannot take a follow-up here. Continue in its session:', 'Claude 無法在此續問，請到該工作階段繼續：'],
   same: ['Same cloud task', '沿用原任務'],
   cancel: ['Cancel follow-up', '取消續問'],

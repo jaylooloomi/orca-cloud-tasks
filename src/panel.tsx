@@ -140,6 +140,7 @@ function error(lang: Lang, result: Answer) {
     case 'no_workspace': return ui(lang, 'unsafe')
     case 'service_disabled': case 'settings_unread': return ui(lang, 'unavailable')
     case 'task_changed': case 'turn_changed': case 'not_done': return ui(lang, 'changed')
+    case 'cli_open': return ui(lang, 'closeCliFirst')
     case 'prompt_size': case 'prompt_characters': case 'prompt_is_session': case 'prompt_is_command': return ui(lang, 'invalid')
     default: return ui(lang, 'uncertain')
   }
@@ -352,6 +353,7 @@ function details(row: TaskRow, lang: Lang) {
   return (
     <Stack gap="sm">
       {d.reason && !redundant ? <Text size="sm">{reasonText(lang, d.reason.code, d.reason.because)}</Text> : null}
+      {d.followUpNote ? <Text size="sm">{t(d.followUpNote === 'close_cli' ? 'closeCliFirst' : 'noConversationId')}</Text> : null}
       {d.provider === 'claude' && d.link && !d.can.followUp ? <Text size="sm">{t('claudeNoFollowUp')} {d.link}</Text> : null}
       {current && d.reply ? <Text>{answerText(d.reply)}</Text> : null}
       <Box direction="row" wrap gap="xs">
