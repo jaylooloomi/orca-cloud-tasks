@@ -68,7 +68,7 @@ test('publishes a private lease and reads inert agent rows alongside local tasks
     const view = await mount(panel, { host })
     try {
       const drawn = () => JSON.stringify(view.tree())
-      assert.ok(drawn().includes('Codex #1234abcd') && drawn().includes('Running'))
+      assert.ok(view.find({ type: 'ListItem', text: 'Codex #1234abcd Running' }))
       assert.equal((await list()).tasks.length, 2)
       assert.equal((await list()).live, 1)
       assert.equal(host.callsOf('notifications.show').length, 0)
