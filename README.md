@@ -77,7 +77,7 @@ Your checkout page has a **Pay** button. A customer double-clicks it on a slow c
 
 On Windows, version 1.1.0 refused every Antigravity MCP call with `unverified_install`, because Orca passes the bare name `orca` to the plugin. Version 1.1.1 reads the CLI path from the plugin’s own lease for that name and keeps all other checks. This is covered by stand-in tests only; a live Antigravity run is still pending.
 
-Claude and Antigravity need an active local workspace to host a terminal. The plugin starts Claude in its own empty folder, so there is no project to upload; if an upload prompt ever appears, decline it. Check the folder and account before handling trust or sign-in prompts. Decline unexpected uploads. If delivery is unclear, check the existing task before sending anything else.
+Claude and Antigravity need an active local workspace to host a terminal. The plugin starts Claude in its own empty folder outside Git. In one installed 1.1.1 run, Claude reported that nothing from this folder is copied into the cloud session. If an upload prompt ever appears, decline it. Check the folder and account before handling trust or sign-in prompts. Decline unexpected uploads. If delivery is unclear, check the existing task before sending anything else.
 
 ## Install
 

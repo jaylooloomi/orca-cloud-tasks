@@ -14,6 +14,7 @@
 // must not create a line for us that the tool did not see. And only a line that matches a known row
 // completely counts; anything else that is not indented makes the page unreadable, never "done".
 import { isCliError, isFinal, isNoAnswer } from './claude-errors'
+import { scrub } from './private'
 import type { Observation } from './provider'
 import { clip, MAX_DETAIL_CHARS, MAX_REPLY_CHARS, type ReasonCode } from './types'
 
@@ -102,7 +103,7 @@ export function readTranscript(text: string, originalPrompt?: string): ClaudeRea
   const stopped = turn.some((r) => r.kind === 'stopped') || ends.some((r) => bodyOf(r) === STOPPED)
   if ((newest.kind === 'ended' || newest.kind === 'stopped') && stopped) {
     // The words are shown, never kept as the answer: a stopped turn's text can be a limit message.
-    return { state: 'stopped', ...(isNoAnswer(words) ? {} : { says: shown }) }
+    return { state: 'stopped', ...(isNoAnswer(words) ? {} : { says: scrub(shown) }) }
   }
   if (newest.kind === 'ended') {
     if (bodyOf(newest) !== '') return bad('a turn end with text under it')

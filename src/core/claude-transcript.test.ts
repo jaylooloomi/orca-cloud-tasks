@@ -112,6 +112,11 @@ describe('a turn stopped by the account limit: the dated row, seen live on 2026-
     assert.deepEqual(decideClaude(reading).detail, LIMIT_TEXT)
   })
 
+  it('the words go through the same scrubbing as other texts: an e-mail address is not kept', () => {
+    const seen = decideClaude(readTranscript(page([ASKED, `[Claude ${LIMIT_AT}]\n  Limit reached for person@example.com · resets 10:50pm (UTC)`, DATED])))
+    assert.equal(seen.detail, 'Limit reached for <e-mail> · resets 10:50pm (UTC)')
+  })
+
   it('without any words under it, it is failed with no detail', () => {
     const seen = decideClaude(readTranscript(page([ASKED, DATED])))
     assert.deepEqual([seen.status, seen.code, seen.detail], ['failed', 'claude_stopped', undefined])
