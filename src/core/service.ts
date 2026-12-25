@@ -268,9 +268,10 @@ export class TaskService {
    * printed when it closed. Undefined when there is nothing to say.
    */
   followUpNote(t: TaskRecord): 'close_cli' | 'no_id' | undefined {
-    if (t.provider !== 'antigravity' || canContinue(t)) return undefined
-    if (this.busy(t)) return 'close_cli'
-    return t.status === 'unknown' && t.evidence.at(-1)?.code === 'agy_stopped' ? 'no_id' : undefined
+    // Only a stopped turn: a running or waiting CLI is working, and the owner must not be told to close it.
+    if (t.provider !== 'antigravity' || t.status !== 'unknown' || t.evidence.at(-1)?.code !== 'agy_stopped') return undefined
+    if (canContinue(t)) return undefined
+    return this.busy(t) ? 'close_cli' : 'no_id'
   }
 
   /** The person asked to look now. Returns what was seen, also when it changes nothing. */

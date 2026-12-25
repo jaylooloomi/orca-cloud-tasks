@@ -1112,6 +1112,21 @@ describe('antigravity', () => {
     assert.equal(s.w.calls('agy').length, 3)
   })
 
+  it('a note about follow-up only for a stopped turn: none while starting, running or waiting for the person', async () => {
+    const s = await setup()
+    s.w.set('agy', { mode: 'work' })
+    const id = await s.send('antigravity', 'first')
+    assert.equal(s.task(id).status, 'starting')
+    assert.equal(s.service.followUpNote(s.task(id)), undefined)
+    await s.reach(id, 'running')
+    assert.equal(s.service.followUpNote(s.task(id)), undefined, 'running: the CLI is working, nobody is told to close it')
+    const asking = await setup()
+    asking.w.set('agy', { mode: 'ask' })
+    const waiting = await asking.send('antigravity', 'first')
+    await asking.reach(waiting, 'needs_input')
+    assert.equal(asking.service.followUpNote(asking.task(waiting)), undefined, 'needs_input: no note')
+  })
+
   it('a second follow-up for a turn that is already there is refused', async () => {
     const s = await setup()
     const id = await s.send('antigravity', 'first')
