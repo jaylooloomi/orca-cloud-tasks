@@ -13,7 +13,11 @@ export function setup(ctx: PanelContext): void {
     try {
       const next = await plugin.request('tasks.list', { locale: env.locale })
       if (request !== revision) return
-      if (!next.unreadable || next.tasks.length > 0 || !read(tasks)?.length) set(tasks, next.tasks)
+      // An agent row can be available even when the old local store is not.
+      // Keep at most one previous row per unreadable record until recovery.
+      const ids = new Set(next.tasks.map(t => t.id))
+      const stale = next.unreadable ? (read(tasks) ?? []).filter(t => !ids.has(t.id)).slice(0, next.unreadable) : []
+      set(tasks, [...next.tasks, ...stale])
       set(failed, next.unreadable > 0)
     } catch {
       if (request === revision) set(failed, true)

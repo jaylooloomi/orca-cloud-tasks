@@ -1,5 +1,7 @@
 // The plugin's worker: connects the TaskService to Orca and answers the panel. The rules are in
 // src/core; this file only adapts Orca's API to them.
+import { AgentFeed } from './agent-feed'
+import { isLive } from './core/state'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
@@ -9,8 +11,8 @@ import { INVALID_ENVIRONMENT, ServiceError, TaskService, type ErrorCode, type Op
 import { Settings, SettingsError, type Values } from './core/settings'
 import { StorageError, TaskStore, type KeyValue } from './core/store'
 import { plain, type ProviderId, type TaskWorkspace } from './core/types'
-import { detailOf, rowOf } from './core/view'
-import { langOf, ui, worker as text, type Lang } from './i18n'
+import { detailOf, rowOf, type TaskRow } from './core/view'
+import { langOf, statusText, ui, worker as text, type Lang } from './i18n'
 import type { Answer, WorkspaceRow } from './protocol'
 import { AntigravityProvider } from './providers/antigravity'
 import { ClaudeProvider } from './providers/claude'
@@ -76,9 +78,51 @@ export default function activate(orca: OrcaWorkerApi): void {
   const runs = new RunFolders(join(homedir(), '.orca-cloud-tasks'), clis)
   const claudeChecks = new ClaudeChecks(clis)
 
+  // Stand-in hosts must never use the desktop's agent files. Only the isolated
+  // worker test explicitly puts its mock home inside the CLI fence.
+  const feed = clis === 'installed' || clis.within === homedir() ? new AgentFeed(homedir()) : undefined
+  let external: TaskRow[] = []
+  let stopped = false
+  let generation = 0
+  let initialized = false
+  const activeAgentCount = () => external.filter(t => isLive(t.status)).length
+  const syncFeed = async () => {
+    if (!feed || stopped) return
+    const revision = ++generation
+    const values = await settings.sure().catch(() => undefined)
+    if (stopped || revision !== generation) return
+    const policy = optionsOf(values ?? {})
+    const valid = values && ['codexEnabled', 'claudeEnabled', 'antigravityEnabled', 'claudeAutoCheck']
+      .every(key => !(key in values) || typeof values[key] === 'boolean') &&
+      (!('maxLive' in values) || values.maxLive === policy.maxLive)
+    const enabled = valid ? policy.enabled : { codex: false, claude: false, antigravity: false }
+    feed.publish({ enabled, maxLive: policy.maxLive, autoCheck: !!valid && checksBySelf(values) })
+    const rows = feed.rows().filter(row => !service.get(row.id))
+    const previous = new Map(external.map(row => [row.id, row]))
+    const different = JSON.stringify(rows) !== JSON.stringify(external)
+    external = rows
+    if (different) changed()
+    if (initialized && different && values && values.notifications !== false) {
+      const updates = rows.filter(row => {
+        const old = previous.get(row.id)
+        return old && old.provider === row.provider && old.createdAt === row.createdAt &&
+          old.status !== row.status && row.updatedAt >= old.updatedAt &&
+          ['needs_input', 'done', 'unknown', 'failed'].includes(row.status)
+      })
+      // At most one notification per scan, and none on initial discovery.
+      const first = updates[0]
+      if (first) background('agent notice', orca.host.call('notifications.show', {
+        title: 'Cloud Tasks', body: updates.length === 1
+          ? first.shortTitle + ' · ' + statusText(lang, first.status)
+          : counts().summary
+      }))
+    }
+    initialized = true
+  }
+
   /** The panel reads again, and the status bar follows. */
   const changed = (): void => {
-    orca.panels.post('tasks.changed', { live: liveCount(service.list()) })
+    orca.panels.post('tasks.changed', { live: liveCount(service.list()) + activeAgentCount() })
     showCount()
   }
   const service = new TaskService({
@@ -101,17 +145,18 @@ export default function activate(orca: OrcaWorkerApi): void {
   const counts = () => {
     const tasks = service.list()
     const waiting = tasks.filter((t) => t.status === 'needs_input')
-    const live = liveCount(tasks)
-    return { live, waiting, summary: text.summary(lang, live, waiting.length, tasks.filter((t) => t.queued).length) }
+    const live = liveCount(tasks) + activeAgentCount()
+    const waitingCount = waiting.length + external.filter(t => t.status === 'needs_input').length
+    return { live, waiting, waitingCount, summary: text.summary(lang, live, waitingCount, [...tasks, ...external].filter((t) => t.queued).length) }
   }
   let shown = ''
   /** The status bar item. Having one also makes Orca keep this worker running while it is enabled. */
   const showCount = (): void => {
-    const { live, waiting, summary } = counts()
+    const { live, waitingCount, summary } = counts()
     const update = {
       id: STATUS_ITEM,
-      text: text.bar(lang, live, waiting.length),
-      tone: waiting.length > 0 ? ('warning' as const) : live > 0 ? ('accent' as const) : ('neutral' as const),
+      text: text.bar(lang, live, waitingCount),
+      tone: waitingCount > 0 ? ('warning' as const) : live > 0 ? ('accent' as const) : ('neutral' as const),
       tooltip: text.named(lang, summary)
     }
     if (shown === JSON.stringify(update)) return
@@ -126,10 +171,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     let body: string
     try {
       await listed()
-      const { waiting, summary } = counts()
+      const { waiting, waitingCount, summary } = counts()
       body = summary
       const [task, ...more] = waiting
-      const inTerminal = task !== undefined && more.length === 0 && task.link === undefined
+      const inTerminal = waitingCount === 1 && task !== undefined && more.length === 0 && task.link === undefined
       if (inTerminal && (await service.open(task.id)) === 'focused') return text.named(lang, body)
     } catch {
       body = ui(lang, 'loadFailed')
@@ -152,6 +197,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** Needed before anything is changed or started: it settles what the worker before this one was starting. */
   const ready = once(async () => {
     await loaded()
+    await syncFeed().catch(() => orca.log('Agent status unavailable'))
     await service.reconcile()
   })
   /** The list can be shown also while Orca cannot save. */
@@ -173,11 +219,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     // Reading can write the mark. To read again for that would never end while the mark does not come back.
     if (!settings.changed(key)) return
     // Read at once: Orca can be closed before anything else asks, and then the news is forgotten.
+    if (feed) background('lease', syncFeed())
     background('settings', loaded().then(() => settings.read()).then(changed))
   })
+  const pulse = feed && setInterval(() => background('lease', syncFeed()), 10_000)
   const ticker = setInterval(look, TICK_MS)
   const cleaner = setInterval(clean, CLEAN_UP_MS)
   stop = () => {
+    stopped = true
+    if (pulse) clearInterval(pulse)
+    feed?.stop()
     clearInterval(ticker)
     clearInterval(cleaner)
     claudeChecks.stop()
@@ -210,9 +261,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const environment = o.environment === INVALID_ENVIRONMENT ? undefined : o.environment
     const tasks = service.list()
     return {
-      tasks: plain(tasks.map(rowOf)),
+      tasks: plain([...tasks.map(rowOf), ...external]),
       unreadable: store.droppedOnLoad,
-      live: liveCount(tasks),
+      live: liveCount(tasks) + activeAgentCount(),
       maxLive: o.maxLive,
       enabled: o.enabled,
       environment: o.environment === INVALID_ENVIRONMENT ? { state: 'invalid' as const } : environment ? { state: 'set' as const, id: environment } : { state: 'none' as const },

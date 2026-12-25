@@ -45,12 +45,15 @@ test('never mistakes unreadable data for empty and keeps stale rows until recove
   let mode = 0
   const { tree, refresh } = await show(() => {
     if (!mode) throw hostError('unavailable')
-    return mode === 1 ? state([task({ shortTitle: '測試登入' })]) : state([], mode === 2 ? 1 : 0)
+    if (mode === 1) return state([task({ shortTitle: '測試登入' })])
+    if (mode === 4) return state([task({ id: 'new', shortTitle: 'Codex #abc12345' })], 1)
+    return state([], mode === 2 ? 1 : 0)
   })
   assert.ok(tree().includes('無法讀取任務') && !tree().includes('目前沒有'))
-  for (mode of [1, 0, 2]) {
+  for (mode of [1, 0, 2, 4]) {
     await refresh()
     assert.ok(tree().includes('測試登入'))
+    if (mode === 4) assert.ok(tree().includes('Codex #abc12345'))
     assert.equal(tree().includes('尚未更新'), mode !== 1)
   }
   mode = 3

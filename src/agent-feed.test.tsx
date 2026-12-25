@@ -1,0 +1,118 @@
+import { assert, mockHost, mount, mountWorker, test } from 'orca/testing'
+import { settings } from 'orca'
+import { AgentFeed } from './agent-feed'
+import { linkSync, symlinkSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { tempDir, until } from './providers/fixtures/kit'
+import { record } from './core/fakes'
+import * as main from './worker'
+import * as panel from './panel'
+
+test('publishes a private lease and reads inert agent rows alongside local tasks', async () => {
+  const home = tempDir('isolated-')
+  Object.assign(process.env, { HOME: home, USERPROFILE: home, CLOUD_TASKS_CLIS_WITHIN: home })
+  assert.equal(homedir(), home)
+  const root = join(home, '.orca-cloud-tasks', 'agent-v1')
+  const lease = join(root, 'host.json')
+  const rows = join(root, 'rows')
+  mkdirSync(rows, { recursive: true, mode: 0o700 })
+  const id = '1234abcd'.repeat(4)
+  const now = Date.now()
+  const row = { version: 1, id, provider: 'codex', createdAt: now, updatedAt: now, status: 'running', queued: false, turns: 1 }
+  const put = (patch: object) => writeFileSync(join(rows, id + '.json'), JSON.stringify({ ...row, ...patch }))
+  put({})
+  const other = 'b'.repeat(32)
+  writeFileSync(join(rows, other + '.json'), JSON.stringify({ ...row, id: other,
+    status: 'pending', queued: true, command: 'launch', prompt: 'private' }))
+  const old = record({ id: 'old', status: 'done', turns: 1, updatedAt: now })
+  const host = mockHost({ settings: { format: 1, maxLive: 3 }, storage: { 'task.old': old as never } })
+  const worker = await mountWorker(main, { host })
+  const list = () => worker.request('tasks.list', { locale: 'en' })
+  const read = () => JSON.parse(readFileSync(lease, 'utf8'))
+  try {
+    await list()
+    await until(() => existsSync(lease), 'host lease', 2000)
+    const first = read()
+    assert.deepEqual(first, { version: 1, entry: resolve('scripts/agent.mjs'), updatedAt: first.updatedAt,
+      enabled: { codex: true, claude: true, antigravity: true }, maxLive: 3, autoCheck: true })
+    assert.ok(first.updatedAt >= now)
+    const view = await mount(panel, { host })
+    try {
+      const drawn = () => JSON.stringify(view.tree())
+      assert.ok(drawn().includes('Codex #1234abcd') && drawn().includes('Running'))
+      assert.equal((await list()).tasks.length, 2)
+      assert.equal((await list()).live, 1)
+      assert.equal(host.callsOf('notifications.show').length, 0)
+      assert.equal((await worker.request('tasks.get', { id })).task, null)
+      const posts = worker.posts.length
+      put({ status: 'needs_input', updatedAt: Date.now() })
+      await until(async () => (await list()).tasks.some(t => t.status === 'needs_input'), 'agent refresh')
+      assert.equal(worker.posts.length, posts + 1)
+      // The kit records worker events but does not deliver them to a separately mounted panel.
+      const event = worker.posts.at(-1)!
+      assert.equal(event.event, 'tasks.changed')
+      await view.post('tasks.changed', event.payload as { live: number })
+      assert.ok(drawn().includes('Needs you'))
+      assert.equal(host.callsOf('notifications.show').length, 1)
+      await worker.command('cloud-tasks.status')
+      assert.equal(host.callsOf('terminal.focus').length, 0)
+      const person = await mount({ default: () => null, setup: () => void settings.set('claudeEnabled', false) }, { host })
+      await until(() => read().enabled.claude === false, 'settings')
+      await person.unmount()
+      assert.equal(read().autoCheck, false)
+      host.respond('settings.get', () => { throw new Error('locked') })
+      await until(() => Object.values(read().enabled).every(v => v === false), 'fail closed', 16000)
+      assert.equal(host.callsOf('notifications.show').length, 2)
+      assert.equal(host.callsOf('terminal.create').length, 0)
+    } finally { await view.unmount() }
+  } finally { await worker.deactivate() }
+  assert.equal(existsSync(lease), false)
+})
+
+test('only bounded, fresh, neutral rows survive malformed files and hard links', () => {
+  const home = tempDir('feed-')
+  const dir = join(home, '.orca-cloud-tasks', 'agent-v1', 'rows')
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const now = Date.now()
+  const put = (n: number, patch: object, padding = '') => {
+    const id = n.toString(16).padStart(32, '0')
+    const path = join(dir, id + '.json')
+    writeFileSync(path, JSON.stringify({ version: 1, id, provider: 'claude', status: 'pending',
+      createdAt: now - 40 * 86400000, updatedAt: now, queued: true, turns: 0, ...patch }) + padding)
+    return path
+  }
+  put(1, {})
+  put(2, { provider: 'antigravity', status: 'done', queued: false, turns: 1, answeredTurn: 1 })
+  put(3, { id: 'a'.repeat(32) })
+  put(4, { provider: 'private' })
+  put(5, { status: 'private', queued: false })
+  put(6, { updatedAt: now - 31 * 86400000 })
+  put(7, { updatedAt: now + 61000 })
+  put(8, { turns: 0.5 })
+  put(9, { answeredTurn: 1 })
+  put(10, { shortTitle: 'secret' })
+  put(11, {}, ' '.repeat(2049))
+  linkSync(put(12, {}), join(home, 'copy'))
+  writeFileSync(put(13, {}), '{')
+  const feed = new AgentFeed(home)
+  assert.deepEqual(feed.rows(now).map(t => [t.shortTitle, t.status]), [
+    ['Claude #00000000', 'pending'], ['Antigravity #00000000', 'unknown']
+  ])
+  for (let i = 14; i < 120; i++) put(i, { updatedAt: now + i })
+  assert.equal(feed.rows(now).length, 100)
+  assert.equal(feed.rows(now)[0].updatedAt, now + 119)
+})
+
+test('a linked data directory cannot redirect the lease or status reader', () => {
+  const home = tempDir('feed-')
+  const outside = tempDir('outside-')
+  symlinkSync(outside, join(home, '.orca-cloud-tasks'), process.platform === 'win32' ? 'junction' : 'dir')
+  const feed = new AgentFeed(home)
+  let refused = 0
+  try { feed.rows() } catch { refused++ }
+  try { feed.publish({ enabled: { codex: true, claude: true, antigravity: true }, maxLive: 2, autoCheck: true }) }
+  catch { refused++ }
+  assert.equal(refused, 2)
+  assert.equal(existsSync(join(outside, 'agent-v1')), false)
+})
