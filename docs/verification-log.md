@@ -505,3 +505,12 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 視窗可見時 Orca 拒絕 shot --scenario。以 Orca 原始碼 d3459086193 的 PluginDeclarativeView 及安裝版樣式在本機 Chromium 離線重繪測試元件樹，禁止外部請求。320、455、700 px 各跑深淺色，含回覆、兩種已選服務、停用選項、草稿、任務清單、英文與空清單。48 個版面未見橫向溢位。左右鍵、Home、End 在停用 Claude 時正確移至 Antigravity 或 Codex。這是離線版面證據，不列為 L3 桌面操作。
 - images/sidebar.png 為 420 px 寬的離線預覽，images/panel.png 為 660 px 寬的展開狀態，均以兩倍像素輸出。第一次清單圖寬度未達 1280 px，已重繪並通過 orca plugin validate .。兩張都只使用範例資料。此次未向雲端送出任務。完整提交、三輪 L1 與安裝結果續記於 [PR #1](https://github.com/jaylooloomi/orca-cloud-tasks/pull/1)。
 - f560a222368d4798da153f8c4722b7ffc6a62021 的 [CI 51782663515](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51782663515) 三平台全過。Windows 完整 L1 三輪都在 orca plugin test 的 agent-feed.test.tsx 失敗（58、59、58 秒）。服務名與短編號改成兩個文字元件後，串列化的元件樹不再含完整名稱字串。改驗同一列顯示的完整服務名、短編號與 Running。隔離重跑四組共 32 項及九個展示情境全過。此修正不改執行邏輯。正式 GitHub 安裝 f560a22 時核對內容雜湊與七項權限，第一張 320 px 為載入中，重拍 320 及 498 px 可見新工具列和原任務的已回覆狀態。視窗可見時 shot --act 拒絕操作，沒有用模擬操作冒充桌面驗收。
+
+### 2026-12-25 · 正式安裝來源、Bot 交辦與 Windows 啟動
+
+測試環境為 Windows、Orca 1.4.322、Node 24.13.0。候選提交為 `2948ae66300330db0ed87481f3cc02891f07c8df`。[三平台 CI](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51790144792) 成功，Windows 的 `npm run verify:repeat` 三次均過八項，分別為 61、58、57 秒。
+
+- `orca plugin install jaylooloomi/orca-cloud-tasks@2948ae66300330db0ed87481f3cc02891f07c8df` 經檢閱七項權限與單一 MCP 伺服器後核准。安裝、乾淨 Git 副本的官方驗證器與 `orca plugin release-entry .` 產生相同內容雜湊。獨立 MCP TypeScript SDK 1.32.2 用正式安裝版列出六項工具，查詢三個已開啟的服務。其餘五項以空物件呼叫均拒絕。主機 MCP 關閉的 Bot 經 `orca mcp connect` 看不到工具，符合主機設定。沒有改動 Bot 設定。
+- `orca plugin shot` 實際深色側欄為 320、455、700 px。視窗可見時要求淺色得到 `themeApplied=false`，未列入通過。閒置時 `orca plugin restart` 令背景程序停在 idle，畫面仍能顯示先前的資料。停用再啟用同版，回到 running，重新連線成功，455 px 畫面相同。截圖留在本機。
+- **直接派工未通過。** 原對話 Bot 執行安裝版 `agent.mjs start`，核對本人單獨留言成功，收據顯示 starting。`wait` 首次逾時，超過 90 秒後得到 failed / launcher_silent。沒有 launcher 事件和雲端編號，啟動資料夾的互斥記號為 withdrawn。確認本機未交出題目，未重送，也未續問。
+- 在獨立空目錄以假 Codex 執行相同命令流程。原版短命令三次都沒有啟動紀錄，延長命令生命週期後可收到完整回覆。回歸測試 `node --test --test-name-pattern="survives the exit" scripts/agent-command.test.mjs` 在原版實測為 starting，預期 done。修正 `4670230` 直接以目前的 Node 執行檔啟動獨立程序，保留桌面版的版本管理器相容路徑。原重現步驟三次均收到假回覆，Agent 與 MCP 測試共 13 項通過。仍須新交辦驗證實際雲端，原收據不得重用。
