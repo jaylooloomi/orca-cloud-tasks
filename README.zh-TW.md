@@ -34,7 +34,7 @@ Cloud Tasks 是 [Orca](https://orca.dev) 的非官方外掛。你可以在同一
 
 <img src="images/sidebar.png" width="420" alt="Orca 繁中側欄，已選取 Codex，下方是輸入框與三家服務的任務狀態">
 
-*這張預覽圖以範例資料離線繪製。[查看展開任務的畫面](images/panel.png)。*
+*圖片使用舊版文字選項與範例資料。現版三個選項等寬，並附[服務圖示](images/providers/README.md)。[查看展開的任務](images/panel.png)。*
 
 **清單太長時**，按「篩選」組合服務和狀態。平常會保留所有進行中、待處理的工作，先列最近 10 筆已結束任務。按「整理 → 封存已結束」會一併整理符合條件的舊頁與失敗項目，請先核對筆數再確認。可從「已封存」還原。封存只影響顯示，不刪本機檔案或雲端對話。[保存期限與限制](docs/TASK-HISTORY.md)
 

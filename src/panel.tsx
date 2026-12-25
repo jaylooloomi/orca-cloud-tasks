@@ -1,4 +1,4 @@
-import { atom, Badge, Box, Button, Code, env, Heading, List, ListItem, plugin, read, Separator, set, Skeleton, Stack, Text, Textarea, Toolbar, type PanelContext } from 'orca'
+import { atom, Badge, Box, Button, Code, env, Heading, Image, List, ListItem, plugin, read, Separator, set, Skeleton, Stack, Text, Textarea, Toolbar, type PanelContext } from 'orca'
 import { MAX_PROMPT_CHARS, PROVIDERS, type ProviderId } from './core/types'
 import { displayName, type TaskDetail, type TaskRow } from './core/view'
 import { langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang } from './i18n'
@@ -159,22 +159,29 @@ async function act(lang: Lang, fn: () => Promise<string>) {
 function servicePicker(lang: Lang, provider: ProviderId | null) {
   const settings = read(enabled)
   const label = ui(lang, 'pick')
-  // Keep the labels in place when the check appears. Antigravity needs the widest segment.
+  // Equal flex bases keep all three press targets stable, including on selection.
   return (
-    <Box background="muted" radius="md" padding="xs">
-      <Toolbar label={provider ? label + ' · ' + SERVICE_NAMES[provider] : label} gap="xs">
+    <Box background="muted" radius="md" paddingY="xs">
+      <Toolbar label={provider ? label + ' · ' + SERVICE_NAMES[provider] : label} gap="none">
         {PROVIDERS.map(p => (
-          <Box key={p} grow width={p === 'antigravity' ? '37%' : '28%'}>
-            <Stack align="stretch">
-              <Button size="xs" variant={provider === p ? 'outline' : 'ghost'}
-                icon={provider === p ? 'check' : undefined}
+          <Box key={p} grow width={0} minWidth={0} radius="md" background={provider === p ? 'card' : 'none'}>
+            <List>
+              <ListItem key={'service-' + p} current={provider === p}
                 disabled={read(busy) || !settings?.[p]} onPress={() => {
                   if (read(busy) || read(follow) || !read(enabled)?.[p] || p === read(service)) return
                   if (read(suggestion)) set(edited, true)
                   set(service, p)
                   set(notice, '')
-                }}>{SERVICE_NAMES[p]}</Button>
-            </Stack>
+                }}>
+                <Box direction="row" gap="none" align="center" justify="center" minWidth={0}>
+                  <Box width={13} height={13} shrink={false} align="center" justify="center">
+                    <Image src={`images/providers/${p}.png`} alt="" size="full" fit="contain" />
+                  </Box>
+                  <Box width={3} shrink={false} />
+                  <Text size="xs" weight="medium" truncate>{SERVICE_NAMES[p]}</Text>
+                </Box>
+              </ListItem>
+            </List>
           </Box>
         ))}
       </Toolbar>
