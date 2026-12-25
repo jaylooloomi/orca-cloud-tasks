@@ -8,6 +8,7 @@
 - Documentation only, no code change: the plugin starts Claude in its own empty folder, so there is no project to upload. If an upload prompt ever appears, decline it.
 - Documentation only, no code change: paste a GitHub repository link into the task text; the cloud agent downloads it and sees only pushed code. A live test of reading from only a link and of pushing a branch is pending. Claude may ask once per account to trust the empty folder; answer that in the terminal.
 - Claude: stop and follow-up happen on its session page. Follow-up is not offered from the sidebar, because Claude refused to attach to an existing session for this account.
+- Claude: a turn that stopped with the account limit or another failure is shown as failed, with Claude's last words (for example the limit and its reset time) in the panel and in `cloud_wait`. Those words are not an answer. Checks end for such a task.
 - Codex cannot be stopped from here. Its follow-up code has no live test in 1.2.0.
 - `cloud_continue` accepts a stopped Antigravity task under the same rules. Agents and MCP tools still have no stop; they send text only.
 

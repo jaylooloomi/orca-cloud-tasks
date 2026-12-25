@@ -361,6 +361,7 @@ function details(row: TaskRow, lang: Lang) {
   return (
     <Stack gap="sm">
       {state === 'stopped' ? <Text size="sm">{ui(lang, 'agyStoppedAnswer')}</Text> : state === 'reason' ? <Text size="sm">{reasonText(lang, d.reason!.code, d.reason!.because)}</Text> : null}
+      {d.reason?.code === 'claude_stopped' && d.reason.detail ? <Text size="sm">{d.reason.detail}</Text> : null}
       {followLine === 'close_cli' ? <Text size="sm">{t('closeCliFirst')}</Text> : followLine === 'no_id' ? <Text size="sm">{t('noConversationId')}</Text> : null}
       {followLine === 'claude_link' ? <Text size="sm">{t('claudeNoFollowUp')} {d.link}</Text> : null}
       {(current || state === 'stopped') && d.reply ? <Text>{answerText(d.reply)}</Text> : null}

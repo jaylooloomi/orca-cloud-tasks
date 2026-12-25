@@ -569,8 +569,11 @@ async function step(cmd, input, options, root) {
   const { status, turns } = task
   const reply = answer(task)
   const row = summary(task)
+  const last = task.evidence.at(-1)
+  // What Claude said when its turn stopped (not an answer): the limit, for example, with its reset time.
+  const says = last?.code === 'claude_stopped' ? last.detail : undefined
   const result = { ...row, shortTitle: names[provider] + ' #' + id.slice(0, 8), reply,
-    reason: task.evidence.at(-1)?.code, terminal: task.terminalId, link: task.link }
+    reason: last?.code, ...(says ? { says } : {}), terminal: task.terminalId, link: task.link }
   if (cmd !== 'get') {
     const route = db.routes?.[id]
     if (route && route.turn === turns) {

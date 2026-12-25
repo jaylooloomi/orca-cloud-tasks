@@ -557,6 +557,19 @@ test('a waiting Antigravity question has no Stop button: the panel says to answe
   assert.equal(panel.find(button('Stop')), null)
 })
 
+test('a Claude turn stopped by the account limit shows the words it stopped with, and no answer', async () => {
+  const limit = "You've hit your 5-hour limit · resets 10:50pm (UTC)"
+  const stopped = record({ id: 'claude-limit', provider: 'claude', panel: true, status: 'failed', turns: 1, cloudId: 'session-1', prompt: 'long task', shortTitle: 'Claude limit', evidence: [{ at: 1, status: 'failed', code: 'claude_stopped', detail: limit }] })
+  panel = await mount(panelModule, { locale: 'en', host: mockHost({ requests: {
+    'tasks.list': () => state([plain(rowOf(stopped))]),
+    'tasks.get': () => ({ task: plain(detailOf(stopped, undefined)) })
+  } }) })
+  await panel.press(row)
+  const text = JSON.stringify(panel.tree())
+  assert.ok(text.includes('5-hour limit'), 'the words it stopped with are shown')
+  assert.ok(!text.includes('Follow up'))
+})
+
 test('Claude and Codex never get a stop request from the plugin: Claude names its page and the owner stops there', async () => {
   const claude = record({ id: 'claude-task', provider: 'claude', panel: true, status: 'running', turns: 1, cloudId: 'session-1', link: 'https://claude.ai/code/session_1', prompt: 'long task', shortTitle: 'Claude job' })
   const codex = record({ id: 'codex-task', provider: 'codex', panel: true, status: 'running', turns: 1, cloudId: 'thread-1', prompt: 'long task', shortTitle: 'Codex job' })
