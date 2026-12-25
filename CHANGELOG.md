@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (release candidate)
+## 1.0.0 (2026-12-26 candidate)
 
 - Contribute seven local MCP tools and provide an optional [Agent skill](skills/orca-cloud-tasks/SKILL.md). Verify the installed tree and the authorized scope at use time. Recognize the official community mirror when the catalog identifies this repository. Installed-client coverage is pending.
 

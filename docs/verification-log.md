@@ -520,3 +520,9 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - `c6b0db19a9e9a3f1ae46fda5c85d2d06e91b9171` 的[三平台 CI](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51801821106) 通過。Windows 的 `npm run verify:repeat` 前兩輪八項全過，第三輪 `orca plugin test` 的重啟防重送檢查預期 20 筆呼叫，實際 21 筆。三輪分別為 61、58、62 秒，整次失敗。
 - 隔離副本延後 500 毫秒核對紀錄，辨識到多出的是上一個案例的假 Codex 請求。該案例現在先核對面板回應時限，再等自己的假任務完成。保留下一個案例原本的計數斷言。同一隔離重現測試從 3/4 變為 4/4。沒有調整產品的重送規則。
 - 此提交已從 GitHub 安裝並核對內容雜湊。SDK 再次列出六項工具、查詢三項已啟用服務，另五個工具收到空物件時均拒絕。三家空目錄預檢通過，沒有送出雲端任務。
+
+### 2026-12-25 至 26　Windows 本機對話與側欄
+
+- `54d4df2f0bf1ede1afabd685878f4e6f13648f64` 在 Orca 1.4.322 上以 GitHub 安裝版完成一次 Codex 直接派工。驗明當時最新本人留言後執行 `agent.mjs start`、`wait`、`get`。雲端編號存在，第一輪結束，Linux 及隨機挑戰的答案一致，重新讀取未重送。此結果僅屬該版本。[三平台 CI](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51802458828) 與本機三輪八項通過。
+- `b9156f561c1c0cbd25e45228f6e2351a6a73965b` 新增可選的草稿分享，原先要求草稿無法讀回的測試仍保留。另測有明示分享碼、本人送出後的首輪。最初的 MCP 測試未取得收據，修正後通過。獨審後先重現錯誤分享及停用服務仍可讀，再核對 Claude 和 MCP 共 191 項通過。另重現等待期間改選剛啟用的服務會漏回覆，修正後 MCP 7 項通過。
+- 以上回歸測試使用空白 `CLOUD_TASKS_CLIS_WITHIN` 隔離目錄。實機驗收另以 `liveTask` 搭配 `PrivateRuns` 固定在已信任且無版本控制的空目錄。這項測試使用產品供應商程式，不代表每個原生 Agent 已自動收到工具。
