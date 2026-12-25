@@ -105,6 +105,8 @@ export interface ClaudeChecksMade {
 }
 
 export interface TaskRecord {
+  /** Optional display name supplied separately by the dispatcher. */
+  shortTitle?: string
   id: string
   provider: ProviderId
   prompt: string

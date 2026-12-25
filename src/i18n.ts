@@ -1,7 +1,6 @@
 // All texts the plugin shows, in English and Traditional Chinese. The panel follows Orca's language
 // (zh* is Traditional Chinese) and tells the worker, which cannot read it. Text from a vendor is
 // shown as received. The types make sure that no code lacks a text in either language.
-import type { ErrorCode } from './core/service'
 import { clip, type ProviderId, type ReasonCode, type TaskRecord, type TaskStatus } from './core/types'
 
 export type Lang = 'en' | 'zh-TW'
@@ -164,198 +163,28 @@ export function adviceText(lang: Lang, code: ReasonCode, canCheck: boolean): str
   return ui(lang, canCheck ? 'lookAgain' : 'filesGone')
 }
 
-const ERROR: Record<ErrorCode, Both> = {
-  prompt_size: ['Write a task of 1 to 8000 characters.', '任務內容須為 1 到 8000 個字元。'],
-  prompt_characters: ['The task holds a character that cannot be sent (NUL).', '任務內容含有無法傳送的字元（NUL）。'],
-  prompt_is_session: [
-    'This is only the address or id of a Claude session, and Claude would open that session instead of starting a task. Write what to do.',
-    '內容只有 Claude 工作階段的網址或編號，Claude 會開啟該工作階段而不是建立任務。請寫出要做的事。'
-  ],
-  prompt_is_command: [
-    'Antigravity runs text that starts with "/" or "!" as a command on this computer. Start with another character.',
-    'Antigravity 會把「/」或「!」開頭的內容當成本機指令執行，請改用其他字元開頭。'
-  ],
-  not_found: ['This task no longer exists.', '這個任務已不存在。'],
-  unknown_service: ['Choose a service.', '請選擇服務。'],
-  service_disabled: ['This service is turned off in the plugin settings.', '這個服務已在外掛設定中關閉。'],
-  no_workspace: ['Choose a workspace on this computer.', '請選擇這台電腦上的工作區。'],
-  bad_environment: ['The Codex environment id in the plugin settings is not valid. Correct or clear it.', '外掛設定中的 Codex 環境 ID 格式不正確，請修正或清空。'],
-  settings_changed: [
-    'The settings have changed since you saw this. Look at it again, then confirm.',
-    '設定在顯示之後已變更，請重新確認內容後再送出。'
-  ],
-  not_supported: ['This service has no follow-up here. Go on in the browser or the terminal.', '這個服務無法在此續問，請在瀏覽器或終端機繼續。'],
-  not_done: ['A follow-up is possible once the turn has finished.', '本輪結束後才能續問。'],
-  turn_changed: ['This task has had another follow-up since you saw it. Look at it before you send yours.', '這個任務在顯示之後已有另一則續問，請先查看再送出。'],
-  task_changed: ['This task has changed since you saw it. Look at it again, then remove it.', '這個任務在顯示之後已有變化，請先查看再移除。'],
-  busy: ['All slots are in use. Wait for a task to finish.', '執行名額已滿，請等其他任務結束。'],
-  too_many: [
-    'The list is full of tasks that are open or unknown. Remove some of them first.',
-    '清單已滿，而且都是尚未結束或狀態不明的任務，請先移除一些。'
-  ],
-  storage_failed: ['Orca could not save this, so nothing was started.', 'Orca 無法儲存，因此沒有啟動任何任務。'],
-  settings_unread: [
-    'Orca cannot read the settings of this plugin, so nothing was sent. Try again in a moment. If it stays like this, change one of the settings. You can change it back afterwards.',
-    'Orca 讀不到本外掛的設定，因此沒有送出任何內容。請稍後再試；若一直如此，請到外掛設定變更任一項設定，之後可以改回來。'
-  ],
-  launch_unsaved: [
-    'It is not known whether this was sent: Orca could not save what came after the start. Wait for the list to show it, or look at the service, before you send it again.',
-    '無法確定是否已送出：Orca 無法儲存啟動後的結果。再次送出前，請等清單更新，或先到該服務確認。'
-  ],
-  internal: ['Something went wrong in the plugin. Look at its log in Settings.', '外掛發生錯誤，請到設定查看記錄。']
-}
-
-export function errorText(lang: Lang, code: ErrorCode): string {
-  return pick(lang, ERROR[code] ?? ERROR.internal)
-}
-
 const UI = {
   title: ['Cloud Tasks', '雲端任務'],
-  unofficial: ['Unofficial. Not affiliated with Anthropic, OpenAI, Google or Stably.', '非官方外掛，與 Anthropic、OpenAI、Google、Stably 無隸屬關係。'],
-  problem: ['That did not work', '無法完成'],
   loading: ['Loading tasks', '正在載入任務'],
+  empty: ['No cloud tasks yet', '目前沒有雲端任務'],
+  failedList: ['Unable to read tasks', '無法讀取任務'],
+  stale: ['Not updated', '尚未更新'],
+  fallback: ['Task', '任務'],
+  waiting: ['Needs you', '待你確認'],
+  answered: ['Replied', '已回覆'],
+  ended: ['Turn ended', '本輪結束'],
   loadFailed: ['The tasks could not be loaded.', '無法載入任務。'],
-  tryAgain: ['Try again', '重試'],
-  settingsUnread: ['The settings of this plugin could not be read', '讀不到本外掛的設定'],
-  settingsUnreadHelp: [
-    'Until Orca can read them, nothing is sent, nothing is checked or deleted by itself, and you may get no notifications about tasks. What you see here about the settings can be the defaults or out of date. If it stays like this, change one of the settings. You can change it back afterwards.',
-    '在 Orca 讀到設定之前，不會送出任務，也不會自動檢查或刪除，而且可能不會發出任務通知。這裡顯示的可能是預設值或較早的設定。若一直如此，請到外掛設定變更任一項設定，之後可以改回來。'
-  ],
-  newTask: ['New task', '新任務'],
-  service: ['Service', '服務'],
-  workspace: ['Workspace', '工作區'],
-  loadingPlaces: ['Loading…', '讀取中…'],
-  placesFailed: ['The workspaces could not be read.', '讀不到工作區。'],
-  noWorkspaces: ['Open a workspace on this computer first.', '請先在這台電腦開啟一個工作區。'],
-  allDisabled: ['All services are turned off in the plugin settings.', '所有服務都已在外掛設定中關閉。'],
-  task: ['Task', '任務內容'],
-  taskHint: ['What should the cloud agent do?', '要請雲端 agent 做什麼？'],
-  review: ['Review', '下一步：確認'],
-  beforeSending: ['Before it is sent', '送出前請確認'],
-  goesTo: ['Goes to', '送往'],
-  account: ['Account', '帳號'],
-  codexAccount: [
-    'Uses the quota of the Codex login of this computer (~/.codex), not of the Codex account that is selected in Orca.',
-    '使用這台電腦預設的 Codex 登入（~/.codex）的額度，不是 Orca 裡選用的 Codex 帳號。'
-  ],
-  claudeAccount: [
-    'Uses the quota of the Claude account that is selected in Orca when the task starts. A task that waits in the queue can start under another account than now.',
-    '使用任務啟動當下 Orca 選用的 Claude 帳號的額度。排隊中的任務啟動時，帳號可能與現在不同。'
-  ],
-  agyAccount: ['Uses the quota of the account that agy is signed in to.', '使用 agy 所登入帳號的額度。'],
-  codeAccess: ['Code', '程式碼'],
-  codexEnvironment: ['Codex environment', 'Codex 環境'],
-  codexReadOnly: ['None: the task is read-only', '未設定：任務為唯讀'],
-  codexReadOnlyHelp: [
-    'Codex can only answer; it cannot change files. To let it work on a project, create an environment at Codex and put its id into the settings of this plugin.',
-    'Codex 只能回答，不能修改檔案。若要讓它處理專案，請先在 Codex 建立雲端環境，再把環境 ID 填入本外掛的設定。'
-  ],
-  codexNoCode: ['None. Codex does not get the files of this workspace.', '無。Codex 不會取得這個工作區的檔案。'],
-  codexCode: ['The repositories of this environment, not the workspace above.', '使用這個環境設定的儲存庫，不是上方的工作區。'],
-  codexInvalid: ['The id in the settings is not valid', '設定中的 ID 格式不正確'],
-  claudeCode: [
-    'Claude Code clones this repository from GitHub, without what you have not pushed. Or it uploads the repository from this computer: the history of all branches, and uncommitted changes to tracked files. Without a Git repository the session starts empty.',
-    'Claude Code 會從 GitHub 複製這個儲存庫，不含尚未推送的內容；或從這台電腦上傳整個儲存庫，包含所有分支的歷史，以及已追蹤檔案的未提交變更。若不是 Git 儲存庫，則從空的環境開始。'
-  ],
-  agyCode: [
-    'None. The remote agent does not get the files of this workspace; its terminal opens there.',
-    '不會取得此工作區的檔案，只在此開啟終端機。'
-  ],
-  // Its changelog: since 1.5.26 both permission presets of remote agents go ahead; 1.5.14 added the plan mode.
-  agyPermissions: [
-    'Remote agents run commands in the cloud without asking. To see a plan first, set "Agent Mode" to plan in Antigravity (/config).',
-    '遠端 agent 會在雲端直接執行指令，不會先詢問。若要先看計畫，請在 Antigravity 的 /config 將「Agent Mode」設為 plan。'
-  ],
-  noNode: [
-    'Node.js was not found on the PATH that Orca gave this plugin. Without it this task cannot start. After you have installed it, start Orca again.',
-    '在 Orca 提供給外掛的 PATH 上找不到 Node.js，這個任務無法啟動。安裝後請重新啟動 Orca。'
-  ],
-  noNodeHere: [
-    'Node.js was not found on the PATH that Orca gave this plugin. If your terminal finds none either, the task cannot start: it is withdrawn after 90 seconds, and nothing is sent.',
-    '在 Orca 提供給外掛的 PATH 上找不到 Node.js。若終端機也找不到，任務就無法啟動：90 秒後會收回，不會送出任何內容。'
-  ],
-  checksOn: ['Automatic; each check uses a little more quota.', '自動檢查，每次會多用一點額度。'],
-  checksOff: ['Off. Only when you press "Check now".', '已關閉，只在你按「立即檢查」時進行。'],
-  checks: ['Progress checks', '進度檢查'],
-  confirm: ['Confirm and send', '確認送出'],
-  discard: ['Discard', '捨棄'],
-  emptyTitle: ['No tasks yet', '還沒有任務'],
-  emptyBody: ['Choose a service, write a task and review it. Nothing is sent before you confirm.', '選擇服務、寫下任務並確認。確認之前不會送出任何內容。'],
-  tasks: ['Tasks', '任務'],
-  created: ['Created', '建立'],
-  checked: ['Last check', '上次檢查'],
-  nextCheck: ['Next check', '下次檢查'],
-  checkNow: ['Check now', '立即檢查'],
-  checking: ['Checking', '檢查中'],
-  openBrowser: ['Open in browser', '在瀏覽器開啟'],
-  openTerminal: ['Open terminal', '開啟終端機'],
-  followUp: ['Follow up', '續問'],
-  followUpLabel: ['Follow-up', '續問內容'],
-  followUpNote: ['Starts a new turn and uses quota.', '會開始新的一輪，並使用額度。'],
-  sendFollowUp: ['Send', '送出'],
-  cancel: ['Cancel', '取消'],
-  details: ['Details', '詳細內容'],
-  hide: ['Hide details', '收合'],
-  reply: ['Reply', '回覆'],
-  replyNote: ['Text from the cloud. Nothing in it is run.', '來自雲端的文字，其中的內容不會被執行。'],
-  fullTask: ['Full text of the task', '完整任務內容'],
-  latestFollowUp: ['Latest follow-up', '最近一次續問'],
-  writeAgain: ['Use this text again', '再次使用這段內容'],
-  history: ['History', '歷程'],
-  cloudId: ['Cloud id', '雲端編號'],
-  copyToNew: ['Copy into a new task', '複製到新任務'],
-  remove: ['Remove', '移除'],
-  removeTitle: ['Remove this task from the list?', '要從清單移除這個任務嗎？'],
-  removeLive: [
-    'This does not stop the cloud task: it may keep running and use quota. Stop it in the browser or the terminal.',
-    '這不會停止雲端任務，它可能繼續執行並使用額度。請到瀏覽器或終端機停止它。'
-  ],
-  removeCodex: [
-    'This does not stop the cloud task: it may keep running and use quota. This plugin cannot open or stop Codex tasks: look for it in Codex itself.',
-    '這不會停止雲端任務，它可能繼續執行並使用額度。本外掛無法開啟或停止 Codex 任務，請到 Codex 處理。'
-  ],
-  removeStarting: [
-    'This tries to end the local Codex command. It is not certain whether the task was already sent: if it was, it keeps running and uses quota. Look at Codex.',
-    '這會嘗試結束本機的 Codex 指令，但無法確定任務是否已經送出。若已送出，它會繼續執行並使用額度，請到 Codex 確認。'
-  ],
-  removeBody: ['Only the entry and the files on this computer are deleted.', '只會刪除這台電腦上的紀錄與檔案。'],
-  removeConfirm: ['Remove from the list', '從清單移除'],
-  terminalGone: ['The terminal is no longer there.', '終端機已不存在。'],
-  resumed: ['The conversation is opening in a new terminal.', '正在新的終端機開啟這段對話。'],
-  sawNothing: ['Nothing new.', '沒有新的變化。'],
-  lookAgain: ['Press "Check now", or open the session in the browser.', '請按「立即檢查」，或在瀏覽器開啟工作階段。'],
+  lookAgain: ['Check the session in the browser.', '請在瀏覽器查看工作階段。'],
   filesGone: [
     'Its files on this computer were deleted, so it can no longer be checked here. Open the session in the browser.',
     '這個任務在本機的檔案已刪除，無法再從這裡檢查。請在瀏覽器開啟工作階段。'
-  ],
-  goesOn: ['This takes longer than usual and goes on. The list will show the result.', '需要的時間比平常久，仍在進行中，結果會顯示在清單。']
+  ]
 } satisfies Record<string, Both>
 
-export type UiKey = keyof typeof UI
-
-export function ui(lang: Lang, key: UiKey): string {
+export function ui(lang: Lang, key: keyof typeof UI): string {
   return pick(lang, UI[key])
 }
 
-/** Texts with numbers in them. */
-export const counted = {
-  live: (lang: Lang, live: number, max: number): string => pick(lang, [`${live} of ${max} running`, `執行中 ${live} / ${max}`]),
-  turn: (lang: Lang, n: number): string => pick(lang, [`Turn ${n}`, `第 ${n} 輪`]),
-  replyOfTurn: (lang: Lang, n: number): string => pick(lang, [`Reply to turn ${n}`, `第 ${n} 輪的回覆`]),
-  hidden: (lang: Lang, n: number): string =>
-    pick(lang, [
-      `${n} on SSH hosts or in WSL ${n === 1 ? 'is' : 'are'} not listed: tasks start on this computer.`,
-      `另有 ${n} 個位於 SSH 主機或 WSL，未列出：任務只能從這台電腦啟動。`
-    ]),
-  unreadable: (lang: Lang, n: number): string =>
-    pick(lang, [
-      `${n} stored ${n === 1 ? 'task has' : 'tasks have'} a form that this version cannot read. Nothing was deleted, but they are not in this list.`,
-      `有 ${n} 個已儲存的任務無法由這個版本讀取，因此不在清單中，資料並未刪除。`
-    ]),
-  characters: (lang: Lang, n: number): string => pick(lang, [`${n} of 8000 characters`, `${n} / 8000 字元`])
-}
-
-/** Status bar item, command answer and notifications: drawn by the worker. */
 export const worker = {
   bar: (lang: Lang, live: number, waiting: number): string =>
     waiting > 0

@@ -1,6 +1,7 @@
 // What the panel gets to see of a task. Long texts stay out of the list, because Orca draws at most
 // 512 KiB in one panel; the details of one task have them in full.
 import { clip, type Evidence, type ProviderId, type TaskRecord, type TaskStatus } from './types'
+import { scrub } from './private'
 
 const TITLE_CHARS = 160
 const REASON_CHARS = 200
@@ -9,7 +10,11 @@ const REASON_CHARS = 200
 export interface TaskSummary {
   id: string
   provider: ProviderId
+  /** Legacy prompt excerpt for existing clients. Never render this in the list. */
   title: string
+  shortTitle?: string
+  /** Turn of the last nonblank reply on this record. */
+  answeredTurn?: number
   status: TaskStatus
   queued: boolean
   workspaceName: string
@@ -37,12 +42,20 @@ export interface TaskDetail extends TaskSummary {
   history: Evidence[]
 }
 
+/** The original title field is a prompt excerpt. Never use it as a display name. */
+export function displayName(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\\/@:~]/u.test(value) || scrub(value) !== value) return undefined
+  return clip(value.trim().replace(/ +/g, ' '), 24)
+}
+
 export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): TaskSummary {
   const environment = t.status === 'pending' && !t.queued ? draftEnvironment : t.environment
   const last = t.evidence.at(-1)
   return {
     id: t.id,
     provider: t.provider,
+    shortTitle: typeof t.shortTitle !== 'string' || t.shortTitle.trim() === t.prompt.split(/\r?\n/, 1)[0]?.trim() ? undefined : displayName(t.shortTitle),
+    answeredTurn: typeof t.lastReply === 'string' && /[^\s\p{C}]/u.test(t.lastReply) ? t.replyTurn : undefined,
     title: clip(t.prompt.replace(/\s+/g, ' ').trim(), TITLE_CHARS),
     status: t.status,
     queued: t.queued,
