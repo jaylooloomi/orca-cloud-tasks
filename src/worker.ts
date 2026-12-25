@@ -184,7 +184,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       body = summary
       const [task, ...more] = waiting
       const inTerminal = waitingCount === 1 && task !== undefined && more.length === 0 && task.link === undefined
-      if (inTerminal && (await service.open(task.id)) === 'focused') return text.named(lang, body)
+      if (inTerminal && task.panel && task.terminalId && await port.focus(task.terminalId)) return text.named(lang, body)
     } catch {
       body = ui(lang, 'loadFailed')
     }
@@ -207,7 +207,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const ready = once(async () => {
     await loaded()
     await syncFeed().catch(() => orca.log('Agent status unavailable'))
-    await service.reconcile()
+    await service.reconcile({ panelOnly: true })
   })
   /** The list can be shown also while Orca cannot save. */
   const listed = (): Promise<void> => ready().catch(loaded)
@@ -326,28 +326,23 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { id: task.id }
     })
   )
-  orca.panels.handle('tasks.create', (input) =>
-    answer('create', async () => {
-      // The folder comes from Orca, never from the panel.
-      const { rows } = await localWorkspaces(orca)
-      const row = rows.find((w) => w.id === input?.workspaceId)
-      const task = await service.create({
-        provider: input?.provider as ProviderId,
-        prompt: typeof input?.prompt === 'string' ? input.prompt : '',
-        idempotencyKey: typeof input?.key === 'string' && input.key !== '' ? input.key : globalThis.crypto.randomUUID(),
-        workspace: row && { id: row.id, name: row.name, path: row.path }
-      })
-      return { id: task.id }
-    })
-  )
-  orca.panels.handle('tasks.confirm', (input) =>
-    answer('confirm', async () => (await service.confirm(idOf(input), typeof input?.environment === 'string' ? { environment: input.environment } : {}), {}))
-  )
+  // A panel from a previous build can still be open during an upgrade. It must not submit a project.
+  orca.panels.handle('tasks.create', async () => ({ ok: false as const, code: 'not_supported' as const }))
+  orca.panels.handle('tasks.confirm', async () => ({ ok: false as const, code: 'not_supported' as const }))
   orca.panels.handle('tasks.check', (input) => answer('check', async () => ({ seen: (await service.check(idOf(input))).seen ?? null })))
   orca.panels.handle('tasks.followUp', (input) =>
-    answer('follow-up', async () => (await service.followUp(idOf(input), typeof input?.text === 'string' ? input.text : '', Number(input?.after)), {}))
+    answer('follow-up', async () => {
+      const id = idOf(input)
+      if (!service.get(id)?.panel) throw new ServiceError('not_supported')
+      await service.followUp(id, typeof input?.text === 'string' ? input.text : '', Number(input?.after))
+      return {}
+    })
   )
-  orca.panels.handle('tasks.open', (input) => answer('open', async () => ({ result: await service.open(idOf(input)) })))
+  orca.panels.handle('tasks.open', input => answer('open', async () => {
+    const id = idOf(input)
+    if (!service.get(id)?.panel) throw new ServiceError('not_supported')
+    return { result: await service.open(id) }
+  }))
   orca.panels.handle('tasks.focus', input => answer('focus', async () => {
     const task = service.get(idOf(input))
     if (!task?.panel || !task.terminalId || task.turns !== input.after ||

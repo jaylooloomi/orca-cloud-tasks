@@ -170,9 +170,10 @@ function endWhenTold(child, hasEnded) {
   setInterval(look, 1000)
 }
 
-function panelDirectory(cwd) {
+function emptyDirectory(cwd) {
   try {
-    if (cwd !== path.resolve(__dirname, '..', '..', 'empty') || fs.readdirSync(cwd).length) return false
+    const expected = typeof agentCwd === 'string' ? agentCwd : path.resolve(__dirname, '..', '..', 'empty')
+    if (cwd !== expected || !path.isAbsolute(cwd) || fs.readdirSync(cwd).length) return false
     for (let dir = cwd; ; dir = path.dirname(dir)) {
       if (!fs.lstatSync(dir).isDirectory() || fs.lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false })) return false
       if (path.dirname(dir) === dir) return true
@@ -201,7 +202,7 @@ function main() {
   const program = cli.detail || cli.args[0] || cli.command
   if (!isAllowed(spec.clis, program)) refuse('launch_failed', program + ' is not in the folder that CLIs may be started from', program + ' may not be started here.')
   if (!is('isDirectory', spec.cwd)) refuse('folder_missing', spec.cwd, 'the folder ' + spec.cwd + ' does not exist.')
-  if (spec.textOnly && !panelDirectory(spec.cwd)) refuse('launch_failed', 'unsafe directory', 'Cannot verify an empty folder outside a project.')
+  const textOnly = spec.textOnly || typeof agentCwd === 'string'
 
   // If this cannot be recorded, it throws, and nothing is sent.
   note('launcher', { pid: process.pid, command: cli.command || cli.detail, args: cli.args, configDir: process.env.CLAUDE_CONFIG_DIR })
@@ -211,7 +212,7 @@ function main() {
   // cmd.exe looks for a command in the current folder first, and that is a project: what lies there must
   // not run. A CLI, or the shim it is started through, can look for other programs with cmd.exe.
   const env = { ...process.env, ...spec.env, PATH: PATH.join(path.delimiter), ...(WINDOWS ? { NoDefaultCurrentDirectoryInExePath: '1' } : { PWD: spec.cwd }) }
-  if (spec.textOnly) {
+  if (textOnly) {
     for (const key in env) if (/^(ORCA_|GIT_|NODE_OPTIONS$|OLDPWD$|INIT_CWD$)/i.test(key)) delete env[key]
     env.PWD = spec.cwd
   }
@@ -221,6 +222,7 @@ function main() {
     note('stopped')
     process.exit(3)
   }
+  if (textOnly && !emptyDirectory(spec.cwd)) refuse('launch_failed', 'unsafe directory', 'Cannot verify an empty folder outside a project.')
   if (spec.prompt === 'stdin') {
     const stdio = [fs.openSync(file('prompt.txt'), 'r'), fs.openSync(file('out.jsonl'), 'a', 0o600), fs.openSync(file('err.txt'), 'a', 0o600)]
     const how = { cwd: spec.cwd, env, stdio, windowsHide: true, detached: alone && !WINDOWS }

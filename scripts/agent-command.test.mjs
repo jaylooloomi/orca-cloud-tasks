@@ -1,7 +1,7 @@
 import './agent-runtime.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -9,7 +9,8 @@ const { execute } = await import('./agent-command.mjs')
 const { FakeProvider } = await import('../src/core/fakes.ts')
 
 test('local caller, one launch, current answer only, scoped retrieval and disabled host', async t => {
-  const home = mkdtempSync(join(tmpdir(), 'agent-test-'))
+  // On macOS the system temp path may begin with /var, a symlink to /private/var.
+  const home = mkdtempSync(join(realpathSync(tmpdir()), 'agent-test-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const root = join(home, '.orca-cloud-tasks', 'agent-v1')
   mkdirSync(root, { recursive: true })
@@ -60,7 +61,7 @@ import { promisify } from 'node:util'
 import { readdirSync } from 'node:fs'
 
 function sandbox(t) {
-  const home = mkdtempSync(join(tmpdir(), 'ct-private-'))
+  const home = mkdtempSync(join(realpathSync(tmpdir()), 'ct-private-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const root = join(home, '.orca-cloud-tasks', 'agent-v1')
   mkdirSync(root, { recursive: true })
@@ -132,9 +133,11 @@ test('real terminal adapters prepare local launchers but the fake port never run
     const folder = join(root,'jobs','runs',result.id + '-1')
     const spec = JSON.parse(readFileSync(join(folder, 'run.json')))
     assert.equal(spec.cwd, join(root, 'jobs', 'empty'))
+    assert.equal(spec.textOnly, true)
     assert.deepEqual(readdirSync(spec.cwd), [])
     assert.equal(spec.clis.within, empty)
     assert.match(readFileSync(join(folder, 'run.cjs'), 'utf8'), /delete process.env/)
+    assert.ok(readFileSync(join(folder, 'run.cjs'), 'utf8').includes('const agentCwd = ' + JSON.stringify(spec.cwd)))
     assert.equal((await execute('wait', { id: result.id, timeoutMs: 0 }, options)).timedOut, true)
   }
 })

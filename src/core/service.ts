@@ -423,9 +423,13 @@ export class TaskService {
    * After a restart, before anything else. A turn that was being started is not started again: its text is
    * taken back and it becomes unknown. If the launcher did take the text before, the next look finds its records.
    */
-  async reconcile(): Promise<void> {
+  async reconcile({ panelOnly = false }: { panelOnly?: boolean } = {}): Promise<void> {
     await this.deps.store.mutate(() => {
       for (const t of this.list()) {
+        if (panelOnly && !t.panel && t.status === 'pending' && t.queued) {
+          this.deps.store.put({ ...t, queued: false, updatedAt: this.now() })
+          continue
+        }
         if (t.status !== 'starting') continue
         const unsent = this.deps.providers[t.provider].withdraw(t)
         const found: Observation =

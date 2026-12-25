@@ -39,10 +39,8 @@ async function start(over: MockHostOptions = {}): Promise<{ worker: TestWorker; 
 }
 let key = 0
 async function send(on: TestWorker, provider: ProviderId, prompt: string): Promise<string> {
-  const made = await on.request('tasks.create', { provider, prompt, workspaceId: 'here', key: `k${++key}` })
+  const made = await on.request('tasks.dispatch', { provider, prompt, key: 'worker-test-send-' + ++key })
   assert.ok(made.ok, JSON.stringify(made))
-  const confirmed = await on.request('tasks.confirm', { id: made.id })
-  assert.deepEqual(confirmed, { ok: true })
   return made.id
 }
 async function reach(on: TestWorker, id: string, status: string): Promise<TaskDetail> {
@@ -100,7 +98,7 @@ async function threeTasks() {
   const tasks = [
     { ...one!, checks: { count: 1, failures: 0, nextAt: Date.now() - 1000 } },
     { ...two!, updatedAt: Date.now() - 10 * 24 * 60 * 60_000 },
-    record({ id: globalThis.crypto.randomUUID(), provider: 'claude', queued: true, workspace: { id: 'here', name: 'here', path: project } })
+    record({ id: globalThis.crypto.randomUUID(), provider: 'claude', queued: true, panel: true, workspace: { id: 'here', name: 'Cloud Tasks', path: (await import('node:path')).join(home, '.orca-cloud-tasks', 'empty') } })
   ]
   // The launcher ends a moment after its task, and files that are in use are not deleted.
   const { pid } = JSON.parse(readFileSync(`${two!.runDir!}/events.jsonl`, 'utf8').split('\n')[0]!) as { pid: number }
@@ -192,23 +190,21 @@ describe('the worker', () => {
     assert.deepEqual(await worker.request('workspaces.list'), {
       workspaces: [{ id: 'here', name: 'demo / here', detail: project }], focusedId: 'here', hidden: 2
     })
-    for (const workspaceId of ['ssh', 'wsl', 'nowhere']) {
-      assert.deepEqual(await worker.request('tasks.create', { provider: 'codex', prompt: 'x', workspaceId, key: workspaceId }), { ok: false, code: 'no_workspace' })
+    for (const workspaceId of ['here', 'ssh', 'wsl', 'nowhere']) {
+      assert.deepEqual(await worker.request('tasks.create', { provider: 'codex', prompt: 'x', workspaceId, key: workspaceId }), { ok: false, code: 'not_supported' })
     }
   })
 
   test('runs a Codex task and a follow-up, and tells panel, status bar and person', async () => {
     const { worker, host } = await start({ settings: { codexEnvironment: ' env_1 ' } })
-    const made = await worker.request('tasks.create', { provider: 'codex', prompt: 'first', workspaceId: 'here', key: 'codex' })
+    const input = { provider: 'codex', prompt: 'first', key: 'worker-inline-codex' }
+    assert.equal(w.calls('codex').length, 0, 'nothing runs before the press')
+    const made = await worker.request('tasks.dispatch', input)
     assert.ok(made.ok)
-    const again = await worker.request('tasks.create', { provider: 'codex', prompt: 'first', workspaceId: 'here', key: 'codex' })
-    assert.deepEqual(again, made, 'the same key is the same task')
-    assert.deepEqual(await worker.request('tasks.confirm', { id: made.id }), { ok: false, code: 'settings_changed' }, 'the person has not seen the environment')
-    assert.equal(w.calls('codex').length, 0, 'nothing runs before the confirmation')
-    assert.deepEqual(await worker.request('tasks.confirm', { id: made.id, environment: 'env_1' }), { ok: true })
+    assert.deepEqual(await worker.request('tasks.dispatch', input), made)
     assert.deepEqual([bar(host).text, bar(host).tone], ['Cloud 1', 'accent'])
     const first = await reach(worker, made.id, 'done')
-    assert.deepEqual([first.reply, first.cloudId, first.environment, first.can.followUp], ['ECHO:first', 'thread-1', 'env_1', true])
+    assert.deepEqual([first.reply, first.cloudId, first.environment, first.can.followUp], ['ECHO:first', 'thread-1', undefined, true])
     assert.deepEqual(await worker.request('tasks.followUp', { id: made.id, text: 'second', after: 1 }), { ok: true })
     assert.equal((await reach(worker, made.id, 'done')).reply, 'ECHO:second')
     assert.deepEqual(w.calls('codex').map((c) => c.stdin), ['first', 'second'])
@@ -281,11 +277,9 @@ describe('the worker', () => {
       await new Promise((r) => setTimeout(r, 3000))
       assert.deepEqual(done(host), [0, true, 0])
       assert.equal((await list(worker)).settingsRead, false)
-      const made = await worker.request('tasks.create', { provider: 'codex', prompt: 'now', workspaceId: 'here', key: 'while-locked' })
-      assert.ok(made.ok)
       const calls = w.calls('codex').length
-      assert.deepEqual(await worker.request('tasks.confirm', { id: made.id }), { ok: false, code: 'settings_unread' })
-      assert.deepEqual([w.calls('codex').length, (await worker.request('tasks.get', { id: made.id })).task?.status], [calls, 'pending'])
+      assert.deepEqual(await worker.request('tasks.dispatch', { provider: 'codex', prompt: 'now', key: 'worker-while-locked' }), { ok: false, code: 'settings_unread' })
+      assert.equal(w.calls('codex').length, calls)
 
       file.held = false
       const reason = async () => (await worker.request('tasks.get', { id: due })).task?.reason?.code
@@ -437,14 +431,11 @@ describe('the worker', () => {
 
   test('answers problems with a code instead of an error', async () => {
     const { worker } = await start({ settings: { claudeEnabled: false, codexEnvironment: 'a b; c' } })
-    const make = (provider: string, prompt: string) => worker.request('tasks.create', { provider, prompt, workspaceId: 'here', key: `p${++key}` })
+    const make = (provider: string, prompt: string) => worker.request('tasks.dispatch', { provider, prompt, key: 'worker-answers-' + ++key })
     assert.deepEqual(await make('claude', 'x'), { ok: false, code: 'service_disabled' })
     assert.deepEqual(await make('codex', ' '), { ok: false, code: 'prompt_size' })
     assert.deepEqual(await make('other', 'x'), { ok: false, code: 'unknown_service' })
-    const made = await make('codex', 'x')
-    assert.ok(made.ok)
-    assert.deepEqual(await worker.request('tasks.confirm', { id: made.id }), { ok: false, code: 'bad_environment' })
-    assert.deepEqual(await worker.request('tasks.confirm', { id: 'gone' }), { ok: false, code: 'not_found' })
+    assert.deepEqual(await worker.request('tasks.confirm', { id: 'gone' }), { ok: false, code: 'not_supported' })
     assert.deepEqual(await worker.request('tasks.forget', {} as never), { ok: false, code: 'not_found' })
     assert.equal((await worker.request('tasks.list', { locale: 'en' })).environment.state, 'invalid')
   })
@@ -453,10 +444,9 @@ describe('the worker', () => {
     const before = w.calls().length
     const kept = storage()
     const { worker } = await start({ results: kept.results })
-    const made = await worker.request('tasks.create', { provider: 'codex', prompt: 'x', workspaceId: 'here', key: 'full' })
-    assert.ok(made.ok)
+    await list(worker)
     kept.broken = true
-    assert.deepEqual(await worker.request('tasks.confirm', { id: made.id }), { ok: false, code: 'storage_failed' })
+    assert.deepEqual(await worker.request('tasks.dispatch', { provider: 'codex', prompt: 'x', key: 'worker-full-store' }), { ok: false, code: 'storage_failed' })
     assert.equal(w.calls().length, before)
   })
 
@@ -479,7 +469,7 @@ describe('the worker', () => {
     const kept = storage({ format: 1, 'task.half': plain(half) })
     kept.broken = true
     const { worker } = await start({ results: kept.results })
-    const make = () => worker.request('tasks.create', { provider: 'codex', prompt: 'x', workspaceId: 'here', key: 'later' })
+    const make = () => worker.request('tasks.dispatch', { provider: 'codex', prompt: 'x', key: 'worker-later-try' })
     assert.deepEqual(await make(), { ok: false, code: 'storage_failed' })
     assert.deepEqual((await list(worker)).tasks.map((t) => [t.id, t.status]), [['half', 'starting']], 'the list is there')
     kept.broken = false
@@ -561,6 +551,22 @@ describe('the worker', () => {
 })
 
 describe('the inline composer', () => {
+  test('quarantines old queued project launches on upgrade and rejects old writes', async () => {
+    const old = record({ id: 'legacy', queued: true, provider: 'claude', workspace: { id: 'here', name: 'here', path: project } })
+    const finished = record({ id: 'oldcodex', status: 'done', turns: 1, cloudId: 'thread-1' })
+    const { worker, host } = await start({ storage: { 'task.legacy': plain(old) as never, 'task.oldcodex': plain(finished) as never } })
+    const before = w.calls().length
+    const unsupported = { ok: false, code: 'not_supported' }
+    assert.deepEqual(await worker.request('tasks.create', { workspaceId: 'here', provider: 'claude', prompt: 'never', key: 'old' }), unsupported)
+    assert.deepEqual(await worker.request('tasks.confirm', { id: old.id }), unsupported)
+    assert.deepEqual(await worker.request('tasks.followUp', { id: finished.id, after: 1, text: 'never' }), unsupported)
+    assert.deepEqual(await worker.request('tasks.open', { id: old.id }), unsupported)
+    const row = (await list(worker)).tasks.find(t => t.id === old.id)
+    assert.deepEqual([row?.status, row?.queued], ['pending', false])
+    assert.equal(host.callsOf('terminal.create').length, 0)
+    assert.equal(w.calls().length, before)
+  })
+
   test('uses the local terminal but sends Claude text from an empty non-project folder, and only focuses its own turn', async () => {
     const { worker, host } = await start({ settings: { claudeAutoCheck: false } })
     const prompt = 'inline claude request'

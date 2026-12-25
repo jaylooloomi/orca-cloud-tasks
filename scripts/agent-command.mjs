@@ -85,9 +85,12 @@ class PrivateRuns extends RunFolders {
   create(...args) {
     checkEmpty(this.empty)
     requireThat(args[1].cwd === this.empty)
+    args[1] = { ...args[1], textOnly: true }
     const file = super.create(...args)
     const body = readFileSync(file, 'utf8')
-    writeFileSync(file, "'use strict'\nfor(const k of Object.keys(process.env))if(/^(ORCA_|GIT_DIR$|GIT_WORK_TREE$|GIT_INDEX_FILE$|GIT_CONFIG_|NODE_OPTIONS$)/i.test(k))delete process.env[k]\n" + body)
+    // Pin the path independently of run.json. A terminal can start well after the request.
+    writeFileSync(file, "'use strict'\nconst agentCwd = " + JSON.stringify(this.empty) +
+      "\nfor(const k of Object.keys(process.env))if(/^(ORCA_|GIT_|OLDPWD$|INIT_CWD$|NODE_OPTIONS$)/i.test(k))delete process.env[k]\n" + body)
     return file
   }
 }
