@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 (2026-12-26)
+
+- Direct cloud tasks keep a local inbox per conversation, workspace and interface. Recover each turn with `cloud_inbox` and confirm it with `cloud_ack`.
+- Resume progress checks after interruption. Send a neutral pickup notice to supported chats. Keep unconfirmed results under **Needs attention** and paginate long lists.
+- Verify Claude’s original question and turn before returning answer text. Recheck access after waiting.
+
 ## 1.0.1 (2026-12-26)
 
 - Outline the selected provider with the Orca theme’s primary color. The selected and unselected backgrounds could look identical in the light theme.

@@ -10,6 +10,41 @@ import * as main from './worker'
 import * as panel from './panel'
 import { publishSlots, slots } from './capacity'
 
+test('unclaimed results outlive recent history, exposing only neutral fields in the mounted sidebar', async () => {
+  const home = tempDir('delivery-')
+  Object.assign(process.env, { HOME: home, USERPROFILE: home, CLOUD_TASKS_CLIS_WITHIN: home })
+  const root = join(home, '.orca-cloud-tasks', 'agent-v1')
+  mkdirSync(root, { recursive: true, mode: 0o700 })
+  const id = 'b'.repeat(32)
+  const date = Date.now() - 40 * 86400000
+  writeFileSync(join(root, 'private.json'), 'inaccessible to the feed')
+  const many = Array.from({ length: 150 }, (_, n) => ({
+    id: n.toString(16).padStart(8, '0') + 'c'.repeat(24), provider: 'codex', turns: 1, createdAt: date,
+    updatedAt: date, status: 'done', pendingDelivery: 1
+  }))
+  writeFileSync(join(root, 'delivery-index.json'), JSON.stringify({ version: 1, rows: [
+    { id, provider: 'codex', turns: 2, createdAt: date, updatedAt: date, status: 'done',
+      pendingDelivery: 2, reply: 'private answer', receipt: 'never expose', prompt: 'private prompt' }, ...many
+  ] }))
+  const host = mockHost({ settings: { format: 1 } })
+  const worker = await mountWorker(main, { host })
+  try {
+    const rows = await worker.request('tasks.list', { locale: 'en' })
+    assert.equal(rows.tasks[0]?.pendingDelivery, 2)
+    const view = await mount(panel, { host })
+    try {
+      assert.ok(JSON.stringify(view.tree()).includes('Awaiting pickup'))
+      assert.equal(rows.tasks.length, 151)
+      assert.ok(JSON.stringify(view.tree()).includes('1 / 6'))
+      await view.press({ type: 'Button', text: 'Next' })
+      assert.ok(JSON.stringify(view.tree()).includes('2 / 6'))
+      await view.press({ type: 'Button', text: 'Previous' })
+      assert.ok(!/private|never expose/.test(JSON.stringify([rows.tasks, view.tree()])))
+      assert.equal((await worker.request('tasks.get', { id })).task, null)
+    } finally { await view.unmount() }
+  } finally { await worker.deactivate() }
+})
+
 test('an agent reservation occupies a shared slot even before its public status arrives', async () => {
   const home = tempDir('capacity-')
   Object.assign(process.env, { HOME: home, USERPROFILE: home, CLOUD_TASKS_CLIS_WITHIN: home })

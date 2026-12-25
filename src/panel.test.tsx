@@ -100,10 +100,15 @@ test('hides legacy prompts, addresses, paths, unsafe links and credentials', asy
 test('keeps duplicate short names distinguishable and the largest list bounded', async () => {
   const tasks = Array.from({ length: MAX_STORED_TASKS }, (_, i) => task({ id: String(i), shortTitle: '整理'.repeat(60), status: 'starting' }))
   const { tree } = await show(() => state(tasks), 'en-US')
-  assert.ok(!tree().includes('整理'.repeat(30)))
-  assert.equal(new Set(tree().match(/\d+ · 整理[^"]+/g)).size, tasks.length)
-  assert.equal(tree().match(/Starting/g)?.length, tasks.length)
-  assert.ok(tree().length < 512 * 1024)
+  const pages = [tree()]
+  for (let n = 1; n < 4; n++) {
+    await panel!.press({ type: 'Button', text: 'Next' })
+    pages.push(tree())
+  }
+  assert.ok(pages.every(p => !p.includes('整理'.repeat(30)) && p.length < 512 * 1024))
+  assert.equal(new Set(pages.join('').match(/\d+ · 整理[^"]+/g)).size, tasks.length)
+  assert.deepEqual(pages.map(p => p.match(/Starting/g)?.length), [30, 30, 30, 10])
+  assert.equal(pages.join('').match(/Starting/g)?.length, tasks.length)
 })
 
 test('uses a neutral label for a copied first line, old drafts and secret-like names', async () => {

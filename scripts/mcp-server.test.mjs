@@ -5,12 +5,12 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { contribution } from './pin-mcp.mjs'
 import { handler, callTool, tools, treeHash } from './mcp-server.mjs'
 
 const { FakeProvider } = await import('../src/core/fakes.ts')
-const { executeTool, Refusal } = await import('./agent-command.mjs')
+const { executeTool, Refusal, pump, execute } = await import('./agent-command.mjs')
 const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url)))
 const key = 'jaylooloomi.cloud-tasks'
 const sha = 'd'.repeat(64)
@@ -52,7 +52,7 @@ test('manifest starts the pinned server from an unrelated cwd, missing session c
   assert.match(responses[0].result.instructions, /cloud_dispatch/)
   assert.doesNotMatch(responses[0].result.instructions, /never submit it/)
   assert.deepEqual(responses[1].result.tools, tools)
-  assert.equal(tools.length, 9)
+  assert.equal(tools.length, 11)
   assert.ok(tools.some(t => t.name === 'cloud_result'))
   assert.equal(decode(responses[2].result).error, 'missing_orca_context')
   const skill = spawnSync(process.execPath, [
@@ -124,11 +124,17 @@ function fixture(t) {
   const env = { root, home, server, plugin, lease, comment, publish, session, place: 'folder:demo', checks: 0 }
   const codex = env.codex = new FakeProvider('codex')
   codex.supportsFollowUp = true
-  const run = async (kind, action, id) => {
+  env.notices = []
+  const run = env.run = async (kind, action, id, text) => {
     if (kind === 'mcp') { env.checks++; return { servers: [server] } }
     if (kind === 'plugin') return { plugins: [plugin] }
-    if (kind === 'agent') return { orcaSessionId: id.slice(16),
-      places: [{ orcaSessionId: id.slice(16), hostId: 'local', worktreeId: env.place, agent: 'codex' }] }
+    if (kind === 'agent' && action === 'send') {
+      env.notices.push({ id, text })
+      if (env.fail) throw Error('offline')
+      return { status: 'accepted', receipt: { orcaSessionId: id.slice(16) } }
+    }
+    if (kind === 'agent') return { kind: env.kind ?? 'chat', orcaSessionId: id.slice(16),
+      places: [{ orcaSessionId: id.slice(16), hostId: 'local', state: env.state, worktreeId: env.place, agent: 'codex' }] }
     if (kind === 'bot') return { item: { number: 7, chat: { id: session }, status: 'in_progress',
       assignee: { kind: 'bot' }, lastEventId: comment.id }, events: [comment] }
     throw Error('unexpected host call')
@@ -139,8 +145,137 @@ function fixture(t) {
     if (err instanceof Refusal) return { error: err.message }
     throw err
   }))
+  env.pulse = (delta = 0) => pump({ home, run, providers: { codex }, installHash: sha, now: Date.now() + delta })
   return env
 }
+
+test('recovery rebuilds stale slots, rows and the index from committed results even after a dead writer', async t => {
+  const e = fixture(t)
+  const call = async (name, args = {}) => decode(await e.call('cloud_' + name, args))
+  const { id } = await call('dispatch', { provider: 'codex', prompt: 'private test', requestId: 'a'.repeat(32) })
+  const row = join(e.root, 'rows', id + '.json')
+  const initial = readFileSync(row)
+  e.codex.seen = { status: 'done', code: 'codex_done', patch: { lastReply: 'saved' } }
+  const { delivery } = await call('wait', { id })
+  const lock = join(e.root, 'command.lock')
+  const child = spawnSync(process.execPath, ['-e', 'process.exit(0)'], { windowsHide: true })
+  assert.equal(child.status, 0)
+  mkdirSync(lock)
+  writeFileSync(join(lock, child.pid + '-' + 'a'.repeat(32)), '')
+  const slots = join(e.root, 'agent-slots.json')
+  writeFileSync(slots, '1')
+  writeFileSync(row, initial)
+  const index = join(e.root, 'delivery-index.json')
+  rmSync(index)
+  await e.pulse()
+  assert.equal(JSON.parse(readFileSync(row)).status, 'done')
+  assert.equal(JSON.parse(readFileSync(slots)), 0)
+  assert.equal(JSON.parse(readFileSync(index)).rows[0].pendingDelivery, 1)
+  const other = join(e.root, 'blocked')
+  linkSync(join(e.root, 'private.json'), other)
+  assert.ok((await call('ack', delivery)).error)
+  rmSync(other)
+  assert.equal((await call('inbox', { id: delivery.id })).reply, 'saved')
+  assert.ok((await call('ack', delivery)).acknowledged)
+  assert.equal(e.codex.launched.length, 1)
+})
+
+test('a reservation interrupted before beginTurn is reported without relaunch or a leaked slot', async t => {
+  const e = fixture(t)
+  const args = { provider: 'codex', prompt: 'task', requestId: 'a'.repeat(32) }
+  const { id } = decode(await e.call('cloud_dispatch', args))
+  const file = join(e.root, 'private.json')
+  const db = JSON.parse(readFileSync(file))
+  delete db.kv['task.' + id]
+  writeFileSync(file, JSON.stringify(db))
+  await e.pulse(30000)
+  const d = decode(await e.call('cloud_inbox', {})).pending[0]
+  assert.equal(d.status, 'unknown')
+  assert.equal(JSON.parse(readFileSync(join(e.root, 'agent-slots.json'))), 0)
+  assert.equal(decode(await e.call('cloud_dispatch', args)).error, 'unknown_outcome')
+  assert.equal(e.codex.launched.length, 1)
+})
+
+test('revocation during a check hides the response and a late Codex result is recovered', async t => {
+  const e = fixture(t)
+  const call = async (name, args = {}) => decode(await e.call('cloud_' + name, args))
+  const { id } = await call('dispatch', { provider: 'codex', prompt: 'private test', requestId: 'a'.repeat(32) })
+  e.codex.seen = { status: 'unknown', code: 'launch_unclear' }
+  await e.pulse(30000)
+  assert.equal((await call('get', { id })).status, 'unknown')
+  e.codex.seen = { status: 'done', code: 'codex_done', patch: { lastReply: 'late' } }
+  await e.pulse(100000)
+  assert.equal((await call('get', { id })).reply, 'late')
+  const next = await call('dispatch', { provider: 'codex', prompt: 'new', requestId: 'c'.repeat(32) })
+  e.codex.observe = async () => {
+    e.server.agentsOff.push('codex')
+    return { status: 'done', code: 'codex_done', patch: { lastReply: 'held back' } }
+  }
+  assert.deepEqual(await call('wait', { id: next.id }), { error: 'scope_unverified' })
+  e.server.agentsOff.length = 0
+  assert.equal((await call('get', { id: next.id })).reply, 'held back')
+  e.state = 'working'
+  await e.pulse(200000)
+  assert.equal(e.notices.length, 0)
+  assert.equal(e.codex.launched.length, 2)
+})
+
+test('lost wait, restart, notification retry and delayed ack keep separate answers without launching again', async t => {
+  const e = fixture(t)
+  const call = async (name, args = {}) => decode(await e.call('cloud_' + name, args))
+  const { id } = await call('dispatch', { provider: 'codex', prompt: 'private test', requestId: 'a'.repeat(32) })
+  e.codex.seen = { status: 'done', code: 'codex_done', patch: { cloudId: 'task_1234', lastReply: 'first secret' } }
+  e.place = 'folder:another'
+  await e.pulse(30000)
+  assert.deepEqual((await call('inbox')).pending, [])
+  e.place = 'folder:demo'
+  await e.pulse(300000)
+  const first = (await call('inbox')).pending[0]
+  assert.equal(first.taskId, id)
+  assert.equal(first.turn, 1)
+  assert.equal(first.receipt, undefined)
+  assert.equal(first.reply, undefined)
+  e.fail = true
+  await e.pulse(600000)
+  assert.equal(e.notices.length, 1)
+  e.fail = false
+  await e.pulse(1200000)
+  assert.equal(e.notices.length, 2)
+  assert.equal(e.notices[1].id, 'orca_session_id:' + session)
+  assert.match(e.notices[1].text, /cloud_inbox/)
+  assert.doesNotMatch(e.notices[1].text, /private test|first secret|task_1234/)
+  const one = await call('inbox', { id: first.id })
+  assert.equal(one.reply, 'first secret')
+  assert.match(one.receipt, /^[0-9a-f]{32}$/)
+  const ack = { id: one.id, receipt: one.receipt }
+  assert.equal((await call('inbox')).pending.length, 1)
+  e.session = 'a'.repeat(36)
+  assert.equal((await call('ack', ack)).error, 'not_found')
+  assert.equal((await call('inbox', { id: first.id })).error, 'not_found')
+  e.session = session
+  assert.deepEqual((await execute('inbox', {}, { home: e.home, session, run: e.run })).pending, [])
+  e.lease.enabled.codex = false
+  e.publish()
+  assert.equal((await call('ack', ack)).error, 'not_found')
+  e.lease.enabled.codex = true
+  e.publish()
+  await call('continue', { id, after: 1, prompt: 'next', requestId: 'b'.repeat(32) })
+  e.codex.seen = { status: 'done', code: 'codex_done', patch: { cloudId: 'task_1234', lastReply: 'two' } }
+  const [second] = await Promise.all([call('wait', { id }), e.pulse(30000)])
+  assert.equal(second.reply, 'two')
+  assert.equal((await call('inbox', { id: first.id })).reply, 'first secret')
+  assert.equal((await call('inbox')).pending.length, 2)
+  assert.equal((await call('ack', { ...ack, receipt: second.delivery.receipt })).error, 'not_found')
+  assert.equal((await call('ack', ack)).acknowledged, true)
+  assert.equal((await call('ack', ack)).acknowledged, true)
+  assert.equal((await call('inbox')).pending.length, 1)
+  assert.equal((await call('ack', second.delivery)).acknowledged, true)
+  await e.pulse(86400000)
+  assert.deepEqual((await call('inbox')).pending, [])
+  assert.equal((await call('get', { id })).delivery, undefined)
+  assert.equal(e.codex.launched.length, 2)
+  assert.doesNotMatch(readFileSync(join(e.root, 'delivery-index.json'), 'utf8'), /first secret|private test|task_1234|receipt/)
+})
 
 test('capabilities and drafts consume no quota, reveal no session or key and cannot be promoted by omitting fields', async t => {
   const e = fixture(t)

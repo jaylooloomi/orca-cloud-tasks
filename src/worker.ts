@@ -122,7 +122,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const enabled = valid ? policy.enabled : { codex: false, claude: false, antigravity: false }
     resultsAllowed = !!valid
     feed.publish({ enabled, maxLive: policy.maxLive, autoCheck: !!valid && checksBySelf(values), results: syncResults() }, liveCount(service.list()))
-    const rows = feed.rows().filter(row => !service.get(row.id))
+    const rows = feed.rows(Date.now(), !!valid && clis === 'installed').filter(row => !service.get(row.id))
     const previous = new Map(external.map(row => [row.id, row]))
     const nextDraft = pendingDraft()?.id
     const different = lastDraft !== nextDraft || JSON.stringify(rows) !== JSON.stringify(external)

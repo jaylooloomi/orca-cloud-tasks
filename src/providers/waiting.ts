@@ -32,6 +32,13 @@ export function withoutLauncher(task: TaskRecord, now: number, run: RunView, wit
 export class Silence {
   private readonly from = new Map<string, number>()
 
+  restore(id: string, since: number | undefined): void {
+    if (since !== undefined && Number.isSafeInteger(since) && since > 0 && since <= Date.now()) this.from.set(id, since)
+    else this.from.delete(id)
+  }
+
+  checkpoint(id: string) { return this.from.get(id) }
+
   /** What the task becomes when it has lasted too long. The computer has to be awake for that time. */
   after(task: TaskRecord, now: number, awakeSince: number, code: ReasonCode): Observation | undefined {
     if (task.status === 'starting') return isLate(task, now) ? { status: 'unknown', code } : undefined

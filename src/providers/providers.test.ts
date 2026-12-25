@@ -32,6 +32,7 @@ const ASKING = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls AskUserQu
 const MINUTE = 60_000
 
 interface Setup {
+  originalOnly?: boolean
   clis?: CliSource
   w?: World
   kv?: MemoryKv
@@ -58,7 +59,7 @@ async function setup(over: Setup = {}) {
   const env = over.env ?? w.env
   const providers: Record<ProviderId, Provider> = {
     codex: new CodexProvider({ runs, env, now }),
-    claude: new ClaudeProvider({ runs, port: terminals, env, autoCheck: () => auto.on, now, check: over.check ?? new ClaudeChecks(TEST_CLIS).run }),
+    claude: new ClaudeProvider({ runs, port: terminals, env, originalOnly: over.originalOnly, autoCheck: () => auto.on, now, check: over.check ?? new ClaudeChecks(TEST_CLIS).run }),
     antigravity: new AntigravityProvider({ runs, port: terminals, env, now })
   }
   const store = new TaskStore(kv)
@@ -519,6 +520,19 @@ describe('claude', () => {
     }
     return gaps
   }
+
+  it('shares only the exact Claude turn, even when a later web reply was ready at the first check', async () => {
+    const continued = page(`[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n  initial\n`, `[turn ended ${at}]`,
+      `[message to Claude ${at}]\n  another question\n`, `[Claude ${at}]\n  private\n`, `[turn ended ${at}]`)
+    for (const text of [FINISHED, continued, FINISHED.replace('  x', '  unrelated')]) {
+      const s = await setup({ check: scripted(text).check, originalOnly: true })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await s.service.check(id)
+      assert.equal(s.task(id).lastReply, text === FINISHED ? 'the answer' : undefined)
+      assert.equal(s.task(id).originalTurn, text === FINISHED)
+    }
+  })
 
   it('is checked with growing gaps and a last time, then left to the person', async () => {
     const { asked, check } = scripted(WORKING)
