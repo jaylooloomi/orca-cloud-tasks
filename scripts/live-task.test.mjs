@@ -17,7 +17,7 @@ class Terminals extends FakeTerminals {
   /** With `shows` set it answers only when that is on the screen. */
   async create(input) {
     const id = await super.create(input)
-    if (this.shows) await until(() => this.opened.at(-1).rows.some((row) => row.startsWith(this.shows)), this.shows)
+    if (this.shows) await until(() => this.opened.at(-1).rows.some((row) => row.startsWith(this.shows)), this.shows, this.showsWithin)
     return id
   }
 
@@ -40,7 +40,8 @@ async function send(provider, setting, more = {}) {
     if (text.includes('claude_created')) clock.ahead = 61_000
     if (text.includes('agy_working')) w.signal('seen')
   }
-  const port = Object.assign(new Terminals(w), { shows: more.shows })
+  // A screen that is slow to show is waited for longer on a busy computer. The limit of the task itself stays as it was.
+  const port = Object.assign(new Terminals(w), { shows: more.shows, showsWithin: more.showsWithin })
   const task = { provider, clis: TEST_CLIS, base: tempDir('home-'), project: tempDir('project-'), port, say, env: w.env }
   const result = liveTask({ ...task, now: () => Date.now() + clock.ahead, every: 50, limit: 15_000, ...more })
   const [{ proved, task: end } = {}, error] = await result.then((r) => [r], (err) => [undefined, err.message])
@@ -75,7 +76,8 @@ describe('the live task', { concurrency: true }, () => {
   })
 
   it('fails for Antigravity when nobody saw it running', async () => {
-    const { error } = await send('antigravity', { mode: 'solve' }, { shows: '? for shortcuts' })
+    // The screen is waited for up to 60 s (a busy computer can be slow to draw it). Then the task must be unknown, not running.
+    const { error } = await send('antigravity', { mode: 'solve' }, { shows: '? for shortcuts', showsWithin: 60_000 })
     assert.equal(error, 'the task was never seen running')
   })
 

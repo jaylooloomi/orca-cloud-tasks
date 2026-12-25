@@ -18,8 +18,10 @@ let panel: TestPanel | undefined
 afterEach(async () => {
   const drawn = panel
   panel = undefined
-  await drawn?.unmount()
-  assert.deepEqual([drawn?.errors, drawn?.warnings, drawn?.refusals], [[], [], []])
+  // A test that unmounts its own panel (and checks it) leaves nothing here.
+  if (!drawn) return
+  await drawn.unmount()
+  assert.deepEqual([drawn.errors, drawn.warnings, drawn.refusals], [[], [], []])
 })
 async function show(list: () => PanelState, locale = 'zh-TW', theme: 'light' | 'dark' = 'dark') {
   const host = mockHost({ requests: { 'tasks.list': list } })
@@ -469,6 +471,59 @@ for (const edit of ['text', 'service']) test('keeps ' + edit + ' edits when a di
   assert.equal(inputs[0]!.prompt, text)
 })
 
+/** A stopped Antigravity task, as the service stores it: unknown with agy_stopped, and the id printed when its CLI closed. */
+const agyStopped = (fields: Partial<TaskRecord> = {}) => record({ id: 'agy-task', provider: 'antigravity', panel: true, status: 'unknown',
+  turns: 2, replyTurn: 2, lastReply: 'agy answer', cloudId: 'conv-1', prompt: 'first', followUp: 'second', shortTitle: 'Agy job',
+  evidence: [{ at: 1, status: 'unknown', code: 'agy_stopped' }], ...fields })
+
+/** Opens the task's row in the panel. `detail` overrides what the worker would say (for example a note while the CLI is open). */
+async function openAgy(t: TaskRecord, detail: Partial<ReturnType<typeof detailOf>> = {}) {
+  const sent: unknown[] = []
+  panel = await mount(panelModule, { locale: 'en', host: mockHost({ requests: {
+    'tasks.list': () => state([plain(rowOf(t))]),
+    'tasks.get': () => ({ task: plain({ ...detailOf(t, undefined), ...detail }) }),
+    'tasks.followUp': input => { sent.push(input); return { ok: true } }
+  } }) })
+  await panel.press({ type: 'ListItem', text: /Agy job/ })
+  return sent
+}
+
+test('a stopped Antigravity task offers Follow up: press, type, send with its own id and turn', async () => {
+  const sent = await openAgy(agyStopped())
+  assert.ok(JSON.stringify(panel!.tree()).includes('Stopped, answer available'))
+  await panel!.press(button('Follow up'))
+  await panel!.type({ label: 'Follow-up' }, 'more detail')
+  await panel!.press(button('Send to Antigravity again'))
+  assert.deepEqual(sent, [{ id: 'agy-task', after: 2, text: 'more detail' }])
+})
+
+test('Follow up is absent while running, with an open CLI, without a printed id, and for an older turn\'s answer', async () => {
+  const cases: Array<[string, TaskRecord, Partial<ReturnType<typeof detailOf>>?]> = [
+    ['running', agyStopped({ status: 'running', evidence: [{ at: 1, status: 'running', code: 'agy_working' }] })],
+    ['open CLI', agyStopped(), { followUpNote: 'close_cli', can: { ...detailOf(agyStopped(), undefined).can, followUp: false } }],
+    ['no id', agyStopped({ cloudId: undefined })],
+    ['older answer', agyStopped({ replyTurn: 1, lastReply: 'old answer' })]
+  ]
+  for (const [what, t, detail] of cases) {
+    await openAgy(t, detail)
+    assert.equal(panel!.find(button('Follow up')), null, what)
+    // Checked before the panel goes, as afterEach would check the last one only.
+    const drawn = panel!
+    panel = undefined
+    await drawn.unmount()
+    assert.deepEqual([drawn.errors, drawn.warnings, drawn.refusals], [[], [], []], what)
+  }
+})
+
+test('an unsent Antigravity follow-up can be retried with the same turn, and nothing else is offered', async () => {
+  const unsent = agyStopped({ evidence: [{ at: 1, status: 'unknown', code: 'follow_up_not_sent', because: 'launch_failed' }], replyTurn: 1, lastReply: 'agy answer' })
+  const sent = await openAgy(unsent)
+  await panel!.press(button('Follow up'))
+  await panel!.type({ label: 'Follow-up' }, 'again')
+  await panel!.press(button('Send to Antigravity again'))
+  assert.deepEqual(sent, [{ id: 'agy-task', after: 2, text: 'again' }])
+})
+
 test('stopping asks first, sends one Esc request for a running Antigravity turn, and only says it was requested', async () => {
   const t = record({ id: 'stop-task', provider: 'antigravity', panel: true, status: 'running', turns: 1, terminalId: 'term-1', cloudId: 'conv-1', prompt: 'Count from 1 to 40, one number per line.' })
   const stops: unknown[] = []
@@ -488,6 +543,18 @@ test('stopping asks first, sends one Esc request for a running Antigravity turn,
   const text = JSON.stringify(panel.tree())
   assert.ok(text.includes('Stop requested.'))
   assert.ok(!text.includes('Stopped'))
+})
+
+test('a waiting Antigravity question has no Stop button: the panel says to answer or stop in its terminal', async () => {
+  const t = record({ id: 'ask-task', provider: 'antigravity', panel: true, status: 'needs_input', turns: 1, terminalId: 'term-1', cloudId: 'conv-1', prompt: 'Count from 1 to 40, one number per line.', shortTitle: 'Asking job' })
+  panel = await mount(panelModule, { locale: 'en', host: mockHost({ requests: {
+    'tasks.list': () => state([plain(rowOf(t))]),
+    'tasks.get': () => ({ task: plain(detailOf(t, undefined)) }),
+    'tasks.stop': () => ({ ok: true, sent: true })
+  } }) })
+  await panel.press({ type: 'ListItem', text: /Asking job/ })
+  assert.ok(JSON.stringify(panel.tree()).includes('Answer it or stop it in its terminal'))
+  assert.equal(panel.find(button('Stop')), null)
 })
 
 test('Claude and Codex never get a stop request from the plugin: Claude names its page and the owner stops there', async () => {

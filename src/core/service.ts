@@ -1,6 +1,6 @@
 // TaskService: the rules for creating, confirming, starting, observing and removing tasks.
 // It has no Orca or Node imports, so every rule here is tested with fake providers.
-import { canContinue } from './followup'
+import { canContinue, offersFollowUp } from './followup'
 import { promptProblem, type PromptProblem } from './prompt'
 import { taskLabel } from './view'
 import { LaunchError, type Observation, type OpenResult, type Provider } from './provider'
@@ -247,7 +247,7 @@ export class TaskService {
       // A second CLI beside an open one would be a second start of the same conversation. Nothing is sent then.
       if (this.busy(t)) throw new ServiceError('cli_open')
       if (!canContinue(t)) throw new ServiceError('not_done')
-      if (t.panel && (t.replyTurn !== t.turns || !t.lastReply?.trim())) throw new ServiceError('not_done')
+      if (t.panel && !offersFollowUp(t)) throw new ServiceError('not_done')
       if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
       if (liveCount(this.list()) >= options.maxLive) throw new ServiceError('busy')
       this.refuseWhenFull()

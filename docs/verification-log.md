@@ -562,3 +562,16 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 未測：`--remote-agent` 會話在一輪結束時是否送出 done。這需要實際送出一輪，且即使送出，外掛也讀不到。
 - 因此 Antigravity 仍不標示為 done。停下來且已讀到回答時，面板改顯示「已停下來。下方是最後看到的回答；終端機無法確認這一輪是否已完成」，狀態仍為狀態不明（`src/core/agy-answer.ts`、`src/panel.tsx`）。原對話的結果仍只在 done 時傳回，回答不會交給原對話。
 - 驗證：`src/core/agy-answer.test.ts` 5 項；`npm test` 671 項全過；`tsconfig.core.json` 與 `tsconfig.json` 型別檢查通過。`src/panel.test.tsx` 需要 `orca plugin test` 才能執行，本次未執行。面板的實機截圖尚未取得。
+
+### 2026-12-26　1.2.0 候選版的實機記錄（合成文字、空白信任資料夾）
+
+以下各項的提交編號沒有逐次記錄，程式版本以本分支的提交為準。每項列出已驗證與未驗證的部分。
+
+- Antigravity 續問（2 次送出，同一對話）：第一次新建對話，結束時印出對話編號；第二次以同一編號送出新的一輪，終端機歷史顯示兩輪，結束時印出的編號與第一次相同。已驗證：同一對話續接，且沒有另開第二個對話。未驗證：面板按鈕的實際點擊，以及雲端端的續問結果。
+- Antigravity Esc（1 次送出）：執行中的 `--remote-agent` 一輪收到 Esc，畫面顯示 `Interrupted · What should Antigravity CLI do instead?`，之後 20 秒沒有進展。已驗證：畫面文字。未驗證：遠端是否真的中止（沒有獨立確認）；外掛不讀取這個字，狀態只在之後看到已停止時才改變。
+- Antigravity 關閉終端機後的「無編號」提示：未測（沒有第二次送出）。
+- Codex 停止：未送出（沒有額度，2026-12-31 前不使用）。依 `codex exec --help`、`codex --help`（codex-cli 0.179.0）：沒有停止指令，`exec --cloud` 沒有停止選項。結論是只能在 Codex 網頁停止。未實測。
+- Claude 停止：依 `claude --help` 與 `claude stop --help`，`stop` 的說明是「停止背景工作階段」（以 `--bg` 啟動），未提及 `--cloud` 工作階段。未以雲端編號測試。執行檔內有內部名稱，未作為命令使用。
+- Claude 續問：`--cloud=<既有編號>` 在本帳號回答不允許附加到既有工作階段（見前文事實，2026-12-24 的實測）。本次以合成編號再試兩次，伺服器在建立前拒絕；未以真實工作階段重測。
+- 本機資料夾啟動 Claude（共 4 次啟動，腳本沒有回答任何提示）：外掛的空資料夾與 Git 副本啟動後，畫面依序出現「Trust this folder?」與「Upload this repository to Anthropic?」。腳本沒有回答；第二次的信任提示依協調者說明由擁有者在終端機回答，之後出現上傳提示，依擁有者要求停止測試。四次都沒有建立雲端工作階段，GitHub 上也沒有新的分支或 PR。未驗證：安裝 Claude GitHub App 後是否仍會上傳（第三次安裝後仍出現上傳提示，原因不明）。
+- 含 GitHub 連結的任務（第四次啟動）：在外掛空資料夾，5 秒時出現「Trust this folder?」。未驗證：雲端讀取儲存庫，以及推送分支的乾跑。這兩項仍待實機測試。

@@ -1,7 +1,7 @@
 // What the panel gets to see of a task. Long texts stay out of the list, because Orca draws at most
 // 512 KiB in one panel; the details of one task have them in full.
 import { stoppedWithAnswer } from './agy-answer'
-import { canContinue } from './followup'
+import { offersFollowUp } from './followup'
 import { clip, type Evidence, type ProviderId, type TaskRecord, type TaskStatus } from './types'
 import { scrub } from './private'
 import { stopWay, type StopWay } from './stop'
@@ -81,7 +81,7 @@ export function rowOf(t: TaskRecord): TaskRow {
   return {
     id: t.id,
     ...(t.panel === true ? { panel: true as const } : {}),
-    ...(canContinue(t) ? { followUp: true as const } : {}),
+    ...(offersFollowUp(t) ? { followUp: true as const } : {}),
     provider: t.provider,
     shortTitle: taskLabel(t.shortTitle, t.prompt),
     answeredTurn: typeof t.lastReply === 'string' && /[^\s\p{C}]/u.test(t.lastReply) ? t.replyTurn : undefined,
@@ -111,7 +111,7 @@ export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): 
     nextCheckAt: t.checks?.nextAt,
     can: {
       check: t.status !== 'pending' && t.runDir !== undefined,
-      followUp: canContinue(t),
+      followUp: offersFollowUp(t),
       open: t.terminalId !== undefined || (t.provider === 'antigravity' && t.cloudId !== undefined)
     }
   }

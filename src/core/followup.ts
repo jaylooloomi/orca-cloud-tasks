@@ -14,3 +14,13 @@ export function canContinue(t: TaskRecord): boolean {
   if (t.provider === 'antigravity') return t.status === 'unknown' && AGY_STOPPED.has(t.evidence.at(-1)?.code ?? '')
   return false
 }
+
+/**
+ * Whether the panel offers Follow up: a continuable task whose newest turn has its own answer on record, or whose
+ * continuation was not sent, so the same follow-up may be retried. An older turn's answer never counts.
+ */
+export function offersFollowUp(t: TaskRecord): boolean {
+  if (!canContinue(t)) return false
+  if (t.evidence.at(-1)?.code === 'follow_up_not_sent') return true
+  return t.replyTurn === t.turns && typeof t.lastReply === 'string' && /[^\s\p{C}]/u.test(t.lastReply)
+}

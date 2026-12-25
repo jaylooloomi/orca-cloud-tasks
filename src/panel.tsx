@@ -47,8 +47,9 @@ async function showDetail(row?: TaskRow) {
 }
 
 function canAsk(row: TaskRow) {
-  // Only what the core allows (core/followup.ts): a finished Codex turn, or a stopped Antigravity turn.
-  return row.panel && row.followUp === true && row.turns > 0 && row.answeredTurn === row.turns
+  // The core decides (core/followup.ts offersFollowUp): a finished Codex turn, or a stopped Antigravity turn that
+  // has its answer or an unsent continuation. Antigravity never has status done, so this does not test for it.
+  return row.panel && row.followUp === true && row.turns > 0
 }
 
 function emptyComposer(selected: ProviderId | null = null) {
@@ -373,7 +374,7 @@ function details(row: TaskRow, lang: Lang) {
               error(lang, await plugin.request('tasks.check', { id: d.id })))}>
               {t(d.provider === 'claude' ? 'quota' : 'check')}
             </Button> : null}
-        {current && canAsk(row) && d.can.followUp
+        {canAsk(row) && d.can.followUp
           ? <Button size="xs" icon="agent" variant="ghost" disabled={locked} onPress={() => {
               set(follow, { id: d.id, after: d.turns, provider: d.provider })
               set(expanded, null)
@@ -401,6 +402,7 @@ function stopPanel(lang: Lang, d: TaskDetail, locked: boolean) {
   const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
   if (d.stop === undefined) return null
   if (d.stop === 'owner') return <Text muted size="sm">{t('stopOwner')}</Text>
+  if (d.stop === 'terminal') return <Text muted size="sm">{t('stopInTerminal')}</Text>
   if (d.stop === 'page') {
     const link = d.link
     return (

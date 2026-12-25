@@ -336,7 +336,9 @@ describe('the worker', () => {
       const { stored, done } = await threeTasks()
       // "Back to default" on Orca's page takes a setting out of the file, so only the plugin's own mark is left.
       const { worker, host } = await start({ results: { ...storage(stored).results, ...settingsFile({ format: 1 }).results } })
-      await until(() => JSON.stringify(done(host)) === '[1,false,1]', 'the check, the clean-up and the start', 20_000)
+      // Alone it takes under a second. With 60 busy processes on this computer it took 27 s (a 20 s budget failed), so the
+      // budget is 60 s. The assertion is the same.
+      await until(() => JSON.stringify(done(host)) === '[1,false,1]', 'the check, the clean-up and the start', 60_000)
       assert.equal((await list(worker)).settingsRead, true)
     })
 

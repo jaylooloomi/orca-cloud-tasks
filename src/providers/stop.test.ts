@@ -76,7 +76,9 @@ test('a queued local task is withdrawn, not stopped in the cloud', () => {
 
 test('the way to stop depends on the service: Esc for Antigravity, the page for Claude, the owner for Codex', () => {
   assert.equal(stopWay(running), 'escape')
-  assert.equal(stopWay({ ...running, status: 'needs_input' }), 'escape')
+  assert.equal(stopWay({ ...running, status: 'needs_input' }), 'terminal')
+  // A stopped turn with its answer: nothing to stop, and no key.
+  assert.equal(stopWay({ ...running, status: 'unknown', evidence: [{ at: 1, status: 'unknown', code: 'agy_stopped' }] }), undefined)
   assert.equal(stopWay({ ...running, status: 'unknown' }), 'owner')
   assert.equal(stopWay({ ...running, terminalId: undefined }), 'owner')
   const claude = record({ provider: 'claude', panel: true, status: 'running', turns: 1, cloudId: 'x', link: 'https://claude.ai/code/session_x' })
@@ -102,4 +104,34 @@ test('a follow-up turn is recognised by its own text, and an earlier turn on the
   assert.deepEqual(above.typed, [])
   // A first turn (no follow-up) still uses its own text.
   assert.equal(await interruptByEscape(port(SHOWN), running, 1), true)
+})
+
+const QUESTION = ['Question', '─'.repeat(40), 'Question 1/1: Red or blue?', '> 1. Red', '  2. Blue', '  ↑/↓ Navigate · enter Select · esc Skip']
+
+test('a waiting question gets no Esc, whatever the stored status says', async () => {
+  // needs_input: the person answers or stops in the terminal; Esc would skip the question.
+  const waiting = record({ ...running, status: 'needs_input' })
+  const p = port([...SHOWN, ...QUESTION])
+  assert.equal(await interruptByEscape(p, waiting, 1), false)
+  assert.deepEqual(p.typed, [])
+})
+
+test('a question that appears after the status was stored as running is found on a fresh read, and no Esc is sent', async () => {
+  // The stored status is running; the screen is read again right before the key and shows the question now.
+  const p = port([...SHOWN, ...QUESTION])
+  assert.equal(stopWay(running), 'escape')
+  assert.equal(await interruptByEscape(p, running, 1), false)
+  assert.deepEqual(p.typed, [])
+})
+
+test('the footer alone, with "esc Skip", also prevents Esc', async () => {
+  const p = port([...SHOWN, '  ↑/↓ Navigate · enter Select · esc Skip'])
+  assert.equal(await interruptByEscape(p, running, 1), false)
+  assert.deepEqual(p.typed, [])
+})
+
+test('a running turn with no question on the fresh read still gets its one Esc', async () => {
+  const p = port(SHOWN)
+  assert.equal(await interruptByEscape(p, running, 1), true)
+  assert.deepEqual(p.typed, [{ terminalId: 'term-1', text: '\u001b' }])
 })

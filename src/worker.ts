@@ -344,6 +344,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (task.panel && task.queueRevoked && task.status === 'pending' && !task.queued) detail.canRestore = true
     const note = service.followUpNote(task)
     if (note) detail.followUpNote = note
+    // While its CLI may still be open, no follow-up is offered: the service would refuse it (cli_open).
+    if (note === 'close_cli') detail.can = { ...detail.can, followUp: false }
     if (task.panel && task.turns === 1 && task.status === 'failed' && detail.reason &&
         NOT_SENT.has(detail.reason.code)) detail.canRestore = true
     return { task: plain(detail) }
