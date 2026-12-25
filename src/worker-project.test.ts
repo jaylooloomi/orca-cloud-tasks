@@ -49,9 +49,11 @@ const detached = repo('project-detached-')
 git(detached, 'checkout', '-q', '--detach')
 const folder = tempDir('project-folder-')
 
+/** An id the way Orca makes it: a uuid, `::`, then the folder with slashes and spaces, over 80 characters. */
+const REAL_ID = `01234567-89ab-4cde-8f01-23456789abcd::${clean.replace(/\\/g, '/')}/My Repo café`
 const place = (id: string, path: string) => ({ id, kind: 'worktree', name: id, project: 'demo', path, branch: 'main', hostId: null })
 const results: Record<string, unknown> = {
-  'workspace.list': { workspaces: [place('here', folder), place('clean', clean), place('dirty', dirty), place('detached', detached)], truncated: false },
+  'workspace.list': { workspaces: [place('here', folder), place('clean', clean), place('dirty', dirty), place('detached', detached), place(REAL_ID, clean)], truncated: false },
   'workspace.readContext': { workspaceId: 'here', branch: 'main', displayName: 'here', terminals: [] },
   'terminal.create': async (p: { workspaceId: string; title: string; command: string }) => ({ terminalId: await terminals.create(p) }),
   'terminal.read': async (p: { terminalId: string }) => ({ lines: (await terminals.read(p.terminalId)) ?? [], truncated: false }),
@@ -107,6 +109,24 @@ test('offers no repository to Codex or Antigravity, and no environment to Antigr
   const { worker: on } = await start({ codexEnvironment: 'env_saved1' })
   assert.deepEqual(await previewOf(on, 'codex', { kind: 'repository', provider: 'claude', workspaceId: 'clean' }), { ok: false, code: 'project_not_supported' })
   assert.deepEqual(await previewOf(on, 'antigravity', { kind: 'environment', provider: 'codex', environment: 'env_saved1' }), { ok: false, code: 'project_not_supported' })
+})
+
+test('takes an Orca workspace id as it is made, and sends a repository with it', async () => {
+  const { worker: on, host } = await start()
+  const choice = { kind: 'repository', provider: 'claude', workspaceId: REAL_ID }
+  const preview = await shown(on, 'claude', choice)
+  assert.equal(preview.workspaceId, REAL_ID)
+  assert.equal((await sendWith(on, 'claude', 'read the repo', keyOf(), choice, preview.digest) as { ok: boolean }).ok, true)
+  await until(() => w.calls('claude').some((c) => c.cwd === clean), 'Claude started in the repository with the real id')
+  assert.ok(host.callsOf('terminal.create').length > 0)
+})
+
+test('refuses a workspace id that is too long or holds a control character', async () => {
+  const { worker: on } = await start()
+  for (const bad of [`${REAL_ID}${'x'.repeat(1000)}`, 'clean\n', '']) {
+    const answer = await previewOf(on, 'claude', { kind: 'repository', provider: 'claude', workspaceId: bad }) as { ok: boolean }
+    assert.equal(answer.ok, false, JSON.stringify(bad.slice(0, 20)))
+  }
 })
 
 test('refuses a choice whose shape the panel cannot make', async () => {

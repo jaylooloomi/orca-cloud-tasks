@@ -21,7 +21,11 @@ import { orca, OrcaTerminals } from './orca-terminals.mjs'
 
 const REPOSITORY = 'https://github.com/jaylooloomi/orca-cloud-tasks.git'
 const { values } = parseArgs({
-  options: { live: { type: 'boolean', default: false }, 'wait-for-owner': { type: 'boolean', default: false } }
+  options: {
+    live: { type: 'boolean', default: false },
+    'wait-for-owner': { type: 'boolean', default: false },
+    folder: { type: 'string' }
+  }
 })
 // With --wait-for-owner, the person answers the CLI's questions in its terminal: up to 25 minutes of questions in
 // total, then the run keeps watching. The script never answers, types into or focuses the terminal.
@@ -48,11 +52,15 @@ async function main() {
   if (clis === 'installed' && !values.live) return finish('SKIPPED', 2, 'this starts the real CLI and uses quota: add --live')
   if (!(await orca('status').then(() => true, () => false))) return finish('SKIPPED', 2, 'needs a running Orca with a workspace open')
 
-  // A new folder for the clone, so that no workspace of the person is read, changed or uploaded.
+  // A new folder for the clone, so that no workspace of the person is read, changed or uploaded. `--folder` names
+  // an existing checkout instead. It is read only, it is never removed, and the same checks refuse a changed one.
   const base = mkdtempSync(join(tmpdir(), 'cloud-tasks-project-run-'))
-  const checkout = join(mkdtempSync(join(tmpdir(), 'cloud-tasks-project-clone-')), 'orca-cloud-tasks')
-  const cloned = spawnSync('git', ['clone', '--quiet', '--depth', '1', REPOSITORY, checkout], { encoding: 'utf8', windowsHide: true })
-  if (cloned.status !== 0) return finish('FAIL', 1, 'the clone from GitHub failed')
+  const own = values.folder === undefined
+  const checkout = own ? join(mkdtempSync(join(tmpdir(), 'cloud-tasks-project-clone-')), 'orca-cloud-tasks') : values.folder
+  if (own) {
+    const cloned = spawnSync('git', ['clone', '--quiet', '--depth', '1', REPOSITORY, checkout], { encoding: 'utf8', windowsHide: true })
+    if (cloned.status !== 0) return finish('FAIL', 1, 'the clone from GitHub failed')
+  }
   const wait = values['wait-for-owner'] ? OWNER_WAIT : {}
   const port = new OrcaTerminals({ title: wait.title })
   try {
@@ -65,7 +73,7 @@ async function main() {
     finish('FAIL', 1, String(err?.message ?? err))
   } finally {
     await port.closeAll()
-    rmSync(join(checkout, '..'), { recursive: true, force: true, maxRetries: 3, retryDelay: 300 })
+    if (own) rmSync(join(checkout, '..'), { recursive: true, force: true, maxRetries: 3, retryDelay: 300 })
     // Kept after a failure, as smoke.mjs does: they hold the full cloud id and what the CLI printed.
     if (!process.exitCode) rmSync(base, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 })
     else console.log(`the files of this run stay in the temporary folder: ${base.split(/[\\/]/).pop()}`)

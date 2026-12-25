@@ -99,6 +99,11 @@ export function withDigest(facts: ProjectFacts): ProjectPreview {
   return { ...facts, digest: digestOf(facts) }
 }
 
+/** Orca's workspace ids look like `<uuid>::<path>`, so a path's slashes, spaces and non-ASCII letters are normal. It is only matched exactly against the list. */
+export function isWorkspaceId(id: string): boolean {
+  return id.length >= 1 && id.length <= 1024 && !/[\u0000-\u001f\u007f]/.test(id)
+}
+
 /** The choice from the panel, checked in shape. Anything else is refused before it is used. */
 export function parseChoice(input: unknown): ProjectChoice | undefined {
   if (typeof input !== 'object' || input === null) return undefined
@@ -108,7 +113,7 @@ export function parseChoice(input: unknown): ProjectChoice | undefined {
       (c.provider === 'codex' || c.provider === 'claude') && typeof c.environment === 'string' &&
       c.environment.length <= 160) return { kind: 'environment', provider: c.provider, environment: c.environment }
   if (c.kind === 'repository' && allowed(['kind', 'provider', 'workspaceId']) && c.provider === 'claude' &&
-      typeof c.workspaceId === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(c.workspaceId)) {
+      typeof c.workspaceId === 'string' && isWorkspaceId(c.workspaceId)) {
     return { kind: 'repository', provider: 'claude', workspaceId: c.workspaceId }
   }
   return undefined
