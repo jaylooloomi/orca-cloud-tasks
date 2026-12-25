@@ -28,7 +28,17 @@ const solve = (text) => {
   const answer = createHash('sha256').update(/printf %s ([0-9a-f]{32}) /.exec(text)[1]).digest('hex').slice(0, 12)
   const before = /first reply/.test(text) ? [fs.readFileSync(file('answer.txt'), 'utf8')] : []
   fs.writeFileSync(file('answer.txt'), answer)
-  return ['Linux', answer, ...before].join('\n')
+  // A question about the repository in the folder that the CLI started in: its version and its commit, read from files.
+  const repo = /package\.json/.test(text) ? repoFacts() : []
+  return ['Linux', answer, ...before, ...repo].join('\n')
+}
+/** The version of package.json and the short commit of the checkout here, read without git (it may not be on PATH). */
+function repoFacts() {
+  const version = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')).version
+  const head = fs.readFileSync(path.join(process.cwd(), '.git', 'HEAD'), 'utf8').trim()
+  const ref = /^ref: (.*)$/.exec(head)?.[1]
+  const commit = ref === undefined ? head : fs.readFileSync(path.join(process.cwd(), '.git', ref), 'utf8').trim()
+  return [version, commit.slice(0, 12)]
 }
 
 const roles = {

@@ -1,5 +1,7 @@
 // What the smoke test does with each service, through the plugin's own code, with stand-ins for the CLIs.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -98,5 +100,30 @@ describe('the live task', { concurrency: true }, () => {
     const { error, w } = await send('claude', { mode: 'solve' }, { profile: '/the/one/that/was/named' })
     assert.match(error, /another Claude profile/)
     assert.equal(w.calls('claude').filter((c) => c.check).length, 0)
+  })
+})
+
+describe('a project send, with the same checks as the sidebar', { concurrency: true }, () => {
+  it('starts Claude in the checkout, and its reply holds the version and the commit of that checkout', async () => {
+    const repo = tempDir('checkout-')
+    const git = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args], { cwd: repo, encoding: 'utf8' })
+    git('init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ version: '9.9.9' }))
+    git('add', 'package.json')
+    git('commit', '-q', '-m', 'first')
+    git('remote', 'add', 'origin', 'https://github.com/owner/repo.git')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git('branch', '-q', '--set-upstream-to=origin/main', 'main')
+    const { w, proved, end, error, output } = await send('claude', { mode: 'solve' }, { repository: true, project: repo })
+    assert.deepEqual([error, proved, end?.status], [undefined, ['new task'], 'done'], output)
+    const started = w.calls('claude').find((c) => c.args.some((a) => a.startsWith('--cloud=')))
+    assert.equal(started?.cwd, repo)
+  })
+
+  it('refuses a folder that is not a checkout before anything is sent', async () => {
+    const plain = tempDir('plain-')
+    const { w, error, output } = await send('claude', { mode: 'solve' }, { repository: true, project: plain })
+    assert.match(error, /the repository is refused: not_repository/, output)
+    assert.equal(w.calls('claude').length, 0)
   })
 })

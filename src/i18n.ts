@@ -54,6 +54,10 @@ const REASON: Record<ReasonCode, Both> = {
     '家目錄的路徑含有無法安全傳遞的字元，沒有送出任何內容。'
   ],
   launch_failed: ['The task could not be started. Nothing was sent.', '無法啟動任務，沒有送出任何內容。'],
+  project_changed: [
+    'The project changed after you checked it. Nothing was sent. Check it again and send.',
+    '你核對後專案內容有變，沒有送出任何內容。請重新核對後再送出。'
+  ],
   launcher_silent: [
     'The task did not start in time, so it was withdrawn. Nothing was sent. If it has a terminal, that may show why. If a version manager installed Node.js (asdf, mise, nodenv, nvm), it needs a default version that also works outside the project.',
     '任務沒有及時啟動，已收回，沒有送出任何內容。若有終端機，原因可能顯示在那裡。若 Node.js 由版本管理工具安裝（asdf、mise、nodenv、nvm），需要設定在專案以外也有效的預設版本。'
@@ -251,7 +255,36 @@ const UI = {
   filesGone: [
     'Its files on this computer were deleted, so it can no longer be checked here. Open the session in the browser.',
     '這個任務在本機的檔案已刪除，無法再從這裡檢查。請在瀏覽器開啟工作階段。'
-  ]
+  ],
+  projectToggle: ['Send with a project', '附上專案送出'],
+  projectText: ['Text only', '改回只送文字'],
+  projectPick: ['Choose what to send. Nothing is sent until you press the button below.', '請選擇要附上的項目。按下方按鈕前不會送出任何內容。'],
+  projectOffers: ['Saved environment', '已存的環境'],
+  projectRepo: ['Local repository', '本機儲存庫'],
+  projectNone: ['Nothing to send with for this service. Save an environment id in the settings, or use a repository in Claude.', '此服務沒有可附上的項目。請在設定中填入環境編號，或在 Claude 使用儲存庫。'],
+  projectShows: ['What will be sent', '將送出的內容'],
+  projectSendWith: ['Send with this project', '附上此項目送出'],
+  projectEnvironment: ['Environment', '環境'],
+  projectCodexNote: ['Codex starts from this saved environment. This plugin sends no local files to Codex.', 'Codex 從此已存環境開始。外掛不會把本機檔案送給 Codex。'],
+  projectRepository: ['Repository', '儲存庫'],
+  projectGitHub: ['GitHub repository', 'GitHub 儲存庫'],
+  projectNoGitHub: ['No GitHub origin: Claude would upload this repository. You answer its question in the terminal.', '沒有 GitHub 遠端：Claude 會上傳此儲存庫。請在終端機回答它的詢問。'],
+  projectBranch: ['Branch', '分支'],
+  projectCommit: ['Commit', '提交'],
+  projectUnpushed: ['Commits not on GitHub yet', '尚未在 GitHub 上的提交'],
+  projectNoUpstream: ['This branch has no upstream. Its commits may not be on GitHub.', '此分支沒有上游，提交可能不在 GitHub 上。'],
+  projectClean: ['Uncommitted changes: none, so none are included.', '未提交的變更：無，因此不會包含任何變更。'],
+  projectRoute: ['Claude clones this GitHub branch if the Claude GitHub App is installed for it. Otherwise it uploads the repository.', '若已為此儲存庫安裝 Claude GitHub App，Claude 會複製此 GitHub 分支；否則會上傳此儲存庫。'],
+  projectAsk: ['If Claude asks to upload, answer in its terminal. This plugin never answers that question, and a Yes given earlier for this repository may mean it is not asked again.', '若 Claude 詢問是否上傳，請在它的終端機回答。外掛不會代答。你先前對此儲存庫回答過「是」，它可能不再詢問。'],
+  projectUnsupported: ['This service cannot send with a project.', '此服務無法附上專案送出。'],
+  projectSettings: ['The saved environment changed. Choose again.', '已存的環境已變更，請重新選擇。'],
+  projectBadEnvironment: ['That environment id does not fit this service.', '這個環境編號不符合此服務的格式。'],
+  projectNotRepository: ['This folder is not the top of a Git repository.', '此資料夾不是 Git 儲存庫的最上層。'],
+  projectNoCommit: ['The repository has no commit yet.', '儲存庫還沒有任何提交。'],
+  projectDetached: ['HEAD is detached. Check out a branch first.', 'HEAD 處於分離狀態，請先切換到分支。'],
+  projectUncommitted: ['Commit or stash your changes first. A folder with changes is never sent.', '請先提交或暫存變更。有變更的資料夾不會送出。'],
+  projectNoGit: ['Git was not found on PATH.', 'PATH 上找不到 Git。'],
+  projectChanged: ['The project changed after you checked it. Check it again.', '你核對後專案內容有變，請重新核對。']
 } satisfies Record<string, Both>
 
 export function ui(lang: Lang, key: keyof typeof UI): string {

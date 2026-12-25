@@ -158,7 +158,7 @@ describe('the worker', () => {
   test('starts empty, with the settings of the manifest and its item in the status bar', async () => {
     const { worker, host } = await start()
     assert.deepEqual(await worker.request('tasks.list', { locale: 'en' }), {
-      tasks: [], unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, settingsRead: true, node: true
+      tasks: [], unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, saved: {}, autoCheck: true, settingsRead: true, node: true
     })
     assert.equal(bar(host).text, 'Cloud 0')
     assert.deepEqual(worker.logs, [])

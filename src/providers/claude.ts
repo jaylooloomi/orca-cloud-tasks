@@ -1,6 +1,7 @@
 // Claude: `claude --cloud=<text>` needs a terminal, prints the address of the new session and exits.
 // What the session does after that is read with the CLI's own session reader (claude-check.ts).
 import { isSessionId } from '../core/claude-stream'
+import { environmentProblem } from '../core/project'
 import { decideClaude, readTranscript, type ClaudeReading } from '../core/claude-transcript'
 import { LaunchError, type LookOptions, type Observation, type OpenResult, type Provider } from '../core/provider'
 import { delayAfter, isDue, MAX_CHECKS, since } from '../core/schedule'
@@ -49,9 +50,20 @@ export class ClaudeProvider implements Provider {
   }
 
   async launch(task: TaskRecord, prompt: string): Promise<Partial<TaskRecord>> {
+    // A project send names a self-hosted environment, or a repository that Claude reads from the folder it starts in.
+    const environment = task.provider === 'claude' && task.project?.kind === 'environment' ? task.project.environment : undefined
+    if (environment !== undefined && environmentProblem('claude', environment) !== undefined) throw new LaunchError({ code: 'launch_failed' }, true)
     const script = this.options.runs.create(
       task.runDir!,
-      { cli: 'claude', args: [], prompt: 'argument', prefix: '--cloud=', cwd: task.workspace.path, textOnly: task.panel },
+      {
+        cli: 'claude',
+        args: environment === undefined ? [] : ['--environment', environment],
+        prompt: 'argument',
+        prefix: '--cloud=',
+        cwd: task.workspace.path,
+        // The empty folder check is for text only. A repository is what the person chose to send.
+        textOnly: task.panel && task.project?.kind !== 'repository'
+      },
       prompt
     )
     // Only now: a folder that this turn has already can be from a start that sent the text.
