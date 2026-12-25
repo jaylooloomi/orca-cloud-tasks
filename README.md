@@ -1,16 +1,45 @@
-**English** · [繁體中文](README.zh-TW.md)
+<h1 align="center"><img src="images/icon.png" width="84" alt=""><br>Cloud Tasks for Orca</h1>
 
-# Cloud Tasks for Orca
+<p align="center">
+  <b>Computer busy? Delegate the task to a cloud agent and keep coding.</b><br>
+  Cloud Tasks is an unofficial <a href="https://orca.dev">Orca</a> plugin for OpenAI Codex, Claude Code and Google Antigravity. Send text tasks from one sidebar and see which ones need you. A built-in Model Context Protocol (MCP) server lets supported local agents and Bots send tasks and bring replies back to chat.
+</p>
 
-**Give a cloud agent a question. Keep coding. Come back to the answer.**
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.1.0-informational" alt="version 1.1.0"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
+  <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
+  <a href="#find-cloud-tasks-from-an-agent"><img src="https://img.shields.io/badge/MCP%20tools-11-c98a2b" alt="11 MCP tools"></a>
+  <img src="https://img.shields.io/badge/Orca-1.4.320%2B-black" alt="Orca 1.4.320+">
+  <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6" alt="TypeScript 5.9">
+  <img src="https://img.shields.io/badge/Node.js-22.18%2B-5FA04E" alt="Node.js 22.18+">
+  <a href="README.zh-TW.md"><img src="https://img.shields.io/badge/lang-%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-green" alt="繁體中文"></a>
+</p>
 
-Cloud Tasks is an unofficial [Orca](https://orca.dev) plugin for **OpenAI Codex**, **Claude Code** and **Google Antigravity**. Send text tasks from one sidebar, see which runs need attention and continue a Codex conversation in place. A built-in **Model Context Protocol (MCP) server** lets supported local agents and Bots send tasks directly and bring replies back to chat.
+<p align="center"><a href="#install"><b>Install</b></a> · <a href="#why-use-cloud-tasks">Why use it</a> · <a href="#try-a-task">Try a task</a> · <a href="#let-the-agent-fill-the-sidebar">Bot chat</a> · <a href="#find-cloud-tasks-from-an-agent">MCP tools</a> · <a href="#what-has-been-tested">Test results</a></p>
 
-[Install from GitHub](#install) · [Try a task](#try-a-task) · [Bot chat](#let-the-agent-fill-the-sidebar) · [MCP tools](#find-cloud-tasks-from-an-agent) · [Test results](#what-has-been-tested)
+<p align="center"><img src="images/cloud-tasks-hero.png" width="900" alt="Cloud Tasks for Orca: one sidebar for three cloud coding agents"></p>
 
-![Cloud Tasks for Orca — one sidebar for three cloud coding agents](images/cloud-tasks-hero.png)
+> **Available in the [Orca community catalog](https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks)** · Each send uses your CLI account and can consume quota. Tasks start in an empty folder outside Git. Your project stays local. Anything you paste into the prompt goes to the selected service.
 
-> **Install from GitHub** · Check the [community catalog](https://www.onorca.dev/plugins/) for availability. Each send uses your CLI account and can consume quota. Tasks start in an empty folder outside Git. Your project stays local. Anything you paste into the prompt goes to the selected service.
+## Why use Cloud Tasks?
+
+**When your computer is short on resources, delegate the task to a cloud agent.** If it is already busy with builds, tests or several local agents, you do not have to squeeze in one more. The work runs in the cloud. Your computer only sends the task, tracks it and collects the answer, which leaves more power for what you are doing.
+
+You also stay in Orca. Without Cloud Tasks, every cloud agent has its own command, terminal and way of showing progress, and you have to remember where each question went.
+
+| What you get | How it works |
+| --- | --- |
+| **Less load on your computer** | The agent runs in the cloud. Locally you need only the plugin and a lightweight command-line tool. |
+| **One place for three services** | Send to Codex, Claude or Antigravity from one sidebar and see every task in one list. |
+| **Keep working while it runs** | Hand off a question and go back to your code. The list shows what is running, what has replied and what needs you. |
+| **Your Agent can delegate for you** | Ask in ordinary chat. A supported local Agent or Bot sends the task and brings a Codex or verified Claude reply back to that chat. |
+| **Answers wait for you** | Since 1.1.0, each reply to a direct request is saved locally until the original chat confirms it. If you miss one, collect it later without sending the task again. |
+| **You decide what leaves your computer** | Only the text you send goes to the service. Your project is not attached. Ask for a draft when you want to check it first. |
+
+**A good fit** for questions that make sense on their own: test ideas, a second opinion, a comparison or a plan. **Not a fit** for work that needs your repository, because Cloud Tasks does not upload it. Antigravity answers stay in its own terminal.
 
 ## Where do I type?
 
@@ -50,11 +79,13 @@ Claude and Antigravity need an active local workspace to host a terminal. Check 
 
 Start with **Orca desktop 1.4.320+**, [Node.js 22.18+](https://nodejs.org) on `PATH` and **one** signed-in CLI. Choose [Codex CLI](https://learn.chatgpt.com/docs/codex/cli), [Claude Code](https://code.claude.com/docs/en/setup) or [Antigravity CLI](https://antigravity.google/docs/cli/install) (1.6.2+ on Windows). Complete first-run setup. Claude cloud sessions require a claude.ai login. Restart Orca if it was open during installation.
 
-1. In Orca, open **Settings → Plugins → Install plugin → Git URL**.
-2. Paste `https://github.com/jaylooloomi/orca-cloud-tasks` and choose **Review & install**.
+1. Open the [Cloud Tasks page](https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks) and choose **Open in Orca**. You can also search for **Cloud Tasks** under **Settings → Plugins** in Orca.
+2. If the search finds nothing, choose **Add marketplace** once, with URL `https://github.com/stablyai/orca-community-plugins.git` and ref `main`. Search again and choose **Install**.
 3. Review the seven permissions below and the local `cloud-tasks` MCP server. If you agree, select **Install & enable**.
 
-To pin a revision instead, replace `FULL_SHA` with the reviewed 40-character Git commit ID and run this in an Orca terminal.
+The community catalog runs automated checks. Nobody at Orca has reviewed the plugin.
+
+To install a pinned revision from GitHub instead, replace `FULL_SHA` with the reviewed 40-character Git commit ID and run this in an Orca terminal.
 
 ```sh
 orca plugin install 'jaylooloomi/orca-cloud-tasks@FULL_SHA'
@@ -221,11 +252,15 @@ Agent text, replies, pending deliveries, private MCP request keys and run data l
 
 ## What has been tested
 
-On Windows with Orca 1.4.322, [build 0a63e48](https://github.com/jaylooloomi/orca-cloud-tasks/commit/0a63e48ff42a6d6b1a83cf93e85fcf0c82028c90) received a local Agent draft. Submitting it from the panel produced a Codex reply. The [automated checks for 09f732c](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51783061196) ran on Windows, macOS and Linux with stand-in tools.
+**Version 1.1.0**, on Windows with Orca 1.4.322:
 
-On [preview 2948ae6](https://github.com/jaylooloomi/orca-cloud-tasks/commit/2948ae66300330db0ed87481f3cc02891f07c8df), an independent MCP client listed six tools and checked enabled providers on a GitHub installation. A Windows Bot command exited before Codex took the prompt. The plugin withdrew the unsent text. The fix passed a local regression test with a stand-in CLI.
+- A Bot sent real tasks to Codex, Claude and Antigravity, plus one Codex follow-up. All four answers were recovered, including after a plugin restart.
+- After switching to the catalog build, new processes read the three services' saved results twice each. All six reads matched. The build listed all 11 MCP tools.
+- [Automated checks](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51829058650) passed on Windows, macOS and Linux with stand-in tools. Checks that need Orca are skipped there and were run on Windows.
 
-For installed builds, see the [verification log](docs/verification-log.md) and [release notes](https://github.com/jaylooloomi/orca-cloud-tasks/releases). Native tool discovery varies by client. An independent MCP client test cannot establish automatic discovery by every Bot.
+**Not fully tested yet:** automatic tool discovery in every Agent and Bot, waking idle chats, and delivery of Windows notifications. Antigravity can show **Unknown** even when its answer is correct.
+
+For details, see the [verification log](docs/verification-log.md) and [release notes](https://github.com/jaylooloomi/orca-cloud-tasks/releases). Native tool discovery varies by client. An independent MCP client test cannot establish automatic discovery by every Bot.
 
 ## Development
 

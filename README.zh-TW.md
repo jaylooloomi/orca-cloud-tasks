@@ -1,16 +1,45 @@
-[English](README.md) · **繁體中文**
+<h1 align="center"><img src="images/icon.png" width="84" alt=""><br>Cloud Tasks 雲端任務</h1>
 
-# Cloud Tasks 雲端任務
+<p align="center">
+  <b>電腦忙不過來？把任務委派給雲端 Agent，你繼續寫程式。</b><br>
+  Cloud Tasks 是 <a href="https://orca.dev">Orca</a> 的非官方外掛，支援 OpenAI Codex、Claude Code 和 Google Antigravity。你可以在同一個側欄派出文字任務，查看哪一筆需要處理。內建 Model Context Protocol（MCP）伺服器，支援的本機 Agent 和 Bot 可以直接派工，並把答案帶回聊天。
+</p>
 
-**把問題交給雲端，繼續寫程式。等有回覆，再回來接著問。**
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.1.0-informational" alt="version 1.1.0"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
+  <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
+  <a href="#讓-agent-找到雲端任務"><img src="https://img.shields.io/badge/MCP%20tools-11-c98a2b" alt="11 項 MCP 工具"></a>
+  <img src="https://img.shields.io/badge/Orca-1.4.320%2B-black" alt="Orca 1.4.320+">
+  <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6" alt="TypeScript 5.9">
+  <img src="https://img.shields.io/badge/Node.js-22.18%2B-5FA04E" alt="Node.js 22.18+">
+  <a href="README.md"><img src="https://img.shields.io/badge/lang-English-green" alt="English"></a>
+</p>
 
-Cloud Tasks 是 [Orca](https://orca.dev) 的非官方外掛。你可以在同一個側欄把文字任務交給 **OpenAI Codex**、**Claude Code** 或 **Google Antigravity**，查看哪一筆需要處理，也能接著追問 Codex。外掛內建 **Model Context Protocol（MCP）伺服器**，支援的本機 Agent 和 Bot 可以直接派工、追蹤進度並把答案帶回聊天。
+<p align="center"><a href="#安裝"><b>安裝</b></a> · <a href="#核心價值">核心價值</a> · <a href="#試送第一筆任務">試送第一筆任務</a> · <a href="#讓-agent-代填側欄">在 Bot 聊天中使用</a> · <a href="#讓-agent-找到雲端任務">MCP 工具</a> · <a href="#測試情況">測試情況</a></p>
 
-[從 GitHub 安裝](#安裝) · [試送第一筆任務](#試送第一筆任務) · [在 Bot 聊天中使用](#讓-agent-代填側欄) · [MCP 工具](#讓-agent-找到雲端任務) · [測試情況](#測試情況)
+<p align="center"><img src="images/cloud-tasks-hero.png" width="900" alt="Cloud Tasks for Orca，在同一個側欄管理三家雲端程式代理"></p>
 
-![Cloud Tasks for Orca，在同一個側欄管理三家雲端程式代理](images/cloud-tasks-hero.png)
+> **已上架 [Orca 社群市集](https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks)** · 送出任務會使用你登入命令列工具的帳號，可能消耗額度。任務從 Git 儲存庫外的空目錄啟動，專案留在本機。你貼進提示詞的內容都會送到選定的服務。
 
-> **從 GitHub 安裝** · 市集收錄狀態請看[社群目錄](https://www.onorca.dev/plugins/)。送出任務會使用你登入命令列工具的帳號，可能消耗額度。任務從 Git 儲存庫外的空目錄啟動，專案留在本機。你貼進提示詞的內容都會送到選定的服務。
+## 核心價值
+
+**本機資源有限，就把任務委派給雲端 Agent 執行。** 電腦已經忙著編譯、測試或同時跑好幾個 Agent 時，不必再擠進一個。任務在雲端運算，你的電腦只負責送出、追蹤和收回答案，把效能留給手上的工作。
+
+你也不用離開 Orca。少了 Cloud Tasks，三家雲端代理各有各的指令、終端機和進度顯示方式，你得自己記住哪一題問了誰。
+
+| 你得到什麼 | 怎麼做到 |
+| --- | --- |
+| **減輕本機負擔** | Agent 的運算在雲端進行，本機只需執行外掛和輕量的命令列工具。 |
+| **三家服務，一個入口** | 在同一個側欄派給 Codex、Claude 或 Antigravity，所有任務列在同一份清單。 |
+| **不用停下來等** | 把問題交出去，回頭繼續寫程式。清單會標出哪些在執行、哪些已回覆、哪些需要你處理。 |
+| **Agent 可以替你派工** | 在一般聊天裡交代一句，支援的本機 Agent 或 Bot 就會送出任務，再把 Codex 或通過核對的 Claude 回覆帶回原對話。 |
+| **答案會等你來拿** | 從 1.1.0 起，直接派工的每輪回覆都存在本機，直到原對話確認收下。漏接時可以補領，不必重新派工。 |
+| **送出什麼由你決定** | 只有你送出的文字會交給雲端服務，不會附上專案。想先看過，就請 Agent 只寫草稿。 |
+
+**適合**單靠文字就能說清楚的問題，例如測試點子、第二意見、方案比較或規劃。**不適合**需要讀取整個專案的工作，因為 Cloud Tasks 不會上傳專案。Antigravity 的答案要到它的終端機查看。
 
 ## 我要貼在哪裡？
 
@@ -50,11 +79,13 @@ Claude 和 Antigravity 需要一個開著的本機工作區來放置終端機。
 
 先準備 **Orca 桌面版 1.4.320 以上**、能從 `PATH` 執行的 [Node.js 22.18 以上](https://nodejs.org)，再裝**一家**想用的命令列工具就能開始。可選 [Codex CLI](https://learn.chatgpt.com/docs/codex/cli)、[Claude Code](https://code.claude.com/docs/en/setup) 或 [Antigravity CLI](https://antigravity.google/docs/cli/install)（Windows 需 1.6.2 以上）。先登入並完成首次設定。Claude 雲端工作階段需要 claude.ai 帳號。安裝時若 Orca 已開啟，請重新啟動。
 
-1. 在 Orca 開啟「設定 → 外掛 → 安裝外掛 → Git URL」。
-2. 貼上 `https://github.com/jaylooloomi/orca-cloud-tasks`，選「檢閱並安裝」。
+1. 開啟 [Cloud Tasks 上架頁](https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks)，按「Open in Orca」。也可以在 Orca 的「設定 → 外掛」搜尋 **Cloud Tasks**。
+2. 如果搜尋不到，先新增一次市集，網址填 `https://github.com/stablyai/orca-community-plugins.git`，Ref 填 `main`，再搜尋並安裝。
 3. 核對下方七項權限和本機 `cloud-tasks` MCP 伺服器。同意後選「安裝並啟用」。
 
-如果要鎖定版本，請把 `FULL_SHA` 換成已核對的 40 位 Git 提交編號，在 Orca 終端機執行下列指令。
+社群市集只做自動檢查，Orca 官方沒有人工審查過這個外掛。
+
+如果要改從 GitHub 安裝並鎖定版本，請把 `FULL_SHA` 換成已核對的 40 位 Git 提交編號，在 Orca 終端機執行下列指令。
 
 ```sh
 orca plugin install 'jaylooloomi/orca-cloud-tasks@FULL_SHA'
@@ -123,7 +154,7 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 | `cloud_inbox` | 傳 `{}` 列出待交付清單，再傳交付 `id` 讀取該輪結果與私密收據。 |
 | `cloud_ack` | 在原對話接下結果後，傳交付 `id` 與 `receipt` 確認。可以重複確認。 |
 
-**為什麼我的 Bot 沒看到工具？** Orca 依客戶端與工作區分發工具。Bot 還需要主機 MCP 存取權。有些客戶端不會傳入會話資訊。外掛無法核對範圍時會拒絕請求。保留原有限制即可，仍可手動使用側欄。外掛不會改動 Agent 設定。 有本機命令執行權限的 Bot 也能用下方已驗明的命令。
+**為什麼我的 Bot 沒看到工具？** Orca 依客戶端與工作區分發工具。Bot 還需要主機 MCP 存取權。有些客戶端不會傳入會話資訊。外掛無法核對範圍時會拒絕請求。保留原有限制即可，仍可手動使用側欄。外掛不會改動 Agent 設定。有本機命令執行權限的 Bot 也能用下方已驗明的命令。
 
 [工具參數定義](scripts/mcp-server.mjs) · [外掛清單檔](orca-plugin.json) · [本機 Agent 選用技能](skills/orca-cloud-tasks/SKILL.md) · [客戶端相容性](docs/AGENT-DISCOVERY.md)
 
@@ -221,9 +252,13 @@ Agent 的 `agent-v1/private.json` 與 `agent-v1/jobs` 另存原文、結果、�
 
 ## 測試情況
 
-在 Windows 的 Orca 1.4.322 中，[版本 0a63e48](https://github.com/jaylooloomi/orca-cloud-tasks/commit/0a63e48ff42a6d6b1a83cf93e85fcf0c82028c90) 已實際接收本機 Agent 草稿，從側欄送出後收到 Codex 回覆。[版本 09f732c 的自動檢查](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51783061196) 在 Windows、macOS 和 Linux 使用模擬工具執行。
+**1.1.0 版**，在 Windows 的 Orca 1.4.322 實測：
 
-[預覽版 2948ae6](https://github.com/jaylooloomi/orca-cloud-tasks/commit/2948ae66300330db0ed87481f3cc02891f07c8df) 從 GitHub 安裝後，獨立 MCP 客戶端列出六項工具，也能查詢啟用中的服務。Windows 實測時，Bot 指令在 Codex 取得題目前就結束，外掛已收回未送出的文字。修正後已用模擬命令列工具通過本機回歸測試。
+- 由 Bot 實際派工到 Codex、Claude 和 Antigravity，再續問 Codex 一次。四輪答案全部取回，外掛重新啟動後也能取得。
+- 換成市集版後，用新程序讀取三家服務已存的結果，各讀兩次，六次都正確。市集版可列出全部 11 項 MCP 工具。
+- [自動檢查](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51829058650)在 Windows、macOS 和 Linux 以模擬工具通過。需要 Orca 的檢查在那裡會略過，另在 Windows 本機執行。
+
+**尚未完整測試：** 各種 Agent 與 Bot 能否自動找到工具、閒置對話的喚醒，以及 Windows 通知是否送達。Antigravity 即使答案正確，也可能顯示「狀態不明」。
 
 各版本實測結果見[驗證紀錄](docs/verification-log.md)與[發版說明](https://github.com/jaylooloomi/orca-cloud-tasks/releases)。原生工具是否會自動出現在聊天裡，取決於客戶端。獨立 MCP 測試不能證明所有 Bot 都能自動發現。
 
