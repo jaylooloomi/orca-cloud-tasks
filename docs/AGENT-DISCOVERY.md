@@ -2,7 +2,14 @@
 
 [English README](../README.md) · [繁體中文](../README.zh-TW.md) · [目前的命令](../README.zh-TW.md#原對話的命令)
 
-**狀態 · 2026-12-25 設計提案。** 現版有側欄及本機 [Agent 命令](../scripts/agent.mjs)。尚未向 Orca 註冊 MCP 伺服器。下列工具名和自動探索流程仍待實作與實機驗證。
+**狀態 · 2026-12-25 開發預覽。** GitHub 安裝版已由獨立 MCP 客戶端列出六項工具，並以 `cloud_capabilities` 查詢三家已啟用的服務。未開放主機 MCP 的 Bot 在原生通道收到零項工具。可執行[本機命令](../scripts/agent.mjs)的 Bot 另有命令列入口。這兩種入口都要核對本人交辦。原生客戶端自動選用與修正版實際派工仍在驗收，見[驗證紀錄](verification-log.md)。
+
+### 實作與部署
+
+- [啟動器](../scripts/pin-mcp.mjs)把入口檔案雜湊固定在 manifest 和選用技能，啟動時只從本機租約取得位置。修改 [MCP 程式](../scripts/mcp-server.mjs)後執行 `node scripts/pin-mcp.mjs` 並檢視兩處差異。不可執行目前專案下的同名檔案。
+- 工具呼叫先核對本機正式安裝、原生會話、隨附 CLI 和目錄內容雜湊。Orca 的 `mcp list` 只列工作區開關數量。若僅開放指定工作區或設有排除項目，這一版無法證明目前工作區獲准，因此拒絕工具呼叫。保留原設定，側欄仍可用。
+- 新對話先試 `cloud_capabilities`。出現 `missing_orca_context` 時，若使用者已允許安裝技能，將同版 [orca-cloud-tasks](../skills/orca-cloud-tasks/SKILL.md) 整個資料夾連同 `scripts` 交給支援的技能安裝器。命令端需繼承真實會話與 Orca CLI。若仍無法驗明，停在側欄操作。不得補造環境變數或代按送出。
+- [官方目錄](https://github.com/stablyai/orca-plugins/blob/f19c8e60f1f5612efd66dc9dcbfbb7507560d09d/orca-catalog.json)與[社群目錄](https://github.com/stablyai/orca-community-plugins/blob/ec2481ef00b9dabdbd7677666109c793fc9c8bab/orca-catalog.json)以每個外掛的 `releases[0].contributes` 按種類去重。此快照中官方 48 個、社群 1,533 個。社群 1,067 個有面板，108 個宣告 MCP，其中 78 個也有面板。這是目錄統計，不代表下載數或可用率。
 
 ## 從使用者角度驗收
 
@@ -54,11 +61,13 @@
 
 ```sh
 npm ci
-node --import tsx --test scripts/dispatch-lab.test.mjs scripts/agent-command.test.mjs
+node --import tsx --test scripts/dispatch-lab.test.mjs scripts/agent-command.test.mjs scripts/mcp-server.test.mjs
 npm run verify
 ```
 
 在 `09f732c` 的隔離副本，Orca 1.4.322 已接受加入單一測試用 stdio 宣告的 manifest，`validate` 與 `inspect` 通過，仍需核准。測試命令不存在，未註冊或啟動伺服器。離線測試共 20 項通過。此結果只支持下一步做安裝版原型。
+
+後續版本在隔離目錄以 MCP TypeScript SDK 1.32.2 成功完成交握、列出六個工具並呼叫 `cloud_capabilities`。缺少 Orca 會話時如預期回傳 `missing_orca_context`。這項測試沒有啟動雲端工作。
 
 每次改版依序檢查下列項目。
 

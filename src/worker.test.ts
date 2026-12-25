@@ -493,7 +493,11 @@ describe('the worker', () => {
       const late = new Promise<never>((_, no) => setTimeout(no, 5000, new Error('no answer within 5 s')))
       assert.equal((await Promise.race([list(worker), late])).tasks[0]!.status, 'running')
       await until(() => checks() > before, 'the check')
-      assert.deepEqual(await Promise.race([send(worker, 'codex', 'meanwhile').then(() => 'sent'), late]), 'sent')
+      const sent = send(worker, 'codex', 'meanwhile')
+      assert.deepEqual(await Promise.race([sent.then(() => 'sent'), late]), 'sent')
+      // The launcher outlives dispatch. Finish its write to the shared fake CLI log
+      // before another test takes a baseline for its no-resend assertion.
+      await reach(worker, await sent, 'done')
     } finally {
       w.set('claude', {})
     }

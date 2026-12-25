@@ -158,6 +158,52 @@ test('competing processes reserve just once, even after a lost response', async 
   assert.equal(readFileSync(join(home, 'calls'), 'utf8'),a)
 })
 
+test('a Codex task survives the exit of the Bot command that started it', async t => {
+  const { home, root } = sandbox(t)
+  const bin = join(home, 'bin')
+  mkdirSync(bin)
+  const prior = process.env.CLOUD_TASKS_CLIS_WITHIN
+  process.env.CLOUD_TASKS_CLIS_WITHIN = bin
+  t.after(() => {
+    if (prior === undefined) delete process.env.CLOUD_TASKS_CLIS_WITHIN
+    else process.env.CLOUD_TASKS_CLIS_WITHIN = prior
+  })
+  // Only our CLI is on PATH and the launcher also checks its real path.
+  const windows = process.platform === 'win32'
+  const fake = join(bin, windows ? 'fake.js' : 'codex')
+  if (windows) writeFileSync(join(bin, 'codex.cmd'), '@node "%~dp0fake.js" %*\r\n')
+  writeFileSync(fake, [
+    '#!' + process.execPath,
+    "if (require('node:fs').readFileSync(0, 'utf8').trim() !== 'job') process.exit(8)",
+    "console.log(JSON.stringify({type:'thread.started',thread_id:'01234567-89ab-4cde'}))",
+    "console.log(JSON.stringify({type:'turn.started'}))",
+    "setTimeout(() => {",
+    "  console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'ANSWER',phase:'final_answer'}}))",
+    "  console.log(JSON.stringify({type:'turn.completed',usage:{}}))",
+    "}, 150)"
+  ].join('\n'), { mode: 0o700 })
+  // The actual caller is a short-lived process. Waiting inside it would mask the Windows failure.
+  const script = [
+    "import './scripts/agent-runtime.mjs'",
+    "const { execute } = await import('./scripts/agent-command.mjs')",
+    'const session = ' + JSON.stringify(session),
+    ownerComment.toString(), fakeOrca.toString(),
+    "const result = await execute('start', {item:7,event:'e2',provider:'codex',key:'a'.repeat(32),prompt:'job'},",
+    "  {home:process.argv[1], session, run:fakeOrca})",
+    'console.log(result.id)'
+  ].join('\n')
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, home], {
+    cwd: fileURLToPath(new URL('../', import.meta.url)), timeout: 15000, windowsHide: true,
+    env: { SystemRoot: process.env.SystemRoot, PATH: bin, CLOUD_TASKS_CLIS_WITHIN: bin }
+  })
+  const id = stdout.trim()
+  const result = await execute('wait', {id, key:'a'.repeat(32), timeoutMs: 7000}, {home, session, run: fakeOrca})
+  assert.equal(result.status, 'done')
+  assert.equal(result.reply, 'ANSWER')
+  const log = readFileSync(join(root, 'jobs', 'runs', id + '-1', 'events.jsonl'), 'utf8')
+  assert.equal(log.trim().split('\n').map(line => JSON.parse(line)).filter(e => e.type === 'spawned').length, 1)
+})
+
 test('real terminal adapters prepare local launchers but the fake port never runs them', async t => {
   const { home, root, host, publish } = sandbox(t)
   const empty = mkdtempSync(join(home, 'isolated-'))
@@ -215,7 +261,7 @@ test('stdin CLI, no ambient Orca or user home, mocked local CLI and no actual te
     '}',
     "import { EventEmitter } from 'node:events'",
     "child.spawn = (exe, args, opts) => {",
-    "  if (exe !== process.execPath || args[1] !== 'detach' || Object.keys(opts.env).some(k => /^ORCA_/i.test(k))) throw Error('bad launch')",
+    "  if (exe !== process.execPath || args[1] !== 'alone' || !opts.detached || Object.keys(opts.env).some(k => /^ORCA_/i.test(k))) throw Error('bad launch')",
     "  const fake = new EventEmitter(); fake.unref = () => {}; queueMicrotask(() => fake.emit('spawn')); return fake",
     "}",
     'syncBuiltinESMExports()'

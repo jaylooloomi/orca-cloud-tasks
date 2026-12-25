@@ -58,11 +58,13 @@ export class CodexProvider implements Provider {
     // No terminal here, but the "node" of a version manager can hand this path to cmd.exe without quotes.
     refuseUnsafe(dir)
     const script = runs.create(dir, { cli: 'codex', args, prompt: 'stdin', cwd: runs.ensureNeutral(), textOnly: task.panel }, prompt)
-    // "detach": the launcher goes on in a process of its own, because Orca may stop this worker at any
-    // time and Windows kills a child together with its parent (measured). It opens its files itself: a
-    // detached Codex with handed-over files printed nothing (measured). It starts in its own folder,
-    // never in a project.
-    const child = spawn(this.options.node ?? 'node', [script, 'detach'], { cwd: dir, env, stdio: 'ignore', windowsHide: true })
+    // The Agent command knows its Node executable. Detach the launcher in the first spawn:
+    // on Windows the command can exit and take a non-detached helper with it before it runs.
+    // The desktop worker still needs the helper to resolve Node through version managers.
+    const direct = this.options.node === process.execPath
+    const child = spawn(this.options.node ?? 'node', [script, direct ? 'alone' : 'detach'], {
+      cwd: dir, env, stdio: 'ignore', windowsHide: true, detached: direct
+    })
     await new Promise<void>((resolve, reject) => {
       child.once('spawn', resolve)
       child.once('error', (err: NodeJS.ErrnoException) =>

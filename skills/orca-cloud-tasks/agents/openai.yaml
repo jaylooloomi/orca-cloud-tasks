@@ -1,0 +1,4 @@
+interface:
+  display_name: "Orca Cloud Tasks"
+  short_description: "Draft and track cloud tasks inside Orca"
+  default_prompt: "Use $orca-cloud-tasks to check which cloud agents are available in this local Orca session."

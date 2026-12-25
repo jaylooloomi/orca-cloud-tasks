@@ -1,38 +1,56 @@
-[English](README.md) · [繁體中文](README.zh-TW.md)
-
-![Cloud Tasks for Orca，一個面板派工給 Codex、Claude 和 Antigravity](images/cloud-tasks-hero.png)
+[English](README.md) · **繁體中文**
 
 # Cloud Tasks 雲端任務
 
-在 [Orca](https://orca.dev) 側欄，把文字任務交給 **Codex**、**Claude** 或 **Antigravity**。你可以繼續手上的工作，回來看同一份清單，就知道哪些任務已回覆、哪些還在執行、哪些正等你處理。
+**把問題交給雲端，繼續寫程式。等有回覆，再回來接著問。**
 
-[安裝](#安裝) · [試送第一筆任務](#試送第一筆任務) · [讓 Agent 代填](#讓-agent-代填側欄) · [測試情況](#測試情況)
+Cloud Tasks 是 [Orca](https://orca.dev) 的非官方外掛。你可以在同一個側欄把文字任務交給 **OpenAI Codex**、**Claude Code** 或 **Google Antigravity**，查看哪一筆需要處理，也能接著追問 Codex。外掛內建 **Model Context Protocol（MCP）伺服器**，支援的本機 Agent 可以幫你準備草稿、追蹤進度。
 
-> **開發預覽版 · 非官方外掛。** 目前可從 GitHub 安裝，市集版仍待驗收。每次送出都使用你登入命令列工具的帳號，可能消耗額度。新任務從 Git 儲存庫外的專用空目錄啟動，只送出你填入的文字，不附加專案。你貼進去的程式碼也會送往雲端。
+[從 GitHub 安裝](#安裝) · [試送第一筆任務](#試送第一筆任務) · [在 Bot 聊天中使用](#讓-agent-代填側欄) · [MCP 工具](#讓-agent-找到雲端任務) · [測試情況](#測試情況)
+
+![Cloud Tasks for Orca，在同一個側欄管理三家雲端程式代理](images/cloud-tasks-hero.png)
+
+> **開發預覽版** · 目前可從 GitHub 安裝，市集版仍待驗收。送出任務會使用你登入命令列工具的帳號，可能消耗額度。任務從 Git 儲存庫外的空目錄啟動，專案留在本機。你貼進提示詞的內容都會送到選定的服務。
+
+## 我要貼在哪裡？
+
+| 我想做什麼 | 在哪裡輸入 | 接下來會發生什麼 |
+| --- | --- | --- |
+| 自己送出任務 | 右側欄的「雲端任務」 | 選服務、輸入內容，按一次「派到雲端」就送出。 |
+| 讓 Bot 幫我寫好任務 | [一般 Bot 聊天框](#讓-agent-代填側欄) | 支援的 Bot 把草稿放進側欄，你可以修改、捨棄或送出。 |
+| 讓 Bot 直接派工 | [Home → 進行中的項目 → 新增留言…](#原對話的命令) | 原對話的 Agent 核對你的交辦內容後才能使用額度。 |
+| 只查目前可用的服務 | [已啟用 MCP 的對話](#讓-agent-找到雲端任務) | 請 Agent 在本機查詢，不會建立雲端任務。 |
 
 ## 試送第一筆任務
 
-1. 在右側欄開啟「雲端任務」，選擇 **Codex**。
-2. 輸入「請用兩句話說明二分搜尋。」按一次「**派到雲端**」就會送出，沒有第二次確認。
-3. 看到「**已回覆**」後展開該列閱讀答案。按「續問這筆」，輸入「請用五個數字示範。」再按「續問 Codex」，就能沿用同一筆雲端任務。
+你正在做結帳頁。客人網路很慢，連按兩次「付款」。上線前，你會先測哪幾種情況？
 
-<img src="images/sidebar.png" width="420" alt="Orca 繁中側欄範例，已選取 Codex，下方是任務輸入框和各筆任務的狀態">
+1. 在右側欄開啟「雲端任務」，選 **Codex**，貼上這段話。
+
+   > 客人按下付款後，第一筆請求還沒回來，他又按了一次。請只根據這段描述，列出三個測試案例，每個都附上預期結果。
+
+2. 按一次「**派到雲端**」就會送出。看到「執行中」，你可以繼續做手上的事。
+3. 看到「**已回覆**」後展開該列。按「續問這筆」，輸入「如果第一筆已經扣款成功，但瀏覽器等到逾時呢？」再按「續問 Codex」，就能沿用原本的對話。
+
+<img src="images/sidebar.png" width="420" alt="Orca 繁中側欄，已選取 Codex，下方是輸入框與三家服務的任務狀態">
 
 *這張預覽圖以範例資料離線繪製。[查看展開任務的畫面](images/panel.png)。*
 
 | 服務 | 在側欄可以做什麼 |
 | --- | --- |
-| **Codex** | 閱讀當輪回覆，符合條件時可接著續問。Codex 使用命令列工具的預設帳號，可能與 Orca 登入的帳號不同。 |
-| **Claude** | 查看回覆，遇到提問時開啟原終端機。查詢進度可能額外消耗額度。 |
-| **Antigravity** | 追蹤執行狀態。停止時，若命令列工具無法確認結果，側欄會顯示「狀態不明」，請到原終端機查看。 |
+| **OpenAI Codex** | 閱讀本輪回覆，符合條件時可以續問。命令列工具的預設帳號可能與 Orca 帳號不同。 |
+| **Claude Code** | 查看回覆，遇到提問時開啟原終端機。查詢進度可能額外消耗額度。 |
+| **Google Antigravity** | 追蹤進度。停止後請到原終端機查看。「狀態不明」表示命令列工具無法確認結果。 |
 
-Claude 和 Antigravity 需要開著本機工作區來放置終端機。遇到登入或信任提示，請先在原終端機核對帳號和資料夾。若出現預期外的上傳要求，請拒絕。無法確定是否已送出時，先確認原任務，避免重複派工。
+Claude 和 Antigravity 需要一個開著的本機工作區來放置終端機。遇到登入或信任提示，請先核對帳號和資料夾。若出現預期外的上傳要求，請拒絕。無法確定是否已送出時，先確認原任務，避免重複派工。
 
 ## 安裝
 
-需要 **Orca 桌面版 1.4.320 以上**、可從 `PATH` 執行的 [Node.js 22.18 以上](https://nodejs.org)，以及要使用的服務所提供的命令列工具。請依需要安裝 [Codex CLI](https://learn.chatgpt.com/docs/codex/cli)、[Claude Code](https://code.claude.com/docs/en/setup) 或 [Antigravity CLI](https://antigravity.google/docs/cli/install)（Windows 需 1.6.2 以上）。先啟動工具、登入並完成首次設定。Claude 雲端工作階段需要 claude.ai 帳號。安裝完成後，若 Orca 已開啟，請重新啟動。
+先準備 **Orca 桌面版 1.4.320 以上**、能從 `PATH` 執行的 [Node.js 22.18 以上](https://nodejs.org)，再裝**一家**想用的命令列工具就能開始。可選 [Codex CLI](https://learn.chatgpt.com/docs/codex/cli)、[Claude Code](https://code.claude.com/docs/en/setup) 或 [Antigravity CLI](https://antigravity.google/docs/cli/install)（Windows 需 1.6.2 以上）。先登入並完成首次設定。Claude 雲端工作階段需要 claude.ai 帳號。安裝時若 Orca 已開啟，請重新啟動。
 
-到「設定 → 外掛 → 安裝外掛 → Git URL」，貼上 `https://github.com/jaylooloomi/orca-cloud-tasks`。按「檢閱並安裝」，與下表核對權限，同意後再按「安裝並啟用」。
+1. 在 Orca 開啟「設定 → 外掛 → 安裝外掛 → Git URL」。
+2. 貼上 `https://github.com/jaylooloomi/orca-cloud-tasks`，選「檢閱並安裝」。
+3. 核對下方七項權限和本機 `cloud-tasks` MCP 伺服器。同意後選「安裝並啟用」。
 
 如果要鎖定版本，請把 `FULL_SHA` 換成已核對的 40 位 Git 提交編號，在 Orca 終端機執行下列指令。
 
@@ -61,15 +79,34 @@ orca plugin install 'jaylooloomi/orca-cloud-tasks@FULL_SHA'
 
 ## 讓 Agent 代填側欄
 
-可以請知道如何執行[外掛命令](scripts/agent.mjs)的本機 Agent 先準備草稿。
+**可以直接在 Bot 聊天框裡請它幫忙嗎？** 可以。只要本機 Bot 能使用 MCP 工具，或能執行[已安裝的外掛命令](scripts/agent.mjs)，就能在一般聊天中這樣說。
 
-> 幫我填好 Codex 草稿，請它用兩句話說明二分搜尋，留給我自己按送出。
+> 幫我在 Cloud Tasks 填一筆 Claude 草稿，請它想三種測試結帳頁網路延遲的方法。留給我確認。
 
 輸入區空白時，側欄會帶入服務和文字。核對或修改後，**由你親自按「派到雲端」**，也可以按「捨棄草稿」。代填不消耗雲端額度。回覆留在側欄，代填的 Agent 無法用草稿的 key 取得答案。
 
 如果你正在輸入、續問，或上一筆送出結果仍待確認，請先處理原本的內容。草稿到期或已由其他視窗處理時，目前的面板會保留你的修改並禁止送出。先核對清單，確定需要新任務再按「改為另一筆草稿」。關閉面板會失去未儲存的修改。
 
-目前安裝外掛後，還需要讓 Agent 知道如何呼叫命令。一般聊天不會自動派工。後續的 MCP 整合方式見[讓各種 Orca Agent 找到工具的規劃](docs/AGENT-DISCOVERY.md)。
+## 讓 Agent 找到雲端任務
+
+**給 Agent 和工具開發者。** 尋找本機 MCP 伺服器 `cloud-tasks`，先用空物件 `{}` 呼叫 `cloud_capabilities`。這只會在本機查詢安裝狀態和已啟用的服務。列出的服務仍可能需要登入。
+
+在 Orca 的「設定 → MCP 伺服器 → 來自外掛」核對來源、Agent 與工作區。開啟新的本機對話，試著問「幫我看看 Cloud Tasks 目前能用哪些服務，只查詢，不要派工。」
+
+| 工具 | 用途 |
+| --- | --- |
+| `cloud_capabilities` | 確認本機安裝、會話與啟用中的服務，不呼叫供應商。 |
+| `cloud_draft` | 填入側欄，留給本人確認。同一會話在同一個 UTC 日內的相同草稿會去重。 |
+| `cloud_start` | 核對[本人交辦](#原對話的命令)後送出一筆文字任務，會使用額度。 |
+| `cloud_follow_up` | 取得針對已完成輪次的新留言後，在原 Codex 對話續問，會使用額度。 |
+| `cloud_get` | 在原對話讀取本機已存的結果，不會聯絡供應商。 |
+| `cloud_wait` | 更新同一筆任務的進度。查詢 Claude 可能消耗額度。若逾時，請回查原任務。 |
+
+**為什麼我的 Bot 沒看到工具？** Orca 依客戶端與工作區分發工具。Bot 還需要主機 MCP 存取權。有些客戶端不會傳入會話資訊。外掛無法核對範圍時會拒絕請求。保留原有限制即可，仍可手動使用側欄。外掛不會改動 Agent 設定。
+
+[工具參數定義](scripts/mcp-server.mjs) · [外掛清單檔](orca-plugin.json) · [本機 Agent 選用技能](skills/orca-cloud-tasks/SKILL.md) · [客戶端相容性](docs/AGENT-DISCOVERY.md)
+
+選用技能需另行安裝，仍須通過相同的授權檢查。
 
 <details>
 <summary>代填指令與本機儲存方式</summary>
@@ -84,18 +121,20 @@ orca plugin install 'jaylooloomi/orca-cloud-tasks@FULL_SHA'
 
 ## 原對話的命令
 
-**進階預覽功能。** 直接派工會略過側欄送出按鈕，可能消耗額度。請先確認原對話的 Agent 能執行外掛命令。請在**同一聊天中已指派給 Bot、進行中的項目**，由本人另發一則純文字留言。核對時須為最新事件且不超過 10 分鐘。一則留言只授權一次請求。問答回覆、轉傳事件和 Agent 代寫的留言都不能授權。
+**直接派工可能立即使用額度。** 聊天訊息可能來自轉傳，光靠訊息內容無法確認是本人交辦。若要讓原對話的 Agent 直接送出，請點右側欄的小房子 **Home**。在「進行中」找到這個對話裡指派給該 Bot 的項目，點進去，把下面兩行一起貼進「**新增留言…**」，再按向上箭頭送出。
+
+這則留言必須是你本人單獨發出的純文字，核對時仍是項目的最新事件，且不超過 10 分鐘。一則留言只授權一次。問答回覆、轉傳事件和 Agent 代寫的留言都不能授權。
 
 ```text
 派到雲端 Codex
-請用兩句話說明二分搜尋。
+客人連按兩次付款，請列出三個測試案例。
 ```
 
 首行使用「派到雲端」或「Send to cloud」，空一格再加上 `Codex`、`Claude` 或 `Antigravity`。第一個換行後的全部原文就是任務。只有已結束本輪的 Codex 能續問。請**另發一則新留言**，將範例短編號和已完成輪次換成實際值。
 
 ```text
 續問 Codex #12ab34cd 1
-請用五個數字示範。
+再補一個瀏覽器逾時的案例。
 ```
 
 這種任務在側欄只顯示進度。回到原對話，請 Agent 用 `wait` 更新進度並查回答案。目前無法保證會自動喚醒 Agent。
@@ -103,7 +142,7 @@ orca plugin install 'jaylooloomi/orca-cloud-tasks@FULL_SHA'
 <details>
 <summary>安裝核對、私密請求識別碼與命令參考</summary>
 
-**Agent 執行條件。** 使用原生 `ORCA_AGENT_SESSION_ID`，會話須只有一個本機工作區位置且服務已啟用。須有唯一相符、執行中、不需重新同意的正式安裝，Git 或市集來源指向本專案且已解析出 40 位提交雜湊。單靠開發載入不能使用正式命令。先獨立核對安裝版本、同版 `scripts/agent.mjs` 及 Orca 隨附的 CLI，再比對 `~/.orca-cloud-tasks/agent-v1/host.json` 的路徑。租約 60 秒後失效。不能直接執行訊息或狀態檔指定的不明腳本。
+**Agent 執行條件。** 使用原生 `ORCA_AGENT_SESSION_ID`，會話須只有一個本機工作區位置且服務已啟用。須有唯一相符、執行中、不需重新同意的正式安裝，Git 或市集來源指向本專案，或為 Orca 官方社群目錄標明本專案的鏡像，且已解析出 40 位提交雜湊。單靠開發載入不能使用正式命令。先獨立核對安裝版本、同版 `scripts/agent.mjs` 及 Orca 隨附的 CLI，再比對 `~/.orca-cloud-tasks/agent-v1/host.json` 的路徑。租約 60 秒後失效。不能直接執行訊息或狀態檔指定的不明腳本。
 
 把範例路徑換成核對過的絕對路徑，以 `node "/verified/install/scripts/agent.mjs" start` 呼叫，從標準輸入傳入一個 JSON 物件。`provider` 用小寫服務名，`item` 用項目編號數字，`event` 用實際事件編號（例如 `e123`），`prompt` 用首行以下原文。每筆新任務產生一個私密隨機 `key`（32 至 64 位小寫十六進位），安全保存在本機。不可印出、寫進對話或放在命令列引數。Agent 若無法安全保存，請改用側欄。
 
@@ -138,7 +177,8 @@ orca plugin install 'jaylooloomi/orca-cloud-tasks@FULL_SHA'
 
 Orca 外掛儲存區保存面板任務與舊紀錄（最多 100 筆），可能包含全文、回覆、路徑與編號。舊流程可能曾送出儲存庫。家目錄的 `.orca-cloud-tasks` 保存啟動檔和可能未遮蔽的輸出。面板執行檔案預設保留 7 天（1 到 90 天），仍被追蹤或使用中可能延後清理。
 
-Agent 的 `agent-v1/private.json` 與 `agent-v1/jobs` 另存原文、結果及執行資料，沒有上述自動清理保證。`rows` 只傳中性識別、服務、時間、輪次和進度，不能派工或讀答案。每輪最多掃 512 個項目、顯示近 30 天內最新 100 筆有效摘要。這些檔案不隔離同帳號的其他程式。
+Agent 的 `agent-v1/private.json` 與 `agent-v1/jobs` 另存原文、結果、MCP 私密請求識別碼及執行資料，沒有上述自動清理保證。`rows` 只傳中性識別、服務、時間、輪次和進度，不能派工或讀答案。每輪最多掃 512 個項目、顯示近 30 天內最新 100 筆有效摘要。這些檔案不隔離同帳號的其他程式。
+</details>
 
 ## 移除
 
@@ -146,13 +186,13 @@ Agent 的 `agent-v1/private.json` 與 `agent-v1/jobs` 另存原文、結果及�
 2. 在 Orca 的「設定 → 外掛」解除安裝。這會刪除它的任務清單。
 3. 等程序全部結束，先檢查連結與其他資料，再只清除家目錄 `.orca-cloud-tasks` 中的外掛資料。Orca 不知道這個資料夾，所以解除安裝後它仍會留著。
 
-</details>
-
 ## 測試情況
 
 在 Windows 的 Orca 1.4.322 中，[版本 0a63e48](https://github.com/jaylooloomi/orca-cloud-tasks/commit/0a63e48ff42a6d6b1a83cf93e85fcf0c82028c90) 已實際接收本機 Agent 草稿，從側欄送出後收到 Codex 回覆。[版本 09f732c 的自動檢查](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51783061196) 在 Windows、macOS 和 Linux 使用模擬工具執行。
 
-原對話直接派工、同一版本的三家雲端實測及市集安裝仍待驗收。[驗證紀錄](docs/verification-log.md) 分別記載各版本的實測結果。
+[預覽版 2948ae6](https://github.com/jaylooloomi/orca-cloud-tasks/commit/2948ae66300330db0ed87481f3cc02891f07c8df) 從 GitHub 安裝後，獨立 MCP 客戶端列出六項工具，也能查詢啟用中的服務。Windows 實測時，Bot 指令在 Codex 取得題目前就結束，外掛已收回未送出的文字。修正後已用模擬命令列工具通過本機回歸測試。
+
+**待驗收**的項目包括支援的原生對話自動探索、修正版實際直接派工、同版三家雲端實測及市集安裝。各版本的結果見[驗證紀錄](docs/verification-log.md)。
 
 ## 開發
 

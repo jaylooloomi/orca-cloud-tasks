@@ -17,6 +17,7 @@ import { ClaudeChecks } from '../src/providers/claude-check.ts'
 import { AntigravityProvider } from '../src/providers/antigravity.ts'
 import { cliSource } from '../src/providers/clis.ts'
 import { OrcaTerminals } from './orca-terminals.mjs'
+import { verifiedSource } from './mcp-server.mjs'
 
 const entry = fileURLToPath(new URL('./agent.mjs', import.meta.url))
 const names = { codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity' }
@@ -155,7 +156,7 @@ async function checkInstruction(input, session, run) {
     text.replaceAll('\r\n', '\n') === prefix + '\n' + input.prompt.replaceAll('\r\n', '\n')), 'instruction_mismatch')
 }
 
-async function authorize(root, session, run) {
+async function authorize(root, session, run, tool) {
   requireThat(typeof session === 'string' && /^[a-f0-9-]{36}$/.test(session), 'no_session')
   const shown = await run('agent', 'show', 'orca_session_id:' + session)
   const p = shown.places?.[0]
@@ -166,9 +167,18 @@ async function authorize(root, session, run) {
   const matches = plugins.filter(x => x.pluginKey === 'jaylooloomi.cloud-tasks' && x.isDev !== true)
   requireThat(matches.length === 1 && matches[0].status === 'running' && matches[0].needsReconsent === false, 'plugin_unavailable')
   const source = matches[0].source
-  requireThat(['git', 'marketplace'].includes(source?.kind) &&
-    /^https:\/\/github\.com\/jaylooloomi\/orca-cloud-tasks(?:\.git)?\/?$/i.test(source.url) &&
-    /^[0-9a-f]{40}$/.test(source.resolvedCommit), 'unverified_install')
+  requireThat(verifiedSource(source), 'unverified_install')
+  if (tool) {
+    requireThat(source.contentHash === tool.installHash, 'stale_install')
+    const { servers } = await run('mcp', 'list')
+    const owned = servers.filter(s => s.pluginKey === matches[0].pluginKey)
+    // The CLI reports workspace counts, not the selected workspace IDs.
+    // Do not guess a match when a session may have outlived its scope.
+    const agent = p.agent === 'opencode2' ? 'opencode' : p.agent
+    requireThat(owned.length === 1 && typeof agent === 'string' && agent.length > 0 &&
+      Array.isArray(owned[0].agentsOff) && !owned[0].agentsOff.includes(agent) &&
+      owned[0].enabledForNewWorkspaces === true && owned[0].disabledWorkspaceCount === 0, 'scope_unverified')
+  }
   const host = read(join(root, 'host.json'), 16384)
   const age = Date.now() - host.updatedAt
   requireThat(host.version === 1 && isAbsolute(host.entry) && resolve(host.entry) === entry &&
@@ -182,10 +192,34 @@ const limit = 6 * 1024 * 1024
 async function step(cmd, input, options, root) {
   directory(dirname(root))
   directory(root)
-  const { host, owner, place, session } = await authorize(root, options.session?.replace(/^orca_session_id:/, ''), options.run)
+  const { host, owner, place, session } = await authorize(root, options.session?.replace(/^orca_session_id:/, ''), options.run, options.tool)
+  if (cmd === 'capabilities') return {
+    available: true, providers: Object.keys(names).filter(p => host.enabled[p]),
+    draft: 'Owner reviews and sends in the sidebar. A draft does not spend cloud quota.',
+    direct: 'Requires an exact recent standalone owner comment on an in-progress Bot item in this chat.',
+    cost: 'Sending, following up and checking Claude can use your own quota.'
+  }
   const path = join(root, 'private.json')
   const db = checkFile(path, limit) ? read(path, limit) : { version: 1, kv: { format: 1 }, owners: {}, requests: {} }
   requireThat(db.version === 1 && db.kv.format === 1 && db.owners && db.requests)
+  const grant = hash('owner-comment', input.item, input.event)
+  // Keep private command keys inside the existing locked database. A reconnect
+  // can recover its own receipt, never a CLI task created with an unrelated key.
+  if (options.tool && cmd !== 'draft') {
+    let id = input.id
+    if (cmd === 'start') id = db.requests[db.grants?.[grant]]?.id
+    if (id?.length === 8) {
+      const matches = Object.keys(db.owners).filter(i => i.startsWith(id) && db.owners[i] === owner)
+      requireThat(matches.length === 1, 'not_found')
+      id = matches[0]
+    }
+    if (id) {
+      const key = db.toolKeys?.[id]
+      requireThat(validId(id) && db.owners[id] === owner && validId(key), 'not_found')
+      input = { ...input, id, key }
+      if (cmd === 'start') delete input.id
+    }
+  }
   const slot = new AgentDraftSlot(options.home)
   const draftId = hash('draft', owner, input.key).slice(0, 32)
   if (cmd === 'draft') {
@@ -217,7 +251,6 @@ async function step(cmd, input, options, root) {
   const key = start ? hash('start', input.key) : hash('follow', input.id, input.after)
   const receipt = db.requests[key]
   const access = hash('read', owner, input.key)
-  const grant = hash('owner-comment', input.item, input.event)
   db.keys ??= {}
   db.grants ??= {}
   let id = start ? receipt?.id ?? random() : input.id
@@ -273,10 +306,14 @@ async function step(cmd, input, options, root) {
       const reserved = liveCount(service.list()) + 1
       publishSlots(root, 'agent', reserved)
       try {
-        const current = await authorize(root, options.session.replace(/^orca_session_id:/, ''), options.run)
+        const current = await authorize(root, options.session.replace(/^orca_session_id:/, ''), options.run, options.tool)
         requireThat(current.owner === owner && current.host.enabled[provider] === true, 'disabled')
         requireThat(reserved + slots(root, 'panel') <= current.host.maxLive, 'busy')
         await checkInstruction(input, session, options.run)
+        if (options.tool && start) {
+          db.toolKeys ??= {}
+          db.toolKeys[id] = input.key
+        }
         db.keys[id] = access
         db.grants[grant] = key
         db.owners[id] = owner
@@ -310,6 +347,22 @@ async function step(cmd, input, options, root) {
     } catch { result.feedUnavailable = true }
   }
   return result
+}
+
+export async function executeTool(cmd, input, options) {
+  requireThat(options.tool && /^[a-f0-9]{64}$/.test(options.tool.installHash), 'unverified_install')
+  requireThat(input && typeof input === 'object' && !Array.isArray(input) &&
+    !('key' in input) && !('smoke' in input), 'invalid_input')
+  if (cmd === 'capabilities') {
+    requireThat(!Object.keys(input).length, 'invalid_input')
+    return step(cmd, input, options, directory(join(options.home, '.orca-cloud-tasks', 'agent-v1')))
+  }
+  if (cmd === 'start') requireThat('item' in input && 'event' in input, 'owner_instruction_required')
+  // A duplicate draft within one day cannot resurrect a handled suggestion.
+  const key = cmd === 'draft' ? hash('mcp-draft', input.provider, input.prompt, Math.floor(Date.now() / 86400000)) : random()
+  const result = await execute(cmd, { ...input, key }, options)
+  const { terminal, link, ...visible } = result
+  return visible
 }
 
 export async function execute(cmd, input, options) {

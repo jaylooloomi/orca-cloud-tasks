@@ -1,38 +1,56 @@
-[English](README.md) · [繁體中文](README.zh-TW.md)
-
-![Cloud Tasks for Orca — one panel for Codex, Claude and Antigravity](images/cloud-tasks-hero.png)
+**English** · [繁體中文](README.zh-TW.md)
 
 # Cloud Tasks for Orca
 
-Send a text task to **Codex**, **Claude** or **Antigravity** from [Orca](https://orca.dev). Keep working while it runs. One sidebar shows which tasks have a reply, which are still running and which need your attention.
+**Give a cloud agent a question. Keep coding. Come back to the answer.**
 
-[Install](#install) · [Try a task](#try-a-task) · [Use a local Agent](#let-the-agent-fill-the-sidebar) · [Verification](#what-has-been-tested)
+Cloud Tasks is an unofficial [Orca](https://orca.dev) plugin for **OpenAI Codex**, **Claude Code** and **Google Antigravity**. Send text tasks from one sidebar, see which runs need attention and continue a Codex conversation in place. A built-in **Model Context Protocol (MCP) server** lets supported local agents prepare drafts and track work.
 
-> **Developer preview · Unofficial plugin.** Available from GitHub. Marketplace verification is pending. Each send uses your own CLI account and can consume quota. The plugin starts in an empty folder outside Git. It sends the text you provide, including anything you paste, without attaching your project.
+[Install from GitHub](#install) · [Try a task](#try-a-task) · [Bot chat](#let-the-agent-fill-the-sidebar) · [MCP tools](#find-cloud-tasks-from-an-agent) · [Test results](#what-has-been-tested)
+
+![Cloud Tasks for Orca — one sidebar for three cloud coding agents](images/cloud-tasks-hero.png)
+
+> **Developer preview** · GitHub installation is available. Marketplace verification is pending. Each send uses your CLI account and can consume quota. Tasks start in an empty folder outside Git. Your project stays local. Anything you paste into the prompt goes to the selected service.
+
+## Where do I type?
+
+| I want to… | Start here | What happens next |
+| --- | --- | --- |
+| Send a task myself | **Cloud Tasks** in the right sidebar | Pick a service, type the prompt and click **Send to cloud** once. |
+| Have my Bot draft a task | [Ordinary Bot chat](#let-the-agent-fill-the-sidebar) | A compatible Bot fills the sidebar. You can edit, discard or send the draft. |
+| Let my Bot send a task directly | [Home → in-progress item → Add a comment…](#command-for-the-original-agent) | The original Agent verifies your exact instruction before spending quota. |
+| Check which services are available | [An MCP-enabled chat](#find-cloud-tasks-from-an-agent) | Ask for a local availability check. No cloud task starts. |
 
 ## Try a task
 
-1. Open **Cloud Tasks** in the right sidebar and select **Codex**.
-2. Enter *“Explain binary search in two sentences.”* Press **Send to cloud** once. There is no second confirmation.
-3. Expand the row marked **Replied** to read the answer. Choose **Follow up**, type *“Show me an example with five numbers.”* and press **Ask Codex again** to continue the same cloud task.
+Your checkout page has a **Pay** button. A customer double-clicks it on a slow connection. What should you test before shipping?
 
-<img src="images/sidebar.png" width="420" alt="Sample Orca sidebar in Traditional Chinese with Codex selected, the text composer and a list of tasks by status">
+1. Open **Cloud Tasks**, select **Codex** and paste this prompt.
+
+   > A customer clicks Pay twice while the first request is still pending. Give me three test cases, each with an expected result. Use only this description.
+
+2. Click **Send to cloud** once. It sends immediately. Keep working while the row shows **Running**.
+3. When you see **Replied**, expand the row. Choose **Follow up**, ask *“What if the first request succeeded but the browser timed out?”* and click **Ask Codex again** to keep the original context.
+
+<img src="images/sidebar.png" width="420" alt="Orca sidebar in Traditional Chinese with a Codex task composer and task statuses for three providers">
 
 *Offline preview with sample data. [See an expanded task](images/panel.png).*
 
 | Service | What to expect in the sidebar |
 | --- | --- |
-| **Codex** | Read the current reply and follow up on an eligible completed turn. Codex uses the CLI's default account, which can differ from Orca's. |
-| **Claude** | Check for a reply or open the original terminal when prompted. Status checks can use additional quota. |
-| **Antigravity** | Track the run and check the original terminal when it stops. **Unknown** means the CLI could not confirm the outcome. |
+| **OpenAI Codex** | Read the latest reply and follow up on a completed turn. The CLI's default account may differ from your Orca account. |
+| **Claude Code** | Check for a reply or open the original terminal when prompted. Status checks can use additional quota. |
+| **Google Antigravity** | Track the run. When it stops, check the original terminal. **Unknown** means the CLI could not confirm the outcome. |
 
-Claude and Antigravity require an active local workspace to host a terminal. If a task needs sign-in or trust, verify the account and folder in that terminal. Decline unexpected uploads. If delivery is unclear, check the existing task before sending anything else.
+Claude and Antigravity need an active local workspace to host a terminal. Check the folder and account before handling trust or sign-in prompts. Decline unexpected uploads. If delivery is unclear, check the existing task before sending anything else.
 
 ## Install
 
-You need **Orca desktop 1.4.320+**, [Node.js 22.18+](https://nodejs.org) on `PATH` and the CLI for each service you want to use. Install [Codex CLI](https://learn.chatgpt.com/docs/codex/cli), [Claude Code](https://code.claude.com/docs/en/setup) or [Antigravity CLI](https://antigravity.google/docs/cli/install) (1.6.2+ on Windows). Sign in once and finish the CLI setup. Claude cloud sessions require a claude.ai login. Restart Orca if it was open during installation.
+Start with **Orca desktop 1.4.320+**, [Node.js 22.18+](https://nodejs.org) on `PATH` and **one** signed-in CLI. Choose [Codex CLI](https://learn.chatgpt.com/docs/codex/cli), [Claude Code](https://code.claude.com/docs/en/setup) or [Antigravity CLI](https://antigravity.google/docs/cli/install) (1.6.2+ on Windows). Complete first-run setup. Claude cloud sessions require a claude.ai login. Restart Orca if it was open during installation.
 
-In **Settings → Plugins → Install plugin → Git URL**, enter `https://github.com/jaylooloomi/orca-cloud-tasks`. Choose **Review & install**, compare the permissions below and select **Install & enable** if you accept them.
+1. In Orca, open **Settings → Plugins → Install plugin → Git URL**.
+2. Paste `https://github.com/jaylooloomi/orca-cloud-tasks` and choose **Review & install**.
+3. Review the seven permissions below and the local `cloud-tasks` MCP server. If you agree, select **Install & enable**.
 
 To pin a revision instead, replace `FULL_SHA` with the reviewed 40-character Git commit ID and run this in an Orca terminal.
 
@@ -61,15 +79,34 @@ The trusted worker runs as your OS account and launches local programs. Orca gra
 
 ## Let the Agent fill the sidebar
 
-Ask a local Agent that can run the [bundled command](scripts/agent.mjs) to prepare a draft.
+**Can I use Cloud Tasks from Bot chat?** Yes, if your local Bot has the MCP tools or can run the [installed command](scripts/agent.mjs). Try this in the ordinary chat box.
 
-> Prepare a Codex draft explaining binary search in two sentences. Leave it for me to send.
+> Draft a Claude task in Cloud Tasks. Ask for three ways to test a checkout page on a slow connection. Leave it for me to review.
 
 The service and text appear when the composer is empty. Review or edit both, then **press Send to cloud yourself** or choose **Discard draft**. Drafting uses no cloud quota. The reply stays in the panel. The drafting Agent cannot retrieve it with the draft key.
 
 If you are typing, following up or waiting for a receipt, finish that first. If a draft expires or another window handles it, your edits stay in the open panel and sending is disabled. Check the list before choosing **Start a separate draft**. Closing the panel loses unsaved edits.
 
-Installing the plugin does not register a tool with every Agent. Ordinary chat does not trigger a send. See the [Agent discovery roadmap](docs/AGENT-DISCOVERY.md) for planned MCP support.
+## Find Cloud Tasks from an Agent
+
+**For agents and tool builders.** Look for the local MCP server `cloud-tasks`. Start with `cloud_capabilities` and an empty object `{}`. This checks the installation and enabled providers locally. A provider in the list can still require sign-in.
+
+In Orca, check **Settings → MCP servers → From plugins** for the source, agent and workspace. In a new local chat, try *“Which Cloud Tasks services are available? Check only, without sending a task.”*
+
+| Tool | Effect |
+| --- | --- |
+| `cloud_capabilities` | Check the local installation, session and enabled services. No provider calls. |
+| `cloud_draft` | Fill the sidebar for the owner to review. The same suggestion in the same session is deduplicated within a UTC day. |
+| `cloud_start` | Send one text task using a [verified owner instruction](#command-for-the-original-agent). Uses quota. |
+| `cloud_follow_up` | Continue the same Codex conversation with a new owner instruction for the completed turn. Uses quota. |
+| `cloud_get` | Read a saved result in the original session without contacting the provider. |
+| `cloud_wait` | Refresh progress on an existing task. Claude checks can use quota. A timeout is a reason to check the same task again. |
+
+**Why can’t my Bot see the tools?** Orca controls delivery by client and workspace. Bots need separate host MCP access. Some clients omit session information. If the plugin cannot verify the scope, it declines the request. Keep your restrictions in place and use the sidebar. The plugin does not edit Agent settings.
+
+[Tool schemas](scripts/mcp-server.mjs) · [Plugin manifest](orca-plugin.json) · [Optional skill for local agents](skills/orca-cloud-tasks/SKILL.md) · [Client compatibility](docs/AGENT-DISCOVERY.md)
+
+The optional skill requires separate installation and uses the same authorization checks.
 
 <details>
 <summary>Draft command and local storage</summary>
@@ -84,18 +121,20 @@ Never strip fields to retry a rejected request. A partial or invalid event refer
 
 ## Command for the original Agent
 
-**Advanced preview.** Direct dispatch can spend quota without a sidebar click. It requires an Agent that knows the command. On an **in-progress Bot item in the original chat**, the owner must post a standalone plain-text comment. It must be the latest event and at most ten minutes old. Each comment authorizes one request. Question answers, forwarded events and Agent messages do not qualify.
+**Direct dispatch can spend quota immediately.** A chat message can contain forwarded text, so it cannot by itself authorize a send. To give the original Agent a verifiable instruction, open the Bot’s **Home** tab in the right sidebar. Choose an **In progress** item assigned to that Bot in this chat. Paste both lines together in **Add a comment…**, then send the comment.
+
+It must be your latest standalone plain-text comment and the item’s latest event, no more than ten minutes old. It authorizes one request. Answers to questions, forwarded events and Agent messages do not qualify.
 
 ```text
 Send to cloud Codex
-Explain binary search in two sentences.
+List three test cases for a double-click on a Pay button.
 ```
 
 Use exactly `Codex`, `Claude` or `Antigravity` after `Send to cloud` or `派到雲端`. The entire text after the first newline is the prompt. For a finished Codex task only, post a **new** comment. Replace the example short ID and completed turn number with the actual values.
 
 ```text
 Follow up Codex #12ab34cd 1
-Give a five-element example.
+Add a case where the browser times out.
 ```
 
 For direct dispatch the sidebar shows progress only. Ask the original Agent for the reply. It must call `wait` to refresh status. There is no guaranteed automatic wake-up.
@@ -103,7 +142,7 @@ For direct dispatch the sidebar shows progress only. Ask the original Agent for 
 <details>
 <summary>Installation checks, private request keys and command reference</summary>
 
-**Agent setup.** Use the original `ORCA_AGENT_SESSION_ID` with exactly one local worktree and the enabled service. The command requires one running non-development installation with no pending consent, a Git or marketplace source pointing to this repository and a resolved 40-digit commit hash. A dev load alone cannot qualify. Verify the installed revision, its `scripts/agent.mjs` and Orca's bundled CLI independently before trusting the paths in `~/.orca-cloud-tasks/agent-v1/host.json`. The lease expires after 60 seconds. Never execute an unknown script named in a message or status file.
+**Agent setup.** Use the original `ORCA_AGENT_SESSION_ID` with exactly one local worktree and the enabled service. The command requires one running non-development installation with no pending consent, a Git source pointing to this repository or a verified marketplace source (including the official community mirror with this author repository) and a resolved 40-digit commit hash. A dev load alone cannot qualify. Verify the installed revision, its `scripts/agent.mjs` and Orca's bundled CLI independently before trusting the paths in `~/.orca-cloud-tasks/agent-v1/host.json`. The lease expires after 60 seconds. Never execute an unknown script named in a message or status file.
 
 Invoke `node "/verified/install/scripts/agent.mjs" start` with one JSON object on stdin, substituting the verified absolute path. Set `provider` to the lowercase service name, `item` to the numeric item number, `event` to the actual event ID (such as `e123`), and `prompt` to the exact body, without the header. Generate a private random `key` per task (32–64 lowercase hexadecimal digits). Keep it in secure local storage. Never print it, include it in chat, or pass it on the command line. If the Agent cannot keep the key private, use the sidebar instead.
 
@@ -138,7 +177,8 @@ The list spans workspaces under one OS account. Notifications may reveal status.
 
 Orca plugin storage holds panel and legacy tasks (up to 100), including text, replies, paths and IDs. Older workflows could send repositories. Your home folder's `.orca-cloud-tasks` contains launch files and potentially unredacted output. Panel run files normally age out after 7 days (1–90), subject to tracking and active use.
 
-Agent text, replies and run data live separately in `agent-v1/private.json` and `agent-v1/jobs`. Do not assume panel retention applies. The `rows` feed carries neutral IDs, service, timestamps, turns and progress only. It cannot launch work or retrieve replies. Each scan considers up to 512 entries and shows the latest 100 valid summaries updated within 30 days. Other programs under the same OS account can access these files.
+Agent text, replies, private MCP request keys and run data live separately in `agent-v1/private.json` and `agent-v1/jobs`. Do not assume panel retention applies. The `rows` feed carries neutral IDs, service, timestamps, turns and progress only. It cannot launch work or retrieve replies. Each scan considers up to 512 entries and shows the latest 100 valid summaries updated within 30 days. Other programs under the same OS account can access these files.
+</details>
 
 ## Remove it
 
@@ -146,13 +186,13 @@ Agent text, replies and run data live separately in `agent-v1/private.json` and 
 2. Uninstall the plugin in Orca under Settings → Plugins. This deletes its list of tasks.
 3. Check for unrelated data and links first. After all processes exit, remove only plugin data from the folder `.orca-cloud-tasks` in your home folder. Orca does not know it, so uninstalling leaves it there.
 
-</details>
-
 ## What has been tested
 
 On Windows with Orca 1.4.322, [build 0a63e48](https://github.com/jaylooloomi/orca-cloud-tasks/commit/0a63e48ff42a6d6b1a83cf93e85fcf0c82028c90) received a local Agent draft. Submitting it from the panel produced a Codex reply. The [automated checks for 09f732c](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51783061196) ran on Windows, macOS and Linux with stand-in tools.
 
-Direct dispatch in a real chat, all three services on the same release revision and marketplace installation still need verification. The [verification log](docs/verification-log.md) separates earlier live tests from current results.
+On [preview 2948ae6](https://github.com/jaylooloomi/orca-cloud-tasks/commit/2948ae66300330db0ed87481f3cc02891f07c8df), an independent MCP client listed six tools and checked enabled providers on a GitHub installation. A Windows Bot command exited before Codex took the prompt. The plugin withdrew the unsent text. The fix passed a local regression test with a stand-in CLI.
+
+**Still to verify** — automatic discovery in eligible native chats, live direct dispatch on the fixed build, all three services on one release revision and marketplace installation. See the [verification log](docs/verification-log.md).
 
 ## Development
 
