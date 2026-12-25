@@ -60,7 +60,7 @@ declare module 'orca' {
     /** `warned`: the person has read that the task may keep running. `draft`: they discard a draft, and were asked nothing. */
     'tasks.forget': { input: { id: string; warned?: boolean; draft?: boolean }; output: Answer }
     /** Workspaces on this computer. `hidden` counts the ones on SSH hosts or in WSL. */
-    'workspaces.list': { output: { workspaces: WorkspaceRow[]; focusedId: string | null; hidden: number } }
+    'workspaces.list': { output: { workspaces: WorkspaceRow[]; focusedId: string | null; hidden: number; more: number } }
   }
   interface PluginPanelEvents {
     /** Posted after any task changes, so the panel reads again instead of polling. */

@@ -69,7 +69,7 @@ function question(more = '') {
  * that only a person can answer.
  */
 export async function liveTask(options) {
-  const { provider, clis, base, project, port, say, environment, followUp = false, earlier, profile, version, env, now = Date.now, repository = false } = options
+  const { provider, clis, base, project, port, say, environment, followUp = false, earlier, profile, version, env, now = Date.now, repository = false, first: given } = options
   const { limit = 15 * MINUTE, step = 2 * MINUTE, person = 3 * MINUTE, every = 2000 } = options
   const started = Date.now()
   // A local acceptance harness can pin the same pre-trusted empty directory as
@@ -152,10 +152,11 @@ export async function liveTask(options) {
   let answer = earlier?.answer
   let task = service.get(id)
   if (!earlier) {
-    const first = repo ? repositoryQuestion(project) : question()
-    if (first.text.includes(first.answer)) throw new Error('the task text holds its own answer')
+    // `first`: a text of the owner's own, with no answer to look for; its reply is shown, not checked.
+    const first = given ?? (repo ? repositoryQuestion(project) : question())
+    if (first.answer !== undefined && first.text.includes(first.answer)) throw new Error('the task text holds its own answer')
     ;({ id } = await service.create({
-      provider, prompt: first.text, idempotencyKey: first.answer, workspace,
+      provider, prompt: first.text, idempotencyKey: first.answer ?? randomBytes(8).toString('hex'), workspace,
       ...(repo ? { panel: true, project: repo.preview } : {})
     }))
     await service.confirm(id, { environment })
@@ -172,7 +173,8 @@ export async function liveTask(options) {
     } else {
       task = await until('the first turn', (t) => t.status === 'done')
     }
-    expect(task, first.answer, ...(first.extra ?? []))
+    if (given) say(`reply: ${JSON.stringify(task.lastReply ?? '')}`)
+    else expect(task, first.answer, ...(first.extra ?? []))
     answer = first.answer
     if (provider === 'antigravity' && !had.has('running')) throw new Error('the task was never seen running')
     prove(provider === 'antigravity' ? 'new task: running, stopped, answered' : 'new task')

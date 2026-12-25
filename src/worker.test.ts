@@ -185,10 +185,31 @@ describe('the worker', () => {
     assert.equal((await list(worker)).node, true)
   })
 
+  test('offers no folder, lists the focused workspace first and at most 12 of them', async () => {
+    const before = results['workspace.list']
+    const local = Array.from({ length: 14 }, (_, i) => place('w' + i, project))
+    results['workspace.list'] = {
+      workspaces: [...local, place('here', project), { ...place('dir', project), kind: 'folder' }, place('ssh', '/srv/x', 'ssh:box')],
+      truncated: false
+    }
+    try {
+      const { worker } = await start()
+      const answer = await worker.request('workspaces.list') as { workspaces: { id: string }[]; focusedId: string; hidden: number; more: number }
+      assert.equal(answer.focusedId, 'here')
+      assert.equal(answer.workspaces.length, 12)
+      assert.equal(answer.workspaces[0].id, 'here')
+      assert.equal(answer.workspaces.some((w) => w.id === 'dir' || w.id === 'ssh'), false)
+      assert.equal(answer.more, 3)
+      assert.equal(answer.hidden, 1)
+    } finally {
+      results['workspace.list'] = before
+    }
+  })
+
   test('offers workspaces on this computer only', async () => {
     const { worker } = await start()
     assert.deepEqual(await worker.request('workspaces.list'), {
-      workspaces: [{ id: 'here', name: 'demo / here', detail: project }], focusedId: 'here', hidden: 2
+      workspaces: [{ id: 'here', name: 'demo / here', detail: project }], focusedId: 'here', hidden: 2, more: 0
     })
     for (const workspaceId of ['here', 'ssh', 'wsl', 'nowhere']) {
       assert.deepEqual(await worker.request('tasks.create', { provider: 'codex', prompt: 'x', workspaceId, key: workspaceId }), { ok: false, code: 'not_supported' })
@@ -241,6 +262,18 @@ describe('the worker', () => {
     assert.deepEqual(w.calls('claude')[0]!.args, ['--cloud=--help me'])
     assert.equal((host.callsOf('terminal.create')[0] as { workspaceId: string }).workspaceId, 'here')
     assert.deepEqual(await worker.request('tasks.open', { id }), { ok: true, result: 'focused' })
+  })
+
+  test('a folder workspace still hosts the terminal of a text task', async () => {
+    const before = results['workspace.list']
+    results['workspace.list'] = { workspaces: [{ ...place('here', project), kind: 'folder' }], truncated: false }
+    try {
+      const { worker } = await start()
+      assert.equal((await worker.request('tasks.dispatch', { provider: 'claude', prompt: 'from a folder', key: 'worker-folder-text-send' }) as { ok: boolean }).ok, true)
+      assert.deepEqual((await worker.request('workspaces.list')).workspaces, [])
+    } finally {
+      results['workspace.list'] = before
+    }
   })
 
   test('makes no automatic Claude check while Claude is turned off', async () => {

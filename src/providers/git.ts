@@ -1,6 +1,7 @@
 // Reads what Git says about a folder, without changing anything in it. Git is started only from an absolute
-// folder on PATH, never from the project, and from an empty folder. Programs that the repository's own
-// configuration names are turned off (core.fsmonitor), so opening a project does not run its code.
+// folder on PATH, never from the project, and from an empty folder. Only core.fsmonitor is turned off. A clean
+// filter (filter.<name>.clean) that the repository's local configuration names can still run when `git status`
+// compares files, so reading a project can run that program. This is not prevented.
 import { execFile } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'

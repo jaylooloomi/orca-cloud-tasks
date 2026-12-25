@@ -15,6 +15,7 @@ export interface ProjectShown {
 
 export const projectOpen = atom(false)
 export const projectRepos = atom<WorkspaceRow[]>([])
+export const projectMore = atom(0)
 export const projectShown = atom<ProjectShown | null>(null)
 export const savedIds = atom<PanelState['saved']>({})
 
@@ -55,10 +56,12 @@ export async function openProject(): Promise<void> {
   set(projectShown, null)
   set(projectOpen, true)
   try {
-    const { workspaces } = await plugin.request('workspaces.list')
+    const { workspaces, more } = await plugin.request('workspaces.list')
     set(projectRepos, workspaces)
+    set(projectMore, more)
   } catch {
     set(projectRepos, [])
+    set(projectMore, 0)
   }
 }
 
@@ -106,6 +109,7 @@ export function projectSection(lang: Lang, provider: ProjectService, busy: boole
     <Stack gap="xs">
       <Text muted size="xs">{t('projectPick')}</Text>
       {offers.length === 0 ? <Text tone="warning" size="sm">{t('projectNone')}</Text> : null}
+      {read(projectMore) > 0 ? <Text muted size="xs">{t('projectMore')} ({read(projectMore)})</Text> : null}
       <Box direction="row" align="center" wrap gap="xs">
         {offers.map((offer) => (
           <Button key={offer.key} size="sm" variant={current && sameChoice(current.choice, offer.choice) ? 'solid' : 'outline'} disabled={busy}

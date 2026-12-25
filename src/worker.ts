@@ -366,7 +366,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     const { rows, hidden } = await localWorkspaces(orca)
     const focused = await orca.host.call('workspace.readContext').catch(() => null)
     const focusedId = focused?.workspaceId !== undefined && rows.some((w) => w.id === focused.workspaceId) ? focused.workspaceId : null
-    return { workspaces: rows.map(({ id, name, detail }) => ({ id, name, detail })), focusedId, hidden }
+    // The focused workspace comes first, and no more than `LIST_LIMIT` are listed: `more` counts the rest.
+    // A folder workspace is no Git checkout. It can still host the terminal of a text task, so only this list skips it.
+    const repositories = rows.filter((w) => w.kind !== 'folder')
+    const ordered = repositories.sort((a, b) => Number(b.id === focusedId) - Number(a.id === focusedId))
+    const listed = ordered.slice(0, LIST_LIMIT)
+    return { workspaces: listed.map(({ id, name, detail }) => ({ id, name, detail })), focusedId, hidden, more: repositories.length - listed.length }
   })
   orca.panels.handle('tasks.agentDraft', async input => {
     await ready()
@@ -525,7 +530,10 @@ function idOf(input: { id?: unknown } | undefined): string {
   return input.id
 }
 
-type LocalWorkspace = WorkspaceRow & TaskWorkspace
+type LocalWorkspace = WorkspaceRow & TaskWorkspace & { kind: 'worktree' | 'folder' }
+
+/** Workspaces listed for a project send. */
+const LIST_LIMIT = 12
 
 /** Tasks start on this computer, so workspaces on SSH hosts and inside WSL are left out and counted. */
 async function localWorkspaces(orca: OrcaWorkerApi): Promise<{ rows: LocalWorkspace[]; hidden: number }> {
@@ -536,7 +544,8 @@ async function localWorkspaces(orca: OrcaWorkerApi): Promise<{ rows: LocalWorksp
       id: w.id,
       name: w.project && w.project !== w.name ? `${w.project} / ${w.name}` : w.name,
       detail: w.path,
-      path: w.path
+      path: w.path,
+      kind: w.kind
     })),
     hidden: workspaces.length - local.length
   }
