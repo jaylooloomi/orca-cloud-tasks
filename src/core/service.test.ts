@@ -41,6 +41,24 @@ async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv()) {
 const refusedWith = (code: ServiceErrorCode) => (err: unknown) => err instanceof ServiceError && err.code === code
 
 describe('creating a task', () => {
+  it('does not send a stale sidebar retry after pruning, cleanup and restart', async () => {
+    const kv = memoryKv()
+    const { service, store } = await build({}, kv)
+    const original = { panel: true, provider: 'codex' as const, prompt: 'one task',
+      idempotencyKey: 'panel:retry-after-eviction', workspace: WORKSPACE }
+    const first = await service.create(original)
+    await store.mutate(() => {
+      store.put({ ...first, status: 'done', turns: 1 })
+      for (let i = 0; i < MAX_STORED_TASKS; i++) store.put(record({ id: 'other-' + i, status: 'pending' }))
+    })
+    assert.equal(service.get(first.id), undefined)
+    await store.filesDeleted(first.id)
+    await store.mutate(() => store.remove('other-1'))
+    const next = await build({}, kv)
+    await assert.rejects(next.service.create(original), refusedWith('task_changed'))
+    assert.deepEqual(next.codex.launched, [])
+  })
+
   it('stores a draft and starts nothing', async () => {
     const { service, add, claude } = await build()
     const t = await add('a', 'claude', '  do it  ')

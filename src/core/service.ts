@@ -151,6 +151,7 @@ export class TaskService {
     const idempotencyKey = input.idempotencyKey.slice(0, 80)
     const task = await this.deps.store.mutate(() => {
       if (input.panel) {
+        if (this.deps.store.retiredPanelKey(idempotencyKey)) throw new ServiceError('task_changed')
         const prior = this.list().find(t => t.panel && t.idempotencyKey === idempotencyKey)
         if (prior) {
           if (prior.provider !== input.provider || prior.prompt !== prompt) throw new ServiceError('task_changed')

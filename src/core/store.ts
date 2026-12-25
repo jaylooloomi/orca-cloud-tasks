@@ -13,6 +13,8 @@ export interface KeyValue {
 const PREFIX = 'task.'
 /** Marks a removed task whose record or files on this computer may still be there. */
 const REMOVED = 'removed.'
+// Only the random request key survives eviction. No title, task id or reply is needed.
+const RECEIPT = 'receipt.'
 /** Holds the version of the stored form. That it is there also proves that Orca could read its file. */
 const FORMAT = 'format'
 /** More than this in one panel is over what Orca draws (measured: 100 long ones fit, 150 do not). */
@@ -77,6 +79,8 @@ export async function storedKeys(kv: KeyValue): Promise<string[]> {
 export class TaskStore {
   private tasks = new Map<string, TaskRecord>()
   private gone = new Set<string>()
+  private retired = new Set<string>()
+  private retiring = new Set<string>()
   private readonly touched = new Set<string>()
   private chain: Promise<unknown> = Promise.resolve()
   /** Records left alone on load because they did not match the shape. */
@@ -92,6 +96,7 @@ export class TaskStore {
     const values = await Promise.all(ids.map((id) => this.kv.get(PREFIX + id)))
     if (values.includes(null)) throw new StorageError('a stored task could not be read')
     this.gone = gone
+    this.retired = new Set(keys.filter(k => k.startsWith(RECEIPT)).map(k => k.slice(RECEIPT.length)))
     this.tasks.clear()
     this.droppedOnLoad = 0
     values.forEach((value, i) => {
@@ -114,6 +119,7 @@ export class TaskStore {
     const run = this.chain.then(async () => {
       const before = { tasks: new Map(this.tasks), gone: new Set(this.gone) }
       this.touched.clear()
+      this.retiring.clear()
       try {
         const result = await fn()
         await this.save()
@@ -145,9 +151,16 @@ export class TaskStore {
 
   /** Call only inside mutate(). */
   remove(id: string): void {
+    const task = this.tasks.get(id)
+    if (task?.panel && /^panel:[a-zA-Z0-9_-]{16,64}$/.test(task.idempotencyKey))
+      this.retiring.add(task.idempotencyKey.slice(6))
     if (!this.tasks.delete(id)) return
     this.touched.add(id)
     this.gone.add(id)
+  }
+
+  retiredPanelKey(key: string): boolean {
+    return key.startsWith('panel:') && this.retired.has(key.slice(6))
   }
 
   /** Removed tasks whose files may still be there. */
@@ -169,6 +182,11 @@ export class TaskStore {
 
   private async save(): Promise<void> {
     try {
+      // Commit the rejection first so a crash between writes cannot re-enable a spent key.
+      for (const key of this.retiring) {
+        await this.kv.set(RECEIPT + key, true)
+        this.retired.add(key)
+      }
       for (const id of this.touched) {
         const task = this.tasks.get(id)
         if (task) await this.kv.set(PREFIX + id, plain(task))
