@@ -44,7 +44,7 @@ describe('creating a task', () => {
   it('does not send a stale sidebar retry after pruning, cleanup and restart', async () => {
     const kv = memoryKv()
     const { service, store } = await build({}, kv)
-    const original = { panel: true, provider: 'codex' as const, prompt: 'one task',
+    const original = { panel: true as const, provider: 'codex' as const, prompt: 'one task',
       idempotencyKey: 'panel:retry-after-eviction', workspace: WORKSPACE }
     const first = await service.create(original)
     await store.mutate(() => {
