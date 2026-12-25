@@ -164,7 +164,8 @@ function servicePicker(lang: Lang, provider: ProviderId | null) {
     <Box background="muted" radius="md" paddingY="xs">
       <Toolbar label={provider ? label + ' · ' + SERVICE_NAMES[provider] : label} gap="none">
         {PROVIDERS.map(p => (
-          <Box key={p} grow width={0} minWidth={0} radius="md" background={provider === p ? 'card' : 'none'}>
+          <Box key={p} grow width={0} minWidth={0} minHeight={30} justify="center" radius="md"
+            border={provider === p ? 'accent' : false} background={provider === p ? 'card' : 'none'}>
             <List>
               <ListItem key={'service-' + p} current={provider === p}
                 disabled={read(busy) || !settings?.[p]} onPress={() => {
@@ -177,7 +178,7 @@ function servicePicker(lang: Lang, provider: ProviderId | null) {
                   <Box width={13} height={13} shrink={false} align="center" justify="center">
                     <Image src={`images/providers/${p}.png`} alt="" size="full" fit="contain" />
                   </Box>
-                  <Box width={3} shrink={false} />
+                  <Box width={2} shrink={false} />
                   <Text size="xs" weight="medium" truncate>{SERVICE_NAMES[p]}</Text>
                 </Box>
               </ListItem>
