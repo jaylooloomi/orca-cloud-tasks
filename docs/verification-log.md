@@ -437,3 +437,15 @@ orca plugin shot . --scenario listingFinished --theme dark --width 456 --out .or
 協調者在 `c67cfd6` 使用最小化的 Orca 1.4.320，依上列 `plugin shot --scenario` 指令以深色、寬 456 像素重拍。即使已最小化，擷取結果仍可能是先前的影格。每張都必須目視核對情境、按鈕、時間與隱私，不能只看指令是否成功。
 
 只使用核對過的 `listingDraft-2.png`、`listingProgress-2.png`、`listingFinished-4.png`。取各圖從 TASKS 開始的完整卡片，保持原像素並排，另加標題，輸出 `images/panel.png`（1440 × 900）。成品可見兩個 Check now，Claude 下次檢查顯示 7 分鐘後，Antigravity 顯示 Unknown。文字與按鈕未裁切，未見私人資料。這是範例畫面，不計入實機驗收。
+
+
+## 手動版候選驗收及改版分界（2026-12-24 至 25，Windows）
+
+候選版 1.0.0，`c8b2e5f84dec3f1b00d6f9935ac4e66828c8f4d0`。Orca 1.4.320 起測、1.4.322 收尾。以下證據屬於手動派工版。2026-12-25 暫緩發布，後續 [Agent 派工提案](AGENT-DISPATCH.md) 尚未實作。
+
+- **離線。** `npm run verify:repeat` 三輪各 8 項通過，結束碼均 0，54、55、54 秒。核心 612 與 Orca 676 項測試均未略過，兩組有重疊。[三平台 CI](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51546066406) 首次通過，各略過 4 項需要 Orca 的檢查。Windows、Ubuntu、macOS 分別另略過 0、14、15 個測試。
+- **安裝。** `orca plugin install jaylooloomi/orca-cloud-tasks@c8b2e5f84dec3f1b00d6f9935ac4e66828c8f4d0` 核對權限和當次指紋後安裝。解析版本一致且已啟動。移除後才用 `orca plugin dev load .` 載入同一版。未從社群目錄安裝。
+- **三家。** 用 `orca plugin dev request .` 呼叫 `tasks.create`、`tasks.confirm`、`tasks.get`、`tasks.followUp`、`tasks.open`。在空白非 Git 工作區各送一題，未另跑 smoke。四筆回覆都含 Linux，並逐筆重算驗證碼吻合。Codex 0.179.0 兩輪同編號，續問答對兩題。Claude 2.1.357 等待信任後原程序建好工作階段，自動查詢一次判定本輪結束。Antigravity 1.6.4 從執行中轉狀態不明，重開原對話仍為狀態不明。未將可核對的答案視作 CLI 確認已完成。
+- **介面。** `orca plugin shot` 取得實機深淺色、窄寬、空清單和等待狀態，按狀態列切到正確的終端機。鎖住設定、儲存檔後各自重啟 worker，解鎖恢復原草稿。兩張舊畫面不採計。改為先鎖住空的測試儲存檔再載入，首次擷取回報 invalid_argument，第二次實際顯示「無法載入任務」與「重試」。解鎖後恢復。Windows 通知中心有 5 筆符合合成題目的通知，無法證明有人看見橫幅。
+- **另外測試 Claude 上傳詢問。** 在原已信任的空白目錄內建立無遠端、單一合成檔的 Git 儲存庫。透過同一版的 `tasks.create` 與 `tasks.confirm` 啟動一次，`orca terminal read --screen` 確認上傳選單預選 No。外掛顯示 `needs_input` 並送達 Windows 通知。使用者回報選 No。程序以 1 結束，終端機已退出且可讀輸出為零，`tasks.get` 回報 `unknown / cli_no_session`。一次啟動、無雲端編號、未重送。符合無明確輸出時的保守判定。未取得 CLI 明確拒絕字樣，不能獨立證明未上傳或未建立工作階段。6 項隔離測試均通過，不當作本次實機拒絕證明。
+- **清理與證據。** 使用 `tasks.forget`、`orca plugin dev unload .`，核對原設定和儲存檔雜湊相同。合成專案已從 Orca 移除，原目錄還原空白。只在本機留存驗收資料，包含 `proof.json`、`notification-evidence.json`、`installed-redacted.png`、`wait-redacted.png`、`light-370-redacted.png`、`light-490-redacted.png`、`l3-9adf743f-blocked2.png`、`e918/final.json`。沒有公開使用者畫面或完整編號。

@@ -1,5 +1,7 @@
 # Cloud Tasks for Orca：開發規劃
 
+> **2026-12-25 改版方向**　先看[由 Agent 派工、側欄只看任務和狀態](AGENT-DISPATCH.md)。原手動版暫緩上架。下文保留候選版的技術決策與實測基線，第 2、6、7 節及第 10.1 節的產品範圍以新提案為準。
+
 在 Orca 裡把任務送到 Claude、Codex、Antigravity 的**官方雲端**，並在同一個面板追蹤狀態、取回結果。
 
 - 外掛代號：`cloud-tasks`（安裝後為 `jaylooloomi.cloud-tasks`）；授權 MIT；免費
