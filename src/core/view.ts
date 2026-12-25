@@ -62,13 +62,14 @@ export function taskLabel(value: unknown, prompt: string): string | undefined {
   return label
 }
 
-export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'panel' | 'shortTitle' | 'answeredTurn' | 'status' | 'queued' | 'createdAt' | 'updatedAt' | 'turns'> & { pendingDelivery?: number }
+export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'panel' | 'shortTitle' | 'answeredTurn' | 'status' | 'queued' | 'createdAt' | 'updatedAt' | 'turns'> & { pendingDelivery?: number; followUp?: true }
 
 /** Explicit allowlist for tasks.list. A new detail field must never reach the panel by default. */
 export function rowOf(t: TaskRecord): TaskRow {
   return {
     id: t.id,
     ...(t.panel === true ? { panel: true as const } : {}),
+    ...(canContinue(t) ? { followUp: true as const } : {}),
     provider: t.provider,
     shortTitle: taskLabel(t.shortTitle, t.prompt),
     answeredTurn: typeof t.lastReply === 'string' && /[^\s\p{C}]/u.test(t.lastReply) ? t.replyTurn : undefined,

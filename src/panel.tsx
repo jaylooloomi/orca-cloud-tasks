@@ -45,7 +45,7 @@ async function showDetail(row?: TaskRow) {
 
 function canAsk(row: TaskRow) {
   // Only what the core allows (core/followup.ts): a finished Codex turn, or a stopped Antigravity turn.
-  return row.panel && row.can.followUp && row.turns > 0 && row.answeredTurn === row.turns
+  return row.panel && row.followUp === true && row.turns > 0 && row.answeredTurn === row.turns
 }
 
 function emptyComposer(selected: ProviderId | null = null) {
