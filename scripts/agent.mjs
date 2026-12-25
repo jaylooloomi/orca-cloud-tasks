@@ -1,5 +1,5 @@
 import './agent-runtime.mjs'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { lstatSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 const { execute, Refusal, pump } = await import('./agent-command.mjs')
+const { bareCliCommands, cliShape } = await import('./mcp-server.mjs')
 function launcher() {
   const path = join(homedir(), '.orca-cloud-tasks', 'agent-v1', 'host.json')
   const stat = lstatSync(path)
@@ -14,13 +15,13 @@ function launcher() {
   const host = JSON.parse(readFileSync(path, 'utf8'))
   const entry = fileURLToPath(import.meta.url)
   const command = host.cli
-  const expected = process.platform === 'win32' ? 'orca.exe' : process.platform === 'darwin' ? 'orca' : 'orca-ide'
   if (host.entry !== entry || !Number.isSafeInteger(host.updatedAt) || host.updatedAt > Date.now() ||
-      Date.now() - host.updatedAt > 60000 || typeof command !== 'string' || !isAbsolute(command) ||
-      basename(command) !== expected || basename(dirname(command)) !== 'bin' ||
-      basename(dirname(dirname(command))).toLowerCase() !== 'resources' ||
-      !lstatSync(command).isFile() || (process.env.ORCA_CLI_COMMAND && process.env.ORCA_CLI_COMMAND !== command))
+      Date.now() - host.updatedAt > 60000 || !cliShape(command) || !lstatSync(command).isFile())
     throw new Refusal('orca_unavailable')
+  // A bare name from Orca's launcher means the lease's CLI, as in the MCP server. Any other value must be that path.
+  const value = process.env.ORCA_CLI_COMMAND
+  if (value && !bareCliCommands.includes(value) && value !== command)
+    throw new Refusal(cliShape(value) ? 'cli_lease_mismatch' : 'unexpected_cli_command')
   return command
 }
 async function run(...args) {
