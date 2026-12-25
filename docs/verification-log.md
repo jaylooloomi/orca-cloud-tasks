@@ -552,3 +552,13 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 
 - Windows、Orca 1.4.322、Node 24.13。新跨輪測試在舊實作無法執行背景查詢。初版曾在背景和前景同時查詢時鎖定，也把會話識別碼寫入任務資料庫。現已分離地址，背景遇忙延後。原 100 筆同時展開測試在新分頁只看見 30 筆，改驗四頁 30、30、30、10 筆完整可讀。
 - 4f250db 在隔離目錄以 orca plugin test 重跑面板、Agent 摘要與兩組整合測試，36 項通過。60f26c7 以 node --test scripts/mcp-server.test.mjs 測 13 項通過，包含私庫暫時拒讀、單次通知失敗、原對話未確認、跨輪及停用測試。這些測試使用模擬主機。正式安裝版的完整 SHA、三輪、三平台及雲端驗收結果另見 [1.1.0 發版紀錄](https://github.com/jaylooloomi/orca-cloud-tasks/releases/tag/v1.1.0)。
+
+### 2026-12-26　Antigravity 完成訊號探測（未送出任務）
+
+- Windows、Orca 1.4.322、agy 1.6.4。沒有送出任何任務，沒有使用額度。
+- agy 1.6.4 的程式含 OSC 7501 狀態回報（idle、working、done、blocked、error）。Orca 的程式狀態協定也列出同樣的狀態（`shared/program-status/protocol.js`）。agy 1.6.4 仍寫明 `--remote-agent does not support --print yet`。
+- 以合成序列 `ESC]7501;state=done` 測試：Orca 終端機的 `terminal read`（預設與 `--screen`）都看不到，讀取會去掉跳脫序列。`terminal show`、`terminal list` 沒有程式狀態欄位，`worktree ps` 只為結構化的 Agent 列出程式狀態。外掛只使用 `terminal.create`、`terminal.read`、`terminal.focus`。因此外掛讀不到 done 訊號，這是 Orca 的限制，不是 agy 的限制。
+- 外掛以 `AGY_CLI_OSC7501=off` 啟動 agy，因此 agy 不會送出這個序列。改為 on 會讓 Orca 的查詢回覆在輸入框留下殘字（見前文事實 I），所以不改。
+- 未測：`--remote-agent` 會話在一輪結束時是否送出 done。這需要實際送出一輪，且即使送出，外掛也讀不到。
+- 因此 Antigravity 仍不標示為 done。停下來且已讀到回答時，面板改顯示「已停下來。下方是最後看到的回答；終端機無法確認這一輪是否已完成」，狀態仍為狀態不明（`src/core/agy-answer.ts`、`src/panel.tsx`）。原對話的結果仍只在 done 時傳回，回答不會交給原對話。
+- 驗證：`src/core/agy-answer.test.ts` 5 項；`npm test` 671 項全過；`tsconfig.core.json` 與 `tsconfig.json` 型別檢查通過。`src/panel.test.tsx` 需要 `orca plugin test` 才能執行，本次未執行。面板的實機截圖尚未取得。
