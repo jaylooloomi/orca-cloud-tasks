@@ -1,0 +1,212 @@
+<!doctype html>
+<!-- 雲端任務互動原型。?variant=A、B 或 C。範例只保存在記憶體，沒有外部呼叫。 -->
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雲端任務 · 操作比較</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,#171717);background:var(--background,#fff);font:14px/1.5 var(--font-sans,system-ui),"Microsoft JhengHei",sans-serif}
+button,textarea,select{color:inherit;font:inherit}
+button,select{cursor:pointer}
+button{background:transparent;border:0;padding:0}
+button:disabled{cursor:default}
+button:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--ring,#388fe9);outline-offset:2px}
+.intro,.head,.tools,.line,.actions,.sub{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.intro{justify-content:space-between;font-size:12px;color:var(--muted-foreground,#646464);margin:0 0 8px}
+.intro button{color:var(--foreground,#171717);padding:4px 6px;border-radius:6px}
+.intro button:hover,.switch button:hover{background:var(--accent,#eee);color:var(--accent-foreground,#232323)}
+.mock{color-scheme:dark;padding:16px;background:#171717;color:#f6f6f6;border-radius:var(--radius,10px);--dim:#b4b7bb;--rule:#303133;--brand:#a9ceff}
+.head{justify-content:space-between;margin:0 0 10px;min-height:26px;font-size:15px}
+.head small,.sub{font-size:12px;font-weight:400;color:var(--dim)}
+.mock button:focus-visible,.mock select:focus-visible,.mock textarea:focus-visible{outline:2px solid #91c4ff;outline-offset:-2px}
+.editor{background:#222324;padding:10px;border:1px solid #444647;border-radius:10px;margin-bottom:12px}
+.editor:focus-within{border-color:#96b8e6}
+.editor textarea{padding:2px 3px 5px;display:block;resize:none;border:0;width:100%;font-size:14px;line-height:22px;min-height:30px;max-height:130px;background:none;outline:0!important;overflow:auto}
+textarea::placeholder{color:#b4b7bb;opacity:1}
+.tools{justify-content:space-between;margin-top:4px}
+.mock .btn,.mock select{border-radius:7px;min-height:34px;font-size:13px;padding:6px 10px;border:1px solid #47494a;max-width:100%;background:#262728}
+.mock .btn:hover:not(:disabled),.mock select:hover{background:#363738}
+.mock .primary{background:var(--brand);border-color:transparent;color:#112236;font-weight:650}
+.mock .primary:hover:not(:disabled){background:#c5ddff}
+.mock .primary:disabled{background:#343638;color:#a2a6aa}
+.mock .link{color:var(--brand);padding:5px;font-size:13px}
+.mock .link:hover{text-decoration:underline}
+.mock .meta{font-size:12px;color:var(--dim);margin:0 0 6px}
+.mock .sub{justify-content:space-between;margin-bottom:6px}
+.list{border-top:1px solid var(--rule)}
+.item{border-bottom:1px solid var(--rule)}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto 12px;gap:8px;align-items:center;min-height:48px;width:100%;text-align:left;padding:9px 0}
+.row[aria-expanded=true] .arrow:before{transform:rotate(45deg)}
+.row:hover{background:#222325}
+.arrow{width:12px;height:12px;display:grid;place-content:center;color:#a9afb8;line-height:0;font-size:0}
+.arrow:before{content:"";width:6px;height:6px;display:block;transform:rotate(-45deg);border-right:1.5px solid;border-bottom:1.5px solid}
+.name{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;font-size:14px;font-weight:550}
+.id{color:var(--dim);font-size:11px;font-variant-numeric:tabular-nums;display:block;line-height:17px}
+.status{font-weight:550;font-size:13px;white-space:nowrap}
+.need{color:#ffd068}.run{color:#acccff}.done{color:#86e5ac}.unknown{color:#c0c5cb}.fail{color:#ff928d}
+.detail{color:#e0e2e5;border-left:2px solid #4b5668;padding:1px 0 1px 12px;margin:0 0 12px;font-size:13px;overflow-wrap:anywhere}
+.detail p,.message{margin:0 0 9px}
+.message{font-size:13px;color:var(--brand);overflow-wrap:anywhere}
+.message:empty,.result:empty{display:none}
+.actions{gap:6px}
+.result{white-space:pre-wrap;margin-top:8px;color:#d6e7ff;font-size:13px;overflow-wrap:anywhere;user-select:text}
+.choices{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px}
+.mock .choices [aria-pressed=true]{color:#d6eaff;background:#253449;border-color:#7aa4dc}
+.hint{font-size:13px;color:var(--muted-foreground,#60646b);margin:9px 0 4px;line-height:1.6}
+.switch{position:sticky;bottom:4px;display:flex;align-items:center;justify-content:space-between;margin:10px auto 7px;gap:8px;padding:4px;width:fit-content;max-width:100%;background:var(--popover,#fff);color:var(--popover-foreground,#171717);border:1px solid var(--border,#dadde2);border-radius:25px;box-shadow:0 3px 12px #0002}
+.switch button{display:grid;place-items:center;width:36px;height:34px;font-size:20px;border-radius:20px}
+.switch strong{font-size:13px;text-align:center;min-width:138px}
+@media(max-width:365px){.mock .btn,.mock select{padding:6px 8px}.name{font-size:13px}.tools,.row{gap:5px}.status{font-size:12px}.head{font-size:14px}.id{font-size:11px}}
+</style>
+<main>
+<div class="intro"><span>互動示意 · 只用假資料，不會派工或扣額度</span><button id="reset">還原範例</button></div>
+<section class="mock" aria-label="模擬的 Orca 側欄" id="panel"></section>
+<div class="hint" id="hint"></div>
+<nav class="switch" aria-label="切換操作方式"><button id="prev" aria-label="上一個方案">←</button><strong id="current" aria-live="polite"></strong><button id="next" aria-label="下一個方案">→</button></nav>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const labels=['A　直接輸入','B　清單優先','C　交給原對話'];
+const hints=['選擇服務，輸入任務後按「派到雲端」。也可以點已回覆的 Codex，試試同一筆續問。','平時只看清單。點「＋ 新任務」才開啟輸入頁，點任務可查看細節。','在下方選擇服務、寫下任務，產生一句能帶回原對話的指令。這個版本只準備文字。'];
+const statuses={need:'⚠ 待你確認',run:'◔ 執行中',done:'✓ 已回覆',unknown:'⊖ 狀態不明',fail:'⊗ 失敗'};
+const vendors=['Codex','Claude','Antigravity'];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function initial(){
+ const rows=[
+ {id:'41be9310',p:'Claude',title:'確認檔案存取',s:'need'},
+ {id:'d2859fe3',p:'Codex',title:'檢查購物車流程',s:'run',agent:true},
+ {id:'120ab6de',p:'Codex',title:'整理測試結果',s:'done'},
+ {id:'73c8ff90',p:'Antigravity',title:'Antigravity',s:'unknown',agent:true},
+ {id:'9e53a221',p:'Claude',title:'整理本週變更',s:'fail',draft:'列出本週變更摘要，依功能分類。'}
+ ];
+ return {rows,open:null,compose:false,target:null,drafts:{new:''},p:'',info:'',seq:0,prepared:''}
+}
+let v=['A','B','C'].indexOf(new URLSearchParams(location.search).get('variant'));
+if(v<0)v=0;
+const demos=[initial(),initial(),initial()];
+let state=demos[v];
+let submitting=false;
+const selected=()=>state.rows.find(t=>t.id===state.open);
+const target=()=>state.rows.find(t=>t.id===state.target);
+const key=()=>state.target||'new';
+function vendorPicker(){
+ if(v===1)return '<div class="choices" role="group" aria-label="選擇雲端服務">'+vendors.map(p=>'<button class="btn" data-p="'+p+'" aria-pressed="'+(state.p===p)+'">'+p+'</button>').join('')+'</div>';
+ return '<select id="pick" aria-label="選擇雲端服務"><option value="">選擇服務</option>'+vendors.map(p=>'<option '+(p===state.p?'selected':'')+'>'+p+'</option>').join('')+'</select>';
+}
+function editor(){
+ const t=target(),label=t?'續問 Codex':v===2?'產生指令':'派到雲端';
+ const heading=t?'<div class="sub"><span>續問 Codex #'+esc(t.id)+'</span><button class="link" id="cancel">取消續問</button></div>':'';
+ return heading+(!t&&v===1?vendorPicker():'')+'<div class="editor"><textarea id="draft" maxlength="8000" rows="'+(v===1?4:1)+'" aria-label="'+(t?'續問內容':'新任務內容')+'" placeholder="'+(t?'想接著問什麼？':'想請雲端做什麼？')+'"></textarea><div class="tools">'+(t?'<span class="meta">沿用原任務</span>':v===1?'<span class="meta">只送出輸入的文字</span>':vendorPicker())+'<button id="submit" class="btn primary" disabled>'+label+'</button></div></div>'+(state.prepared?'<div class="detail"><p>選取這段文字，貼到原對話送出。</p><div id="prepared" class="result">'+esc(state.prepared)+'</div><button class="link" data-action="selecttext">選取指令</button></div>':'');
+}
+function detail(t){
+ const side=t.agent||v===2;
+ let content='',action='',caption='';
+ if(side){
+  content={need:'需要你在原對話確認下一步。',run:'工作仍在進行。原對話會保留任務內容。',done:'回覆留在原對話。',unknown:'目前無法判定是否已完成。先查原任務，避免重複派工。',fail:'請回原對話查明失敗原因，避免重複派工。'}[t.s];
+  action='query';caption='顯示查詢句';
+ }else if(t.s==='need'){
+  content='Claude 正在等你決定是否允許讀取檔案。開啟終端機後，由你選擇允許或拒絕。';action='terminal';caption='開啟這筆的終端機';
+ }else if(t.s==='done'){
+  content='本輪回覆　12 項測試通過，另有 1 項因環境不足而跳過。';action='follow';caption='續問這筆';
+ }else if(t.s==='fail'){
+  content='找不到 Claude 命令列工具，已確認任務尚未送出。';action='restore';caption='帶回草稿';
+ }else if(t.s==='run'){content='範例已加入清單。僅模擬狀態，不會在背景執行。'}
+ return '<div class="detail"><p>'+content+'</p>'+(action?'<div class="actions"><button class="btn" data-action="'+action+'">'+caption+'</button></div>':'')+'<div class="result" id="result" role="status"></div></div>';
+}
+function row(t){
+ const active=state.open===t.id;
+ return '<div class="item"><button class="row" data-row="'+t.id+'" id="row-'+t.id+'" aria-expanded="'+active+'"><span><span class="name">'+esc(t.title)+'</span><span class="id">'+(t.p===t.title?'':t.p+' · ')+'#'+t.id+'</span></span><span class="status '+t.s+'">'+statuses[t.s]+'</span><span class="arrow" aria-hidden="true">›</span></button>'+(active?detail(t):'')+'</div>';
+}
+function list(){return '<div class="list">'+state.rows.map(row).join('')+'</div>'}
+function head(extra){return '<div class="head"><strong>雲端任務</strong>'+extra+'</div>'}
+function notice(){return '<div class="message" role="status">'+esc(state.info)+'</div>'}
+function VariantA(){return head('<small>只送文字 · 不傳專案</small>')+editor()+notice()+list()}
+function VariantB(){
+ if(state.compose||selected())return '<div class="head"><button class="link" id="back">‹ 返回清單</button><strong>'+(state.compose?(target()?'續問':'新任務'):'任務詳情')+'</strong></div>'+notice()+(state.compose?editor():row(selected()));
+ return head('<button class="btn" id="new">＋ 新任務</button>')+notice()+list();
+}
+function VariantC(){return head('<small>由原對話派工</small>')+list()+'<div style="height:14px"></div><div class="meta">準備給 Agent 的指令</div>'+editor()+notice()}
+function validate(){
+ const field=$('draft');
+ if(!field)return;
+ field.style.height='auto';field.style.height=Math.min(130,field.scrollHeight)+'px';
+ $('submit').disabled=!(field.value.trim()&&(target()||state.p));
+}
+function display(focus){
+ $('current').textContent=labels[v]+'　'+(v+1)+'/3';
+ $('hint').textContent=hints[v];
+ $('panel').innerHTML=[VariantA,VariantB,VariantC][v]();
+ if($('draft')){
+  $('draft').value=state.drafts[key()]||'';validate();
+  $('draft').oninput=e=>{state.drafts[key()]=e.target.value;discard();validate()};
+  if($('pick'))$('pick').onchange=e=>{state.p=e.target.value;discard();validate()};
+ }
+ if(focus&&$(focus))$(focus).focus({preventScroll:true});
+}
+function discard(){
+ state.info='';
+ if(document.querySelector('.message'))document.querySelector('.message').textContent='';
+ if($('prepared'))$('prepared').parentElement.remove();
+ state.prepared='';
+}
+function close(){
+ const was=state.open;state.open=null;state.compose=false;state.target=null;state.info='';display(was?'row-'+was:'new')
+}
+function submit(){
+ const t=target(),input=(state.drafts[key()]||'').trim();
+ if(!input||(!t&&!state.p)||$('submit').disabled)return;
+ if(v===2){state.prepared='請用雲端 '+state.p+' 完成這個任務，只使用以下文字，不上傳專案。\n'+input;display('submit');return}
+ if(t){
+   if(t.p!=='Codex'||t.s!=='done'||t.agent)return;
+   t.s='run';delete state.drafts[t.id];state.info='已模擬續問 Codex #'+t.id+'，沿用原任務。';
+ }else{
+   const id='demo'+String(++state.seq).padStart(4,'0');
+   state.rows.splice(state.rows.findIndex(r=>r.s!=='need'),0,{id,p:state.p,s:'run',title:'新任務 '+state.seq});
+   state.info='已模擬派給 '+state.p+'，新任務 #'+id+'。';state.drafts.new='';state.p='';
+ }
+ state.compose=false;state.target=null;state.open=null;
+ display();
+}
+$('panel').onclick=e=>{
+ const b=e.target.closest('button');if(!b||b.disabled||!b.isConnected)return;
+ const op=b.dataset.action,t=selected();
+ if(b.id==='submit'){if(submitting)return;submitting=true;setTimeout(()=>{submitting=false},500);return submit()}
+ if(b.id==='new'){state.info='';state.compose=true;display('draft');return}
+ if(b.id==='back')return close();
+ if(b.id==='cancel'){state.target=null;state.compose=false;state.info='';display(v===1?'back':'draft');return}
+ if(b.dataset.p){state.p=b.dataset.p;display('draft');return}
+ if(b.dataset.row){
+  if(state.target){state.info=state.drafts[state.target]?'已保留續問草稿。':'';state.target=null}
+  else state.info='';
+  state.open=state.open===b.dataset.row?null:b.dataset.row;display('row-'+b.dataset.row);return;
+ }
+ if(op==='selecttext'){
+  const range=document.createRange();range.selectNodeContents($('prepared'));const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);return;
+ }
+ if(!t)return;
+ if(op==='terminal')$('result').textContent='操作示意　會定位到 Claude #'+t.id+' 的原終端機，不會替你確認。';
+ if(op==='query')$('result').textContent='回原對話詢問「請只查 '+t.p+' #'+t.id+' 的現有狀態，不要重送。」';
+ if(op==='follow'){state.target=t.id;state.compose=true;state.open=null;state.info='';display('draft')}
+ if(op==='restore'){
+  if((state.drafts.new||'').trim()){state.info='新任務已有草稿。請先保留或清空內容，再帶回這筆。';$('result').textContent=state.info;return}
+  state.target=null;state.compose=true;state.open=null;state.p=t.p;state.drafts.new=t.draft;state.info='已帶回草稿，尚未送出。';display('draft')
+ }
+};
+function cycle(n){
+ v=(v+n+3)%3;state=demos[v];
+ try{const url=new URL(location.href);url.searchParams.set('variant','ABC'[v]);history.replaceState(null,'',url)}catch{}
+ display();
+}
+$('prev').onclick=()=>cycle(-1);$('next').onclick=()=>cycle(1);
+$('reset').onclick=()=>{state=demos[v]=initial();display()};
+document.addEventListener('keydown',e=>{
+ if(e.isComposing||e.defaultPrevented||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey)return;
+ if(e.target.matches('textarea,input,select,[contenteditable]'))return;
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();cycle(e.key==='ArrowRight'?1:-1)}
+ if(e.key==='Escape')close();
+});
+display();
+</script>
+</html>
