@@ -88,6 +88,15 @@
         "placeholder": "Empty: read-only"
       },
       {
+        "key": "claudeEnvironment",
+        "title": "Claude environment id",
+        "description": "Id of a self-hosted Claude environment (ccpool_...) that the sidebar may offer for a project send. Empty: none offered.",
+        "type": "string",
+        "default": "",
+        "maxLength": 160,
+        "placeholder": "Empty: none offered"
+      },
+      {
         "key": "claudeEnabled",
         "title": "Offer Claude",
         "type": "boolean",

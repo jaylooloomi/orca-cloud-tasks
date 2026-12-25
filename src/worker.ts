@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { isSafeCloudId } from './core/codex-jsonl'
+import { environmentProblem, parseChoice, type ProjectChoice, type ProjectPreview } from './core/project'
 import { clampMaxLive, liveCount } from './core/scheduler'
 import { INVALID_ENVIRONMENT, NOT_SENT, ServiceError, TaskService, type ErrorCode, type Options } from './core/service'
 import { Settings, SettingsError, type Values } from './core/settings'
@@ -21,8 +22,10 @@ import { ClaudeProvider } from './providers/claude'
 import { ClaudeChecks } from './providers/claude-check'
 import { cliSource } from './providers/clis'
 import { CodexProvider } from './providers/codex'
+import { readRepo } from './providers/git'
 import { RunFolders } from './providers/runs'
 import { hasNode, type TerminalPort } from './providers/terminal'
+import { confirmedAtLaunch, previewProject, savedIn, type ProjectSource } from './project-send'
 
 const TICK_MS = 5_000
 const CLEAN_UP_MS = 60 * 60_000
@@ -158,6 +161,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     orca.panels.post('tasks.changed', { live: liveCount(service.list()) + activeAgentCount() })
     showCount()
   }
+  /** Where the facts of a project come from. Each check reads them again. */
+  const projectSource = (): ProjectSource => ({
+    saved: async (provider) => savedIn(await personal(true), provider),
+    workspace: async (id) => (await localWorkspaces(orca)).rows.find((w) => w.id === id),
+    read: (path) => readRepo(path, { neutral: runs.ensureNeutral(), env: process.env })
+  })
   const service = new TaskService({
     store,
     beforePanelLaunch: async (task) => {
@@ -171,8 +180,14 @@ export default function activate(orca: OrcaWorkerApi): void {
         feed.setPanelLive(live)
         if (feed.agentLive() + live > optionsOf(values).maxLive) throw new ServiceError('busy')
       }
-      if (stopped || !optionsOf(values).enabled[task.provider] || task.environment ||
-          task.workspace.path !== runs.panelDirectory()) throw new ServiceError('task_changed')
+      if (stopped || !optionsOf(values).enabled[task.provider]) throw new ServiceError('task_changed')
+      if (task.project) {
+        // The facts are checked again: a repository that changed since it was shown is not sent.
+        await confirmedAtLaunch(projectSource(), task)
+        if (task.project.kind === 'environment' && task.workspace.path !== runs.panelDirectory()) throw new ServiceError('task_changed')
+        return
+      }
+      if (task.environment || task.workspace.path !== runs.panelDirectory()) throw new ServiceError('task_changed')
     },
     providers: {
       codex: new CodexProvider({ runs }),
@@ -328,6 +343,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       maxLive: o.maxLive,
       enabled: o.enabled,
       environment: o.environment === INVALID_ENVIRONMENT ? { state: 'invalid' as const } : environment ? { state: 'set' as const, id: environment } : { state: 'none' as const },
+      // Saved environments the sidebar may offer for a project. Only ids that pass the same check as a send.
+      saved: plain({ codex: savedOffer(values, 'codex'), claude: savedOffer(values, 'claude') }),
       autoCheck: checksBySelf(values),
       settingsRead: sure,
       node: hasNode()
@@ -363,6 +380,19 @@ export default function activate(orca: OrcaWorkerApi): void {
     changed()
     return {}
   }))
+  // Reads and checks only. Nothing is stored and nothing is started.
+  orca.panels.handle('tasks.projectPreview', (input) =>
+    answer('project preview', async () => {
+      const choice = parseChoice(input?.choice)
+      const provider = input?.provider
+      if (!choice || typeof provider !== 'string' || !Object.hasOwn(optionsOf({}).enabled, provider)) throw new ServiceError('task_changed')
+      const values = await personal(true)
+      if (!optionsOf(values).enabled[provider as ProviderId]) throw new ServiceError('service_disabled')
+      const checked = await previewProject(projectSource(), provider as ProviderId, choice)
+      if (!checked.ok) throw new ServiceError(checked.code)
+      return { preview: checked.preview }
+    })
+  )
   orca.panels.handle('tasks.receipt', async input => {
     await listed()
     const id = typeof input?.key === 'string' && /^[a-zA-Z0-9_-]{16,64}$/.test(input.key)
@@ -373,19 +403,33 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('tasks.dispatch', (input) =>
     answer('dispatch', async () => {
       if (!input || typeof input.key !== 'string' || !/^[a-zA-Z0-9_-]{16,64}$/.test(input.key) ||
-          Object.keys(input).some(k => !['provider', 'prompt', 'key', 'shareWith'].includes(k))) throw new ServiceError('task_changed')
+          Object.keys(input).some(k => !['provider', 'prompt', 'key', 'shareWith', 'project'].includes(k))) throw new ServiceError('task_changed')
+      // Only what the person pressed with a project: the choice they saw and its digest. Anything else sends none.
+      const sent = input.project === undefined ? undefined : sentProject(input.project)
+      if (input.project !== undefined && !sent) throw new ServiceError('task_changed')
       const key = 'panel:' + input.key
       const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : ''
       const existing = service.list().find(t => t.panel && t.idempotencyKey === key)
-      if (existing && (existing.provider !== input.provider || existing.prompt !== prompt)) throw new ServiceError('task_changed')
+      if (existing && (existing.provider !== input.provider || existing.prompt !== prompt || existing.project?.digest !== sent?.digest)) throw new ServiceError('task_changed')
       if (existing && (existing.status !== 'pending' || existing.queued)) return { id: existing.id }
       const provider = input.provider as ProviderId
       if (!Object.hasOwn(optionsOf({}).enabled, provider)) throw new ServiceError('unknown_service')
       const values = await personal(true)
       if (!optionsOf(values).enabled[provider]) throw new ServiceError('service_disabled')
+      let project: ProjectPreview | undefined
+      let projectWorkspace: TaskWorkspace | undefined
+      if (sent) {
+        // Agent drafts and shared replies never send a project. A project is only ever picked in the sidebar.
+        if (input.key.startsWith('agent-') || input.shareWith !== undefined) throw new ServiceError('task_changed')
+        const checked = await previewProject(projectSource(), provider, sent.choice)
+        if (!checked.ok) throw new ServiceError(checked.code)
+        if (checked.preview.digest !== sent.digest) throw new ServiceError('project_changed')
+        project = checked.preview
+        projectWorkspace = checked.workspace
+      }
       // Only the host of an interactive terminal needs to be a workspace. Its project is never the CLI's cwd.
       let id = 'cloud-tasks-text'
-      if (provider !== 'codex') {
+      if (projectWorkspace === undefined && provider !== 'codex') {
         const { rows } = await localWorkspaces(orca)
         const here = existing?.workspace.id ?? (await orca.host.call('workspace.readContext').catch(() => null))?.workspaceId
         if (!here || !rows.some(w => w.id === here)) throw new ServiceError('no_workspace')
@@ -403,7 +447,9 @@ export default function activate(orca: OrcaWorkerApi): void {
         dispatchingDraft = true
       }
       try {
-        const task = await service.create({ panel: true, provider, prompt, returnRoute, idempotencyKey: key, workspace: { id, name: 'Cloud Tasks', path } })
+        // A repository is the folder that Claude starts in. Everything else starts in the empty folder.
+        const workspace: TaskWorkspace = projectWorkspace ? { id: projectWorkspace.id, name: projectWorkspace.name, path: projectWorkspace.path } : { id, name: 'Cloud Tasks', path }
+        const task = await service.create({ panel: true, provider, prompt, returnRoute, idempotencyKey: key, workspace, ...(project ? { project } : {}) })
         await service.confirm(task.id, { sidebarRetry: true })
         if (draftId) {
           // An accepted task is authoritative even if local cleanup needs a later retry.
@@ -444,6 +490,15 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 }
 
+/** What the panel sends with a project: the choice it showed, and the digest of the facts that it showed. */
+function sentProject(value: unknown): { choice: ProjectChoice; digest: string } | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const v = value as Record<string, unknown>
+  const choice = parseChoice(v.choice)
+  const shape = Object.keys(v).every((k) => k === 'choice' || k === 'digest')
+  return shape && choice && typeof v.digest === 'string' && /^[0-9a-f]{64}$/.test(v.digest) ? { choice, digest: v.digest } : undefined
+}
+
 function optionsOf(s: Values): Options {
   const environment = typeof s.codexEnvironment === 'string' ? s.codexEnvironment.trim() : ''
   return {
@@ -451,6 +506,13 @@ function optionsOf(s: Values): Options {
     enabled: { codex: s.codexEnabled !== false, claude: s.claudeEnabled !== false, antigravity: s.antigravityEnabled !== false },
     environment: environment === '' ? undefined : isSafeCloudId(environment) ? environment : INVALID_ENVIRONMENT
   }
+}
+
+/** The saved environment that the sidebar may offer, or undefined when there is none or it is not a valid id. */
+function savedOffer(values: Values, provider: ProviderId): string | undefined {
+  if (provider !== 'codex' && provider !== 'claude') return undefined
+  const id = savedIn(values, provider)
+  return id !== '' && environmentProblem(provider, id) === undefined ? id : undefined
 }
 
 /** Claude checks without being asked. A service that is turned off uses no quota either. */

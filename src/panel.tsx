@@ -4,6 +4,7 @@ import { displayName, type TaskDetail, type TaskRow } from './core/view'
 import { langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang } from './i18n'
 import type { Answer, PanelState } from './protocol'
 import { historyChanged, refreshHistory, taskHistory } from './history-controls'
+import { closeProject, PROJECT_REFUSALS, projectOpen, projectSection, projectShown, savedIds } from './panel-project'
 
 const tasks = atom<TaskRow[] | null>(null)
 const enabled = atom<PanelState['enabled'] | null>(null)
@@ -88,6 +89,7 @@ async function refresh() {
     const stale = next.unreadable ? (read(tasks) ?? []).filter(t => !ids.has(t.id)).slice(0, next.unreadable) : []
     set(tasks, [...next.tasks, ...stale])
     set(enabled, next.settingsRead ? next.enabled : null)
+    set(savedIds, next.settingsRead ? next.saved : {})
     set(failed, next.unreadable > 0)
     const incoming = next.settingsRead && !next.unreadable ? next.draftId ?? null : null
     set(available, incoming)
@@ -140,6 +142,15 @@ function error(lang: Lang, result: Answer) {
     case 'service_disabled': case 'settings_unread': return ui(lang, 'unavailable')
     case 'task_changed': case 'turn_changed': case 'not_done': return ui(lang, 'changed')
     case 'prompt_size': case 'prompt_characters': case 'prompt_is_session': case 'prompt_is_command': return ui(lang, 'invalid')
+    case 'project_not_supported': return ui(lang, 'projectUnsupported')
+    case 'settings_changed': return ui(lang, 'projectSettings')
+    case 'bad_environment': return ui(lang, 'projectBadEnvironment')
+    case 'not_repository': return ui(lang, 'projectNotRepository')
+    case 'no_commit': return ui(lang, 'projectNoCommit')
+    case 'detached_head': return ui(lang, 'projectDetached')
+    case 'uncommitted_changes': return ui(lang, 'projectUncommitted')
+    case 'git_missing': return ui(lang, 'projectNoGit')
+    case 'project_changed': return ui(lang, 'projectChanged')
     default: return ui(lang, 'uncertain')
   }
 }
@@ -172,6 +183,8 @@ function servicePicker(lang: Lang, provider: ProviderId | null) {
                   if (read(busy) || read(follow) || !read(enabled)?.[p] || p === read(service)) return
                   if (read(suggestion)) set(edited, true)
                   set(service, p)
+                  // A project is picked again for each service and each send. Nothing carries over.
+                  closeProject()
                   set(notice, '')
                 }}>
                 <Box direction="row" gap="none" align="center" justify="center" minWidth={0}>
@@ -204,8 +217,12 @@ function compose(lang: Lang) {
   const locked = read(busy)
   const ready = !!(settings && provider && settings[provider] && !read(failed) && value.trim() &&
     (!source || source === waiting) && !(read(requestKey).startsWith('agent-') && !source && !target))
+  // A project is sent only with the choice that is shown now. While the section is open without a checked choice, nothing is sent.
+  const projectFor = !target && !source && (provider === 'codex' || provider === 'claude') ? provider : null
+  const sending = projectFor && read(projectShown)?.provider === projectFor ? read(projectShown) : null
+  const awaitingProject = !!projectFor && read(projectOpen) && !sending
   const send = () => act(lang, async () => {
-    if (!ready || !provider || target !== read(follow)) return t('changed')
+    if (!ready || !provider || target !== read(follow) || awaitingProject) return t('changed')
     if (target) {
       if (value !== read(replies)[slot]) return t('changed')
       const result = await plugin.request('tasks.followUp', { ...target, text: value })
@@ -214,18 +231,24 @@ function compose(lang: Lang) {
       set(follow, null)
       return t('continued')
     }
-    if (provider !== read(service) || value !== read(draft) || source !== read(suggestion) ||
+    if (provider !== read(service) || value !== read(draft) || source !== read(suggestion) || sending !== read(projectShown) ||
         (source && (source !== read(available) || shareWith !== read(sharing)))) return t('changed')
     const key = read(requestKey) || (source ? 'agent-' + source : globalThis.crypto.randomUUID())
     set(requestKey, key)
-    const result = await plugin.request('tasks.dispatch', { provider, prompt: value, key, ...(shareWith ? { shareWith } : {}) })
+    const result = await plugin.request('tasks.dispatch', {
+      provider, prompt: value, key, ...(shareWith ? { shareWith } : {}),
+      ...(sending ? { project: { choice: sending.choice, digest: sending.preview.digest } } : {})
+    })
     if (!result.ok) {
-      if (['prompt_size', 'prompt_characters', 'prompt_is_session', 'prompt_is_command', 'no_workspace', 'unknown_service', 'service_disabled'].includes(result.code)) set(requestKey, '')
+      if (['prompt_size', 'prompt_characters', 'prompt_is_session', 'prompt_is_command', 'no_workspace', 'unknown_service', 'service_disabled', ...PROJECT_REFUSALS].includes(result.code)) set(requestKey, '')
+      // A refused project is checked again before another send. Nothing was stored.
+      if (PROJECT_REFUSALS.includes(result.code)) set(projectShown, null)
       return error(lang, result)
     }
     clearSuggestion()
     if (source) set(available, null)
     set(requestKey, '')
+    closeProject()
     return t('submitted')
   })
   return (
@@ -282,6 +305,7 @@ function compose(lang: Lang) {
           }
           set(notice, '')
         }} />
+      {projectFor ? projectSection(lang, projectFor, locked, (code) => set(notice, error(lang, { ok: false, code } as Answer))) : null}
       <Box direction="row" gap="sm" align="center" justify="between">
         {target
           ? <Button size="xs" variant="ghost" disabled={locked} onPress={async () => {
@@ -290,8 +314,8 @@ function compose(lang: Lang) {
             }}>{t('cancel')}</Button>
           : <Box grow minWidth={0}><Text muted size="xs">{t('textOnly')}</Text></Box>}
         <Box shrink={false}>
-          <Button size="sm" icon="cloud" variant="solid" tone="accent" disabled={!ready || locked} onPress={send}>
-            {locked ? t('sending') : target ? t('followSend') : t('send')}
+          <Button size="sm" icon="cloud" variant="solid" tone="accent" disabled={!ready || locked || awaitingProject} onPress={send}>
+            {locked ? t('sending') : target ? t('followSend') : sending ? t('projectSendWith') : t('send')}
           </Button>
         </Box>
       </Box>

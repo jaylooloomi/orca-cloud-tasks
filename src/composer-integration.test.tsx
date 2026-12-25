@@ -2,9 +2,10 @@
 import { assert, mockHost, mount, mountWorker, test as run } from 'orca/testing'
 import { mkdirSync, writeFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { SERVICE_NAMES } from './i18n'
 import { limited } from './core/fakes'
+import { findGit } from './providers/git'
 import { FakeTerminals, tempDir, TEST_CLIS, until, world } from './providers/fixtures/kit'
 import * as main from './worker'
 import * as panel from './panel'
@@ -21,7 +22,9 @@ async function fixture(feed = false) {
   Object.assign(process.env, { HOME: home, USERPROFILE: home, CLOUD_TASKS_CLIS_WITHIN: feed ? home : TEST_CLIS.within })
   assert.equal(homedir(), home)
   const w = world()
-  Object.assign(process.env, { PATH: w.env.PATH, FAKE_DIR: w.dir, CLAUDE_CONFIG_DIR: w.env.CLAUDE_CONFIG_DIR })
+  // Git is found after the stand-ins, as on a computer where it is installed; the project check runs it.
+  const git = findGit({ PATH: process.env.PATH ?? '' })
+  Object.assign(process.env, { PATH: [w.env.PATH, ...(git ? [dirname(git)] : [])].join(delimiter), FAKE_DIR: w.dir, CLAUDE_CONFIG_DIR: w.env.CLAUDE_CONFIG_DIR })
   const terminals = new FakeTerminals(w.env)
   const id = '1234abcd'.repeat(4)
   if (feed) {
@@ -150,4 +153,36 @@ test('a completed agent row cannot become a panel follow-up', async () => {
     assert.equal(f.terminals.opened.length, 0)
     assert.deepEqual(f.w.calls(), [])
   } finally { await f.finish() }
+})
+
+test('a project is sent only after the person picks it, and the saved environment is sent with --env', async () => {
+  const f = await fixture()
+  try {
+    await f.view.press({ type: 'ListItem', text: SERVICE_NAMES.codex })
+    assert.equal(f.view.find(button('附上專案送出'))?.disabled, false, f.tree())
+    await f.view.press(button('附上專案送出'))
+    await f.view.press(button('已存的環境: private_env'))
+    await f.view.type(field, 'with the saved environment')
+    await f.view.press(button('附上此項目送出'))
+    await until(() => f.w.calls('codex').length > 0, 'the Codex CLI')
+    const [call] = f.w.calls('codex')
+    assert.equal(call!.args[call!.args.indexOf('--env') + 1], 'private_env', JSON.stringify(call!.args))
+    assert.notEqual(call!.cwd, f.project, 'a project send still starts Codex in the empty folder')
+    assert.equal((await f.list()).length, 1)
+  } finally { f.w.signal('go'); await f.finish() }
+})
+
+test('Claude refuses a folder that is not a Git checkout, and sends nothing while the pick is unchecked', async () => {
+  const f = await fixture()
+  try {
+    await f.view.press({ type: 'ListItem', text: SERVICE_NAMES.claude })
+    await f.view.press(button('附上專案送出'))
+    await f.view.type(field, 'text that must not go anywhere')
+    await f.view.press(button('儲存庫: demo'))
+    await new Promise((r) => setTimeout(r, 1500))
+    assert.ok(f.tree().includes('此資料夾不是 Git 儲存庫的最上層。'), f.tree())
+    assert.ok(f.view.find(button('派到雲端'))?.disabled, 'the text send stays disabled until a checked pick is made')
+    assert.deepEqual(await f.list(), [])
+    assert.deepEqual(f.w.calls(), [])
+  } finally { f.w.signal('go'); await f.finish() }
 })

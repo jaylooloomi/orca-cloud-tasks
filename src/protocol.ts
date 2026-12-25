@@ -3,6 +3,7 @@
 import type { OpenResult } from './core/provider'
 import type { ErrorCode } from './core/service'
 import type { Reason } from './core/state'
+import type { ProjectChoice, ProjectPreview } from './core/project'
 import type { ProviderId } from './core/types'
 import type { TaskDetail, TaskRow } from './core/view'
 import type { AgentDraft } from './agent-draft'
@@ -18,6 +19,8 @@ export interface PanelState {
   enabled: Record<ProviderId, boolean>
   /** Codex environment setting: an id, or why there is none. Without one Codex cannot change files. */
   environment: { state: 'none' | 'invalid' | 'set'; id?: string }
+  /** Saved environments that may be offered for a project send. Undefined when none is saved or it is not a valid id. */
+  saved: { codex?: string; claude?: string }
   autoCheck: boolean
   /** Orca could read the settings. If not, these are the last ones that it read, or the defaults. */
   settingsRead: boolean
@@ -41,7 +44,9 @@ declare module 'orca' {
     'tasks.agentDraft': { input: { id: string }; output: { draft: (Omit<AgentDraft, 'returnRoute'> & { shareWith?: string }) | null } }
     'tasks.discardDraft': { input: { id: string }; output: Answer }
     /** An explicit press in the inline composer. Neither path nor cloud environment comes from the caller. */
-    'tasks.dispatch': { input: { provider: string; prompt: string; key: string; shareWith?: string }; output: Answer<{ id: string }> }
+    'tasks.dispatch': { input: { provider: string; prompt: string; key: string; shareWith?: string; project?: { choice: ProjectChoice; digest: string } }; output: Answer<{ id: string }> }
+    /** Checks what a project send would use and shows it. Stores and starts nothing. */
+    'tasks.projectPreview': { input: { provider: string; choice: ProjectChoice }; output: Answer<{ preview: ProjectPreview }> }
     'tasks.receipt': { input: { key: string }; output: { id: string | null } }
     'tasks.create': { input: { provider: string; prompt: string; workspaceId: string; key: string }; output: Answer<{ id: string }> }
     /** `environment` is the Codex environment that the person saw. */

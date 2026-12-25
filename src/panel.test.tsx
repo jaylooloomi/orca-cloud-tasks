@@ -11,7 +11,7 @@ const test = limited(anyTest)
 const task = (fields: Partial<TaskRecord> = {}) => plain(rowOf(record({ turns: 1, prompt: 'secret command', ...fields })))
 const state = (tasks: TaskRow[], unreadable = 0): PanelState => ({
   tasks, unreadable, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true },
-  environment: { state: 'none' }, autoCheck: true, settingsRead: true, node: true
+  environment: { state: 'none' }, saved: {}, autoCheck: true, settingsRead: true, node: true
 })
 
 let panel: TestPanel | undefined

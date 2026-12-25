@@ -19,7 +19,7 @@ const examples = [
 function scene(tasks: PanelState['tasks'], theme: 'dark' | 'light' = 'dark', unreadable = 0) {
   const state: PanelState = {
     tasks, unreadable, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true },
-    environment: { state: 'none' }, autoCheck: true, settingsRead: true, node: true
+    environment: { state: 'none' }, saved: {}, autoCheck: true, settingsRead: true, node: true
   }
   return { theme, requests: { 'tasks.list': state } }
 }

@@ -16,6 +16,7 @@ export const DEFAULTS: Values = {
   maxLive: 2,
   codexEnabled: true,
   codexEnvironment: '',
+  claudeEnvironment: '',
   claudeEnabled: true,
   claudeAutoCheck: true,
   antigravityEnabled: true,
