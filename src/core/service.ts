@@ -190,7 +190,7 @@ export class TaskService {
    * The person pressed Confirm. Pressing it twice starts the task once. A task over the limit waits
    * in the queue and starts when a slot is free, with what was confirmed: `shown` is what the person saw.
    */
-  async confirm(id: string, shown: { environment?: string } = {}): Promise<TaskRecord> {
+  async confirm(id: string, shown: { environment?: string; sidebarRetry?: boolean } = {}): Promise<TaskRecord> {
     // A second press does not need the settings. "Nothing was sent" would be wrong for it.
     const before = this.require(id)
     if (before.status !== 'pending' || before.queued) return before
@@ -198,6 +198,7 @@ export class TaskService {
     const started = await this.deps.store.mutate(() => {
       let t = this.require(id)
       if (t.status !== 'pending' || t.queued) return undefined
+      if (shown.sidebarRetry && t.queueRevoked) throw new ServiceError('task_changed')
       if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
       if (t.provider === 'codex' && !t.panel) {
         if (options.environment === INVALID_ENVIRONMENT) throw new ServiceError('bad_environment')
@@ -441,22 +442,40 @@ export class TaskService {
     this.changed()
   }
 
-  /** Starts queued tasks while slots are free. */
+  // A failed write rolls the store back. Keep the affected ids until a later write succeeds,
+  // even if the person has already re-enabled the provider by then.
+  private readonly revoked = new Set<string>()
+
+  async revokeQueued(providers: readonly ProviderId[]): Promise<void> {
+    const cleared = await this.deps.store.mutate(() => {
+      const ids: string[] = []
+      for (const t of this.list()) {
+        if (t.status !== 'pending' || !t.queued || !(providers.includes(t.provider) || this.revoked.has(t.id))) continue
+        this.revoked.add(t.id)
+        this.deps.store.put({ ...t, queued: false, ...(t.panel ? { queueRevoked: true as const } : {}), updatedAt: this.now() })
+        ids.push(t.id)
+      }
+      return ids
+    })
+    for (const id of cleared) this.revoked.delete(id)
+    if (cleared.length) this.changed()
+  }
+
+  /** Revocation is independent of capacity and queue order. */
   private async pump(): Promise<void> {
     for (let guard = 0; guard < 50; guard++) {
       if (!this.list().some((t) => t.queued)) return
       const options = await this.deps.options(true)
+      const disabled = PROVIDERS.filter(p => !options.enabled[p])
+      if (disabled.length || this.revoked.size) await this.revokeQueued(disabled)
       const next = await this.deps.store.mutate(() => {
         const q = nextQueued(this.list(), options.maxLive)
-        if (!q) return undefined
-        if (options.enabled[q.provider]) return this.beginTurn(q, { code: 'slot_free' })
-        // The service was turned off while the task waited: back to a draft.
-        this.deps.store.put({ ...q, queued: false, updatedAt: this.now() })
-        return 'skipped' as const
+        if (!q || !options.enabled[q.provider] || this.revoked.has(q.id)) return undefined
+        return this.beginTurn(q, { code: 'slot_free' })
       })
       if (!next) return
       this.changed()
-      if (next !== 'skipped') await this.launch(next, next.prompt)
+      await this.launch(next, next.prompt)
     }
   }
 

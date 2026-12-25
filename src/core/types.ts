@@ -116,6 +116,8 @@ export interface TaskRecord {
   status: TaskStatus
   /** Confirmed by the person but waiting for a free slot. */
   queued: boolean
+  /** This draft can be copied, but its previous sidebar submission has been revoked. */
+  queueRevoked?: true
   /** Dedupes a double press. */
   idempotencyKey: string
   /** Created with the dedicated text-only panel action. Never inferred from a public status file. */

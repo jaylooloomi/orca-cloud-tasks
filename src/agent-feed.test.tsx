@@ -25,6 +25,12 @@ test('an agent reservation occupies a shared slot even before its public status 
     assert.ok(result.ok)
     const t = (await worker.request('tasks.get', { id: result.id })).task
     assert.deepEqual([t?.turns, t?.queued], [0, true])
+    // Switching off must persist immediately, before the five-second scheduling tick.
+    const person = await mount({ default: () => null, setup: () => void settings.set('codexEnabled', false) }, { host })
+    try {
+      await until(() => (host.data().storage['task.' + result.id] as { queued?: boolean })?.queued === false,
+        'revoked while the agent still holds the slot', 3000)
+    } finally { await person.unmount() }
     assert.equal(slots(root, 'panel'), 0)
     assert.equal(host.callsOf('terminal.create').length, 0)
     assert.ok(!existsSync(join(home, '.orca-cloud-tasks', 'runs')))

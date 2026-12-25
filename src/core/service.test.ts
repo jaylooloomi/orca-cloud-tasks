@@ -8,7 +8,7 @@ import { MAX_STORED_TASKS, StorageError, TaskStore, type KeyValue } from './stor
 import { MAX_PROMPT_CHARS, MAX_REPLY_CHARS, type ProviderId, type TaskRecord } from './types'
 import { summaryOf } from './view'
 
-async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv()) {
+async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv(), panelHost = false) {
   const clock = { now: 1_000_000 }
   /** Files on this computer: `locked` ones are in use and cannot be deleted. */
   const files = { deleted: [] as string[], locked: new Set<string>() }
@@ -24,6 +24,7 @@ async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv()) {
   const service = new TaskService({
     store,
     providers,
+    beforePanelLaunch: panelHost ? async () => {} : undefined,
     options: (sure = false) => {
       if (sure && settings.unread) throw new Error('not sure')
       return options
@@ -236,6 +237,41 @@ describe('confirming', () => {
     settings.unread = true
     assert.equal((await service.followUp(first.id, 'more', 1)).turns, 2)
     assert.deepEqual(codex.sent, ['do it', 'more'])
+  })
+
+  it('revokes every disabled panel request with zero panel slots, even across restart', async () => {
+    const kv = memoryKv()
+    const { service, options } = await build({ maxLive: 0 }, kv)
+    const enqueue = async (provider: ProviderId, key: string) => {
+      const task = await service.create({ provider, prompt: key, idempotencyKey: key, workspace: WORKSPACE, panel: true })
+      return service.confirm(task.id)
+    }
+    const kept = await enqueue('claude', 'first')
+    const revoked = [await enqueue('codex', 'one'), await enqueue('codex', 'two')]
+    options.enabled.codex = false
+    await service.tick()
+    const again = await build({ maxLive: 2 }, kv, true)
+    await asAtStart(again.service)
+    assert.deepEqual(again.codex.launched, [])
+    assert.deepEqual(again.claude.launched, [kept.id])
+    for (const t of revoked) assert.equal(again.service.get(t.id)!.queued, false)
+    await assert.rejects(again.service.confirm(revoked[0]!.id, { sidebarRetry: true }), refusedWith('task_changed'))
+    await again.service.confirm(revoked[0]!.id)
+    assert.deepEqual(again.codex.launched, [revoked[0]!.id])
+  })
+
+  it('retries a failed queue revocation even after re-enabling', async () => {
+    const kv = memoryKv()
+    const { service, options, add, codex } = await build({ maxLive: 0 }, kv)
+    const task = await add('waiting', 'codex')
+    await service.confirm(task.id)
+    kv.broken = true
+    await assert.rejects(service.revokeQueued(['codex']), StorageError)
+    kv.broken = false
+    options.maxLive = 1
+    await service.tick()
+    assert.deepEqual(codex.launched, [])
+    assert.equal(service.get(task.id)!.queued, false)
   })
 
   it('puts a queued task back to a draft when its service was turned off', async () => {

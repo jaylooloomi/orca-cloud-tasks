@@ -243,6 +243,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.settings.onDidChange(({ key }) => {
     // Reading can write the mark. To read again for that would never end while the mark does not come back.
     if (!settings.changed(key)) return
+    // The event has only a key. A quick off/on may already read as enabled, so invalidate
+    // the previous queue grant for that provider on either edge, without waiting for a slot.
+    const provider = (['codex', 'claude', 'antigravity'] as const).find(p => key === p + 'Enabled')
+    if (provider) background('revoke queue', loaded().then(() => service.revokeQueued([provider])))
     // Read at once: Orca can be closed before anything else asks, and then the news is forgotten.
     if (feed) background('lease', syncFeed())
     background('settings', loaded().then(() => settings.read()).then(changed))
@@ -303,6 +307,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const { environment } = optionsOf(await personal())
     if (!task) return { task: null }
     const detail = detailOf(task, environment === INVALID_ENVIRONMENT ? undefined : environment)
+    if (task.panel && task.queueRevoked && task.status === 'pending' && !task.queued) detail.canRestore = true
     if (task.panel && task.turns === 1 && task.status === 'failed' && detail.reason &&
         NOT_SENT.has(detail.reason.code)) detail.canRestore = true
     return { task: plain(detail) }
@@ -345,7 +350,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       let path: string
       try { path = runs.panelDirectory() } catch { throw new ServiceError('no_workspace') }
       const task = await service.create({ panel: true, provider, prompt, idempotencyKey: key, workspace: { id, name: 'Cloud Tasks', path } })
-      await service.confirm(task.id)
+      await service.confirm(task.id, { sidebarRetry: true })
       return { id: task.id }
     })
   )
