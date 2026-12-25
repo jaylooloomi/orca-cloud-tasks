@@ -8,6 +8,28 @@ import { tempDir, until } from './providers/fixtures/kit'
 import { record } from './core/fakes'
 import * as main from './worker'
 import * as panel from './panel'
+import { publishSlots, slots } from './capacity'
+
+test('an agent reservation occupies a shared slot even before its public status arrives', async () => {
+  const home = tempDir('capacity-')
+  Object.assign(process.env, { HOME: home, USERPROFILE: home, CLOUD_TASKS_CLIS_WITHIN: home })
+  assert.equal(homedir(), home)
+  const host = mockHost({ settings: { format: 1, maxLive: 1 } })
+  const worker = await mountWorker(main, { host })
+  const root = join(home, '.orca-cloud-tasks', 'agent-v1')
+  try {
+    await worker.request('tasks.list', { locale: 'en' })
+    await until(() => existsSync(join(root, 'host.json')), 'initial publication')
+    publishSlots(root, 'agent', 1)
+    const result = await worker.request('tasks.dispatch', { provider: 'codex', key: 'waiting-for-agent', prompt: 'text' })
+    assert.ok(result.ok)
+    const t = (await worker.request('tasks.get', { id: result.id })).task
+    assert.deepEqual([t?.turns, t?.queued], [0, true])
+    assert.equal(slots(root, 'panel'), 0)
+    assert.equal(host.callsOf('terminal.create').length, 0)
+    assert.ok(!existsSync(join(home, '.orca-cloud-tasks', 'runs')))
+  } finally { await worker.deactivate() }
+})
 
 test('publishes a private lease and reads inert agent rows alongside local tasks', async () => {
   const home = tempDir('isolated-')

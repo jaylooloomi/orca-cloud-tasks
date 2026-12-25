@@ -593,6 +593,8 @@ describe('the inline composer', () => {
     assert.ok(one.ok, JSON.stringify(one))
     assert.deepEqual(two, one)
     const first = await reach(worker, one.id, 'done')
+    assert.deepEqual(await worker.request('tasks.receipt', { key: input.key }), { id: one.id })
+    assert.deepEqual(await worker.request('tasks.receipt', { key: 'different-user-key-1' }), { id: null })
     assert.equal(first.environment, undefined)
     assert.equal(first.panel, true)
     assert.equal((await list(worker)).tasks[0]?.panel, true)

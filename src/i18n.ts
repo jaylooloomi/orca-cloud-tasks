@@ -165,6 +165,9 @@ export function adviceText(lang: Lang, code: ReasonCode, canCheck: boolean): str
 
 const UI = {
   textOnly: ['Text only · no project upload', '只送文字 · 不傳專案'],
+  pendingReceipt: ['Retry uses the previous request. Check the list first.', '重試會沿用上次送出編號，請先核對清單。'],
+  separate: ['Start a separate draft', '改為另一筆草稿'],
+  received: ['Found the previous task', '已查到上次任務'],
   pick: ['Select service', '選擇服務'],
   task: ['New task', '新任務'],
   prompt: ['What should the cloud agent do?', '想請雲端做什麼？'],
@@ -187,6 +190,7 @@ const UI = {
   busy: ['All slots are in use. Try later.', '目前執行中的任務已滿，請稍後再試。'],
   invalid: ['Enter task text without CLI commands or session links.', '請輸入任務文字，避免使用命令或工作階段連結。'],
   agent: ['Return to the original chat for details or a follow-up.', '請回原對話查看內容或續問。'],
+  legacy: ['Earlier version · status only. This task will not be sent again.', '舊版任務只顯示狀態，不會再送出。'],
   query: ['Only check the status of', '請只查這筆的狀態，不要重送'],
   notAgain: ['Do not send it again.', ''],
   refresh: ['Refresh list', '重新讀取清單'],

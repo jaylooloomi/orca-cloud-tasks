@@ -96,7 +96,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       .every(key => !(key in values) || typeof values[key] === 'boolean') &&
       (!('maxLive' in values) || values.maxLive === policy.maxLive)
     const enabled = valid ? policy.enabled : { codex: false, claude: false, antigravity: false }
-    feed.publish({ enabled, maxLive: policy.maxLive, autoCheck: !!valid && checksBySelf(values) })
+    feed.publish({ enabled, maxLive: policy.maxLive, autoCheck: !!valid && checksBySelf(values) }, liveCount(service.list()))
     const rows = feed.rows().filter(row => !service.get(row.id))
     const previous = new Map(external.map(row => [row.id, row]))
     const different = JSON.stringify(rows) !== JSON.stringify(external)
@@ -122,6 +122,10 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   /** The panel reads again, and the status bar follows. */
   const changed = (): void => {
+    if (feed && initialized) {
+      try { feed.setPanelLive(liveCount(service.list())) }
+      catch { orca.log('Cannot synchronize panel capacity') }
+    }
     orca.panels.post('tasks.changed', { live: liveCount(service.list()) + activeAgentCount() })
     showCount()
   }
@@ -133,6 +137,11 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (!rows.some(w => w.id === task.workspace.id)) throw new ServiceError('no_workspace')
       }
       const values = await personal(true)
+      if (feed) {
+        const live = liveCount(service.list())
+        feed.setPanelLive(live)
+        if (feed.agentLive() + live > optionsOf(values).maxLive) throw new ServiceError('busy')
+      }
       if (stopped || !optionsOf(values).enabled[task.provider] || task.environment ||
           task.workspace.path !== runs.panelDirectory()) throw new ServiceError('task_changed')
     },
@@ -141,7 +150,14 @@ export default function activate(orca: OrcaWorkerApi): void {
       claude: new ClaudeProvider({ runs, port, autoCheck: async (sure) => checksBySelf(await personal(sure)), check: claudeChecks.run, log: (line) => orca.log(line) }),
       antigravity: new AntigravityProvider({ runs, port })
     },
-    options: async (sure) => optionsOf(await personal(sure)),
+    options: async (sure) => {
+      const options = optionsOf(await personal(sure))
+      if (feed && sure) {
+        try { options.maxLive = Math.max(0, options.maxLive - feed.agentLive()) }
+        catch { throw new ServiceError('busy') }
+      }
+      return options
+    },
     removeFiles: (id) => runs.removeTask(id),
     changed,
     notify: (task) => {
@@ -297,6 +313,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     const focused = await orca.host.call('workspace.readContext').catch(() => null)
     const focusedId = focused?.workspaceId !== undefined && rows.some((w) => w.id === focused.workspaceId) ? focused.workspaceId : null
     return { workspaces: rows.map(({ id, name, detail }) => ({ id, name, detail })), focusedId, hidden }
+  })
+  orca.panels.handle('tasks.receipt', async input => {
+    await listed()
+    const id = typeof input?.key === 'string' && /^[a-zA-Z0-9_-]{16,64}$/.test(input.key)
+      ? service.list().find(t => t.panel && t.idempotencyKey === 'panel:' + input.key && (t.queued || t.turns > 0))?.id
+      : undefined
+    return { id: id ?? null }
   })
   orca.panels.handle('tasks.dispatch', (input) =>
     answer('dispatch', async () => {

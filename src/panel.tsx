@@ -14,7 +14,8 @@ const detail = atom<TaskDetail | null | undefined>(undefined)
 const service = atom<ProviderId | null>(null)
 // Private drafts live only in this panel, never in named (persisted) atoms.
 const draft = atom('')
-const requestKey = atom('')
+// Persist only an opaque receipt. A reload or edit after a lost response is not a fresh dispatch.
+const requestKey = atom('pending-dispatch-key', '', { persist: 'plugin' })
 const follow = atom<{ id: string; after: number } | null>(null)
 const replies = atom<Record<string, string>>({})
 let revision = 0
@@ -51,6 +52,14 @@ async function refresh() {
     set(tasks, [...next.tasks, ...stale])
     set(enabled, next.settingsRead ? next.enabled : null)
     set(failed, next.unreadable > 0)
+    const key = read(requestKey)
+    if (key && !read(busy) && !next.unreadable) {
+      const receipt = await plugin.request('tasks.receipt', { key })
+      if (request !== revision) return
+      if (key === read(requestKey) && !read(busy) && receipt.id && next.tasks.some(t => t.panel && t.id === receipt.id)) {
+        set(notice, ui(langOf(env.locale), 'received') + ' #' + receipt.id.slice(0, 8))
+      }
+    }
     const target = read(follow)
     if (target && !next.tasks.some(t => t.id === target.id && t.turns === target.after && canAsk(t))) {
       set(follow, null)
@@ -121,7 +130,10 @@ function compose(lang: Lang) {
     const key = read(requestKey) || globalThis.crypto.randomUUID()
     set(requestKey, key)
     const result = await plugin.request('tasks.dispatch', { provider, prompt: value, key })
-    if (!result.ok) return error(lang, result)
+    if (!result.ok) {
+      if (['prompt_size', 'prompt_characters', 'prompt_is_session', 'prompt_is_command', 'no_workspace', 'unknown_service', 'service_disabled'].includes(result.code)) set(requestKey, '')
+      return error(lang, result)
+    }
     set(draft, '')
     set(requestKey, '')
     set(service, null)
@@ -139,7 +151,7 @@ function compose(lang: Lang) {
         onChange={text => {
           if (read(busy) || target !== read(follow)) return
           if (target) set(replies, { ...read(replies), [slot]: text })
-          else { set(draft, text); set(requestKey, '') }
+          else set(draft, text)
           set(notice, '')
         }} />
       <Box direction="row" gap="sm" align="center" justify="between">
@@ -151,7 +163,6 @@ function compose(lang: Lang) {
                 disabled={locked || !settings} onChange={v => {
                   if (!read(busy) && v !== read(service) && PROVIDERS.some(p => p === v)) {
                     set(service, v as ProviderId)
-                    set(requestKey, '')
                     set(notice, '')
                   }
                 }} />
@@ -162,6 +173,15 @@ function compose(lang: Lang) {
           </Button>
         </Box>
       </Box>
+      {!locked && read(requestKey) && !target ? (
+        <Box direction="row" align="center" wrap gap="xs">
+          <Text tone="warning" size="sm">{t('pendingReceipt')}</Text>
+          <Button size="sm" variant="outline" onPress={() => {
+            set(requestKey, '')
+            set(notice, '')
+          }}>{t('separate')}</Button>
+        </Box>
+      ) : null}
       {settings && !PROVIDERS.some(p => settings[p]) ? <Text tone="warning" size="sm">{t('disabled')}</Text> : null}
       {!settings && read(tasks) && !read(failed) ? <Text tone="warning" size="sm">{t('unavailable')}</Text> : null}
       {read(notice) ? <Text size="sm">{read(notice)}</Text> : null}
@@ -181,6 +201,7 @@ function details(row: TaskRow, lang: Lang) {
   const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
   if (!row.panel) {
     const short = row.id.slice(0, 8)
+    if (!/^[a-f0-9]{32}$/.test(row.id)) return <Text muted size="sm">{t('legacy')}</Text>
     const match = (read(tasks) ?? []).filter(r => r.provider === row.provider && r.id.startsWith(short))
     return (
       <Stack gap="xs">
@@ -217,7 +238,7 @@ function details(row: TaskRow, lang: Lang) {
               void showDetail()
             }}>{t('follow')}</Button> : null}
         {d.canRestore ? <Button size="sm" disabled={locked} onPress={() => {
-          if (read(draft).trim() || read(follow)) { set(notice, t('keep')); return }
+          if (read(draft).trim() || read(follow) || read(requestKey)) { set(notice, t('keep')); return }
           set(draft, d.prompt)
           set(service, d.provider)
           set(requestKey, '')

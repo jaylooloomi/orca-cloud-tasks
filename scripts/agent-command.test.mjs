@@ -15,6 +15,7 @@ test('local caller, one launch, current answer only, scoped retrieval and disabl
   const root = join(home, '.orca-cloud-tasks', 'agent-v1')
   mkdirSync(root, { recursive: true })
   const enabled = { codex: true, claude: true, antigravity: true }
+  writeFileSync(join(root, 'panel-slots.json'), '0')
   function lease() {
     writeFileSync(join(root, 'host.json'), JSON.stringify({ version: 1, updatedAt: Date.now(),
       entry: fileURLToPath(new URL('./agent.mjs', import.meta.url)), enabled, maxLive: 1, autoCheck: true }))
@@ -29,10 +30,19 @@ test('local caller, one launch, current answer only, scoped retrieval and disabl
       places: [{ orcaSessionId: id.slice(16), worktreeId: 'folder:demo', hostId: 'local' }] } : { plugins: [plugin] } }
   const call = (cmd, args) => execute(cmd, args, options)
   const request = { key: 'a'.repeat(32), provider: 'codex', prompt: 'private prompt' }
+  writeFileSync(join(root, 'panel-slots.json'), '1')
+  await assert.rejects(call('start', request), /busy/)
+  assert.equal(readFileSync(join(root, 'agent-slots.json'), 'utf8'), '0')
+  writeFileSync(join(root, 'panel-slots.json'), '0')
+  await assert.rejects(execute('start', request, { ...options, run: (...args) => args[0] === 'plugin'
+    ? { plugins: [{ ...plugin, name: 'Cloud Tasks', isDev: true }] } : options.run(...args) }), /plugin_unavailable/)
+  assert.equal(codex.launched.length, 0)
   const [one, two] = await Promise.all([call('start', request), call('start', request)])
   const { id } = one
   assert.equal(id, two.id)
   assert.deepEqual(codex.launched, [id])
+  assert.equal((await call('get', { id: id.slice(0, 8) })).id, id)
+  assert.equal(readFileSync(join(root, 'agent-slots.json'), 'utf8'), '1')
   await assert.rejects(call('start', { ...request, key: 'b'.repeat(32) }), /busy/)
   await assert.rejects(call('start', { ...request, prompt: 'changed' }))
   await assert.rejects(call('get', { id: '../invalid' }))
@@ -65,6 +75,7 @@ function sandbox(t) {
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const root = join(home, '.orca-cloud-tasks', 'agent-v1')
   mkdirSync(root, { recursive: true })
+  writeFileSync(join(root, 'panel-slots.json'), '0')
   const host = { version: 1, updatedAt: Date.now(), entry: fileURLToPath(new URL('./agent.mjs', import.meta.url)),
     enabled: { codex: true, claude: true, antigravity: true }, autoCheck: true, maxLive: 4 }
   const publish = () => writeFileSync(join(root, 'host.json'), JSON.stringify(host))
@@ -76,7 +87,7 @@ function fakeOrca(kind, action, id, ...args) {
   if (kind === 'agent' && action === 'show' && id === 'orca_session_id:' + session)
     return { orcaSessionId: session, places: [{ orcaSessionId: session, hostId: 'local', worktreeId: 'demo::/tmp/demo' }] }
   if (kind === 'plugin' && action === 'list')
-    return { plugins: [{ name: 'Cloud Tasks', isDev: true, status: 'running', needsReconsent: false }] }
+    return { plugins: [{ pluginKey: 'jaylooloomi.cloud-tasks', isDev: false, status: 'running', needsReconsent: false }] }
   if (kind === 'terminal' && action === 'create' && id === '--worktree' && args[0] === 'id:demo::/tmp/demo')
     return { terminal: { handle: 'mock-handle' } }
   throw new Error('unexpected call')

@@ -175,6 +175,28 @@ test('a lost dispatch response retains the draft and its request key', async () 
   assert.equal(keys[0], keys[1])
 })
 
+test('reload and edits preserve the opaque receipt until a separate draft is explicitly chosen', async () => {
+  const key = 'receipt-retained-1234'
+  const keys: string[] = []
+  const row = task({ id: 'found-task', panel: true, status: 'running' })
+  panel = await mount(panelModule, { locale: 'zh-TW', persisted: { plugin: { 'pending-dispatch-key': key } }, host: mockHost({ requests: {
+    'tasks.list': state([row]),
+    'tasks.receipt': input => ({ id: input.key === key ? row.id : null }),
+    'tasks.dispatch': input => { keys.push(input.key); return { ok: false, code: 'task_changed' } }
+  } }) })
+  assert.ok(JSON.stringify(panel.tree()).includes('已查到上次任務'))
+  await panel.select(pick, 'codex')
+  await panel.type(field, 'another request')
+  await panel.press(send)
+  assert.deepEqual(keys, [key])
+  await panel.press(button('改為另一筆草稿'))
+  assert.deepEqual(keys, [key])
+  await panel.press(send)
+  assert.notEqual(keys[1], key)
+  assert.equal(keys.length, 2)
+  assert.ok(!JSON.stringify(panel.persisted).includes('another request'))
+})
+
 test('expanding an agent row never requests private details, a terminal or a new task', async () => {
   const { tree, host } = await show(() => state([task({ id: 'a'.repeat(32), shortTitle: 'Agent', status: 'needs_input' })]))
   await panel!.press(row)

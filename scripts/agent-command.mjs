@@ -8,6 +8,7 @@ import { promptProblem } from '../src/core/prompt.ts'
 import { TaskService } from '../src/core/service.ts'
 import { TaskStore } from '../src/core/store.ts'
 import { liveCount } from '../src/core/scheduler.ts'
+import { publishSlots, slots } from '../src/capacity.ts'
 import { RunFolders } from '../src/providers/runs.ts'
 import { CodexProvider } from '../src/providers/codex.ts'
 import { ClaudeProvider } from '../src/providers/claude.ts'
@@ -119,7 +120,7 @@ function validate(cmd, input) {
     requireThat(!('smoke' in input) || typeof input.smoke === 'boolean', 'invalid_input')
     requireThat(typeof input.provider === 'string' && Object.hasOwn(names, input.provider) &&
       typeof input.key === 'string' && /^[a-zA-Z0-9_-]{16,128}$/.test(input.key), 'invalid_start')
-  } else requireThat(validId(input.id), 'invalid_id')
+  } else requireThat(validId(input.id) || (cmd === 'get' && typeof input.id === 'string' && /^[a-f0-9]{8}$/.test(input.id)), 'invalid_id')
   if (cmd === 'follow-up') requireThat(Number.isSafeInteger(input.after) && input.after > 0, 'invalid_turn')
   if ('prompt' in input || cmd === 'start' || cmd === 'follow-up')
     requireThat(typeof input.prompt === 'string' && input.prompt.trim() && input.prompt.length <= 32000, 'invalid_prompt')
@@ -133,7 +134,7 @@ async function authorize(root, session, run) {
     (p.hostId === 'local') && typeof p.worktreeId === 'string' &&
     /^(?:folder:[\w.-]+|[\w.-]+::[^\0\r\n]+)$/.test(p.worktreeId), 'no_local_place')
   const { plugins } = await run('plugin', 'list')
-  const matches = plugins.filter(x => x.pluginKey === 'jaylooloomi.cloud-tasks' || (x.isDev === true && x.name === 'Cloud Tasks'))
+  const matches = plugins.filter(x => x.pluginKey === 'jaylooloomi.cloud-tasks' && x.isDev !== true)
   requireThat(matches.length === 1 && matches[0].status === 'running' && matches[0].needsReconsent === false, 'plugin_unavailable')
   const host = read(join(root, 'host.json'), 16384)
   const age = Date.now() - host.updatedAt
@@ -168,7 +169,12 @@ async function step(cmd, input, options, root) {
   const start = cmd === 'start'
   const key = start ? hash('start', input.key) : hash('follow', input.id, input.after)
   const receipt = db.requests[key]
-  const id = start ? receipt?.id ?? random() : input.id
+  let id = start ? receipt?.id ?? random() : input.id
+  if (cmd === 'get' && id.length === 8) {
+    const candidates = store.list().filter(t => t.id.startsWith(id) && db.owners[t.id] === owner)
+    requireThat(candidates.length === 1, 'not_found')
+    id = candidates[0].id
+  }
   requireThat(validId(id))
   const existing = store.get(id)
   if (!start) requireThat(existing, 'not_found')
@@ -210,14 +216,21 @@ async function step(cmd, input, options, root) {
       directory(empty, !smoke)
       checkEmpty(empty)
       directory(join(base, 'runs'), true)
-      db.owners[id] = owner
-      db.requests[key] = { id, fingerprint, smoke, turn: start ? 1 : input.after + 1 }
-      save() // Even a crash before the first task write must never authorize a retry.
-      if (start) {
-        await service.create({ provider, prompt: input.prompt, idempotencyKey: key,
-          workspace: { id: owner, name: 'Cloud Tasks', path: empty } })
-        await service.confirm(id)
-      } else await service.followUp(id, input.prompt, input.after)
+      const reserved = liveCount(service.list()) + 1
+      publishSlots(root, 'agent', reserved)
+      try {
+        const current = await authorize(root, options.session.replace(/^orca_session_id:/, ''), options.run)
+        requireThat(current.owner === owner && current.host.enabled[provider] === true, 'disabled')
+        requireThat(reserved + slots(root, 'panel') <= current.host.maxLive, 'busy')
+        db.owners[id] = owner
+        db.requests[key] = { id, fingerprint, smoke, turn: start ? 1 : input.after + 1 }
+        save() // Even a crash before the first task write must never authorize a retry.
+        if (start) {
+          await service.create({ provider, prompt: input.prompt, idempotencyKey: key,
+            workspace: { id: owner, name: 'Cloud Tasks', path: empty } })
+          await service.confirm(id)
+        } else await service.followUp(id, input.prompt, input.after)
+      } finally { publishSlots(root, 'agent', liveCount(service.list())) }
     }
   } else if (cmd === 'wait' && !['done', 'failed'].includes(existing.status)) {
     directory(base)
@@ -233,6 +246,7 @@ async function step(cmd, input, options, root) {
   const result = { ...row, shortTitle: names[provider] + ' #' + id.slice(0, 8), reply,
     reason: task.evidence.at(-1)?.code, terminal: task.terminalId, link: task.link }
   if (cmd !== 'get') {
+    publishSlots(root, 'agent', liveCount(service.list()))
     try {
       const rows = directory(join(root, 'rows'), true)
       write(join(rows, id + '.json'), row, 4096)

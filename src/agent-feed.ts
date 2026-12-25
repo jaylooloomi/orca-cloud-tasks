@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { PROVIDERS, STATUSES, type ProviderId } from './core/types'
 import type { TaskRow } from './core/view'
 import { SERVICE_NAMES } from './i18n'
+import { publishSlots, slots } from './capacity'
 
 export interface Policy {
   enabled: Record<ProviderId, boolean>
@@ -72,9 +73,10 @@ export class AgentFeed {
     this.lease = join(this.root, 'host.json')
   }
 
-  publish(policy: Policy): void {
+  publish(policy: Policy, panelLive = 0): void {
     directory(this.base, true)
     directory(this.root, true)
+    publishSlots(this.root, 'panel', panelLive)
     const file = lstatSync(this.lease, { throwIfNoEntry: false })
     if (file && (!file.isFile() || file.nlink !== 1)) throw Error('Unsafe lease')
     const scripts = lstatSync(dirname(ENTRY), { throwIfNoEntry: false })
@@ -94,6 +96,10 @@ export class AgentFeed {
       throw error
     }
   }
+
+  setPanelLive(n: number): void { publishSlots(this.root, 'panel', n) }
+
+  agentLive(): number { return slots(this.root, 'agent') }
 
   stop(): void {
     try {
