@@ -403,3 +403,21 @@ test('cloud_continue for Antigravity: one turn per request, a wrong turn is refu
   assert.equal(again.turns, 2)
   assert.deepEqual(agy.sent, ['first', 'second'])
 })
+
+test('cloud_wait on a Claude turn stopped by the account limit: failed, its words, no reply; an unreadable task recovers at its next check', async t => {
+  const { home, root, host, publish } = sandbox(t)
+  const claude = new FakeProvider('claude')
+  const options = { home, session, run: fakeOrca, providers: { claude, codex: new FakeProvider('codex'), antigravity: new FakeProvider('antigravity') } }
+  const key = 'c'.repeat(32)
+  const LIMIT = "You've hit your 5-hour limit · resets 10:50pm (UTC)"
+  const { id } = await execute('start', { item: 7, event: 'e3', provider: 'claude', key, prompt: 'sample' }, options)
+  // What an unreadable page gives first: the task is unknown, and nothing says it has ended.
+  claude.seen = { status: 'unknown', code: 'claude_unreadable' }
+  const unreadable = await execute('wait', { id, key, timeoutMs: 0 }, options)
+  assert.deepEqual([unreadable.status, unreadable.reason, unreadable.says, unreadable.reply], ['unknown', 'claude_unreadable', undefined, undefined])
+  // The same task after the page reads as the limit row: failed, with the words and no answer.
+  claude.seen = { status: 'failed', code: 'claude_stopped', detail: LIMIT, patch: {} }
+  const stopped = await execute('wait', { id, key, timeoutMs: 0 }, options)
+  assert.deepEqual([stopped.status, stopped.reason, stopped.says, stopped.reply], ['failed', 'claude_stopped', LIMIT, undefined])
+  assert.equal(stopped.timedOut, undefined)
+})
