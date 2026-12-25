@@ -86,3 +86,20 @@ test('the way to stop depends on the service: Esc for Antigravity, the page for 
   for (const status of ['done', 'failed'] as const) assert.equal(stopWay({ ...running, status }), undefined)
   assert.equal(stopWay({ ...running, panel: undefined }), undefined)
 })
+
+test('a follow-up turn is recognised by its own text, and an earlier turn on the screen never causes a key press', async () => {
+  const FOLLOW = 'Now count from 41 to 60, one number per line.'
+  const follow = record({ ...running, turns: 2, followUp: FOLLOW })
+  // Both turns are on the screen; the follow-up is the newest input line.
+  assert.equal(await interruptByEscape(port(['> ' + PROMPT, '  1', '> ' + FOLLOW, '  41']), follow, 2), true)
+  // Only the earlier turn's text is visible as the newest input: no key.
+  const older = port(['> ' + PROMPT, '  1', '> ' + PROMPT])
+  assert.equal(await interruptByEscape(older, follow, 2), false)
+  assert.deepEqual(older.typed, [])
+  // The follow-up's text is above an earlier turn's text: still no key, the newest line is not this turn.
+  const above = port(['> ' + FOLLOW, '  41', '> ' + PROMPT, '  1'])
+  assert.equal(await interruptByEscape(above, follow, 2), false)
+  assert.deepEqual(above.typed, [])
+  // A first turn (no follow-up) still uses its own text.
+  assert.equal(await interruptByEscape(port(SHOWN), running, 1), true)
+})
