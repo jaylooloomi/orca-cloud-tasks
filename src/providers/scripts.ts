@@ -170,6 +170,16 @@ function endWhenTold(child, hasEnded) {
   setInterval(look, 1000)
 }
 
+function panelDirectory(cwd) {
+  try {
+    if (cwd !== path.resolve(__dirname, '..', '..', 'empty') || fs.readdirSync(cwd).length) return false
+    for (let dir = cwd; ; dir = path.dirname(dir)) {
+      if (!fs.lstatSync(dir).isDirectory() || fs.lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false })) return false
+      if (path.dirname(dir) === dir) return true
+    }
+  } catch { return false }
+}
+
 function main() {
   const spec = JSON.parse(fs.readFileSync(file('run.json'), 'utf8'))
   if (spec.prompt !== 'none') {
@@ -191,6 +201,7 @@ function main() {
   const program = cli.detail || cli.args[0] || cli.command
   if (!isAllowed(spec.clis, program)) refuse('launch_failed', program + ' is not in the folder that CLIs may be started from', program + ' may not be started here.')
   if (!is('isDirectory', spec.cwd)) refuse('folder_missing', spec.cwd, 'the folder ' + spec.cwd + ' does not exist.')
+  if (spec.textOnly && !panelDirectory(spec.cwd)) refuse('launch_failed', 'unsafe directory', 'Cannot verify an empty folder outside a project.')
 
   // If this cannot be recorded, it throws, and nothing is sent.
   note('launcher', { pid: process.pid, command: cli.command || cli.detail, args: cli.args, configDir: process.env.CLAUDE_CONFIG_DIR })
@@ -200,6 +211,10 @@ function main() {
   // cmd.exe looks for a command in the current folder first, and that is a project: what lies there must
   // not run. A CLI, or the shim it is started through, can look for other programs with cmd.exe.
   const env = { ...process.env, ...spec.env, PATH: PATH.join(path.delimiter), ...(WINDOWS ? { NoDefaultCurrentDirectoryInExePath: '1' } : { PWD: spec.cwd }) }
+  if (spec.textOnly) {
+    for (const key in env) if (/^(ORCA_|GIT_|NODE_OPTIONS$|OLDPWD$|INIT_CWD$)/i.test(key)) delete env[key]
+    env.PWD = spec.cwd
+  }
   let child
   if (told()) {
     drop()

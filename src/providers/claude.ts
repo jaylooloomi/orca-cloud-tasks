@@ -50,7 +50,7 @@ export class ClaudeProvider implements Provider {
   async launch(task: TaskRecord, prompt: string): Promise<Partial<TaskRecord>> {
     const script = this.options.runs.create(
       task.runDir!,
-      { cli: 'claude', args: [], prompt: 'argument', prefix: '--cloud=', cwd: task.workspace.path },
+      { cli: 'claude', args: [], prompt: 'argument', prefix: '--cloud=', cwd: task.workspace.path, textOnly: task.panel },
       prompt
     )
     // Only now: a folder that this turn has already can be from a start that sent the text.

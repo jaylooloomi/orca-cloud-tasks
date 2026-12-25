@@ -559,3 +559,53 @@ describe('the worker', () => {
     await until(() => Object.keys(host.data().storage).every((k) => !k.includes(id)), 'an empty storage')
   })
 })
+
+describe('the inline composer', () => {
+  test('dispatches text once across concurrent presses, ignores the project environment and follows the same Codex task', async () => {
+    const { worker } = await start({ settings: { codexEnvironment: 'project_env' } })
+    const input = { provider: 'codex', prompt: 'panel first', key: 'panel-entry-codex-1' }
+    const before = w.calls('codex').length
+    const [one, two] = await Promise.all([worker.request('tasks.dispatch', input), worker.request('tasks.dispatch', input)])
+    assert.ok(one.ok, JSON.stringify(one))
+    assert.deepEqual(two, one)
+    const first = await reach(worker, one.id, 'done')
+    assert.equal(first.environment, undefined)
+    assert.equal(first.panel, true)
+    assert.equal((await list(worker)).tasks[0]?.panel, true)
+    assert.deepEqual(await worker.request('tasks.dispatch', { ...input, prompt: 'different' }), { ok: false, code: 'task_changed' })
+    assert.deepEqual(await worker.request('tasks.dispatch', input), one)
+    assert.deepEqual(await worker.request('tasks.followUp', { id: one.id, text: 'panel next', after: 1 }), { ok: true })
+    assert.equal((await reach(worker, one.id, 'done')).turns, 2)
+    assert.equal((await list(worker)).tasks.length, 1)
+    const calls = w.calls('codex').slice(before)
+    assert.deepEqual(calls.map(c => c.stdin), ['panel first', 'panel next'])
+    assert.ok(calls.every(c => !c.args.includes('--env') && c.cwd === first.workspacePath && c.cwd !== project))
+  })
+
+  test('refuses introduced workspace arguments, disabled services and remote terminals without sending', async () => {
+    const { worker, host } = await start({ settings: { codexEnabled: false }, results: { 'workspace.readContext': { workspaceId: 'ssh' } } })
+    const input = { provider: 'claude', prompt: 'text only', key: 'panel-entry-claude-1' }
+    const over = { ...input, workspaceId: 'here' }
+    assert.deepEqual(await worker.request('tasks.dispatch', over), { ok: false, code: 'task_changed' })
+    assert.deepEqual(await worker.request('tasks.dispatch', { ...input, provider: 'codex' }), { ok: false, code: 'service_disabled' })
+    assert.deepEqual(await worker.request('tasks.dispatch', input), { ok: false, code: 'no_workspace' })
+    assert.equal(host.callsOf('terminal.create').length, 0)
+    assert.deepEqual((await list(worker)).tasks, [])
+  })
+
+  test('refuses a nonempty neutral directory and a Git ancestor, including hidden files', async () => {
+    const { join } = await import('node:path')
+    const { mkdirSync, writeFileSync, unlinkSync } = await import('node:fs')
+    const { worker } = await start()
+    const input = { provider: 'codex', key: 'panel-entry-unsafe-1', prompt: 'text only' }
+    const dir = join(home, '.orca-cloud-tasks', 'empty')
+    mkdirSync(dir, { recursive: true })
+    for (const file of [join(dir, '.hidden'), join(home, '.git')]) {
+      writeFileSync(file, '', { flag: 'wx' })
+      try {
+        assert.deepEqual(await worker.request('tasks.dispatch', input), { ok: false, code: 'no_workspace' })
+        assert.deepEqual((await list(worker)).tasks, [])
+      } finally { unlinkSync(file) }
+    }
+  })
+})

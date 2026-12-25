@@ -33,6 +33,7 @@ export function isTaskRecord(value: unknown): value is TaskRecord {
     typeof t.updatedAt === 'number' &&
     typeof t.queued === 'boolean' &&
     typeof t.idempotencyKey === 'string' &&
+      (t.panel === undefined || (t.panel === true && !t.environment)) &&
     typeof t.turns === 'number' &&
     typeof w === 'object' &&
     w !== null &&

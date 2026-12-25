@@ -35,6 +35,7 @@ export class ServiceError extends Error {
 }
 
 export interface CreateInput {
+  panel?: true
   provider: ProviderId
   prompt: string
   shortTitle?: string
@@ -52,6 +53,8 @@ export interface Options {
 export const INVALID_ENVIRONMENT = 'invalid'
 
 export interface ServiceDeps {
+  /** Revalidate before every actual launch, including a queued start after a restart. */
+  beforePanelLaunch?: (task: TaskRecord) => Promise<void>
   store: TaskStore
   providers: Record<ProviderId, Provider>
   /** `sure`: rejects when it is not certain that these are the person's. Then nothing is started. */
@@ -147,13 +150,21 @@ export class TaskService {
     if (!options.enabled[input.provider]) throw new ServiceError('service_disabled')
     const idempotencyKey = input.idempotencyKey.slice(0, 80)
     const task = await this.deps.store.mutate(() => {
+      if (input.panel) {
+        const prior = this.list().find(t => t.panel && t.idempotencyKey === idempotencyKey)
+        if (prior) {
+          if (prior.provider !== input.provider || prior.prompt !== prompt) throw new ServiceError('task_changed')
+          return prior
+        }
+      }
       const existing = this.list().find(
-        (t) => t.idempotencyKey === idempotencyKey && t.provider === input.provider && t.prompt === prompt && t.workspace.id === workspace.id
+        (t) => t.panel === input.panel && t.idempotencyKey === idempotencyKey && t.provider === input.provider && t.prompt === prompt && t.workspace.id === workspace.id
       )
       if (existing) return existing
       const at = this.now()
       const draft: TaskRecord = {
         id: this.newId(),
+        ...(input.panel ? { panel: true } : {}),
         provider: input.provider,
         prompt,
         ...(shortTitle ? { shortTitle } : {}),
@@ -187,7 +198,7 @@ export class TaskService {
       let t = this.require(id)
       if (t.status !== 'pending' || t.queued) return undefined
       if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
-      if (t.provider === 'codex') {
+      if (t.provider === 'codex' && !t.panel) {
         if (options.environment === INVALID_ENVIRONMENT) throw new ServiceError('bad_environment')
         if (options.environment !== shown.environment) throw new ServiceError('settings_changed')
         t = { ...t, environment: options.environment }
@@ -221,6 +232,7 @@ export class TaskService {
       if (isThere(t)) return undefined
       if (t.turns !== after) throw new ServiceError('turn_changed')
       if (t.status !== 'done' || !t.cloudId) throw new ServiceError('not_done')
+      if (t.panel && (t.replyTurn !== t.turns || !t.lastReply?.trim())) throw new ServiceError('not_done')
       if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
       if (liveCount(this.list()) >= options.maxLive) throw new ServiceError('busy')
       this.refuseWhenFull()
@@ -473,6 +485,14 @@ export class TaskService {
     let ended: Observation | undefined
     let unsent = false
     try {
+      if (task.panel) {
+        try {
+          if (!this.deps.beforePanelLaunch) throw Error('No panel host')
+          await this.deps.beforePanelLaunch(task)
+        } catch {
+          throw new LaunchError({ code: 'launch_failed' }, true)
+        }
+      }
       started = await provider.launch(task, prompt)
     } catch (err) {
       const reason: Reason =

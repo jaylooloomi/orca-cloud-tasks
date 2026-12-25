@@ -57,7 +57,7 @@ export class CodexProvider implements Provider {
     const dir = task.runDir!
     // No terminal here, but the "node" of a version manager can hand this path to cmd.exe without quotes.
     refuseUnsafe(dir)
-    const script = runs.create(dir, { cli: 'codex', args, prompt: 'stdin', cwd: runs.ensureNeutral() }, prompt)
+    const script = runs.create(dir, { cli: 'codex', args, prompt: 'stdin', cwd: runs.ensureNeutral(), textOnly: task.panel }, prompt)
     // "detach": the launcher goes on in a process of its own, because Orca may stop this worker at any
     // time and Windows kills a child together with its parent (measured). It opens its files itself: a
     // detached Codex with handed-over files printed nothing (measured). It starts in its own folder,

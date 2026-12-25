@@ -9,6 +9,7 @@ const REASON_CHARS = 200
 /** One row of the list. Long texts are cut; `tasks.get` has them in full. */
 export interface TaskSummary {
   id: string
+  panel?: true
   provider: ProviderId
   /** Legacy prompt excerpt for existing clients. Never render this in the list. */
   title: string
@@ -57,12 +58,13 @@ export function taskLabel(value: unknown, prompt: string): string | undefined {
   return label
 }
 
-export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'shortTitle' | 'answeredTurn' | 'status' | 'queued' | 'createdAt' | 'updatedAt' | 'turns'>
+export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'panel' | 'shortTitle' | 'answeredTurn' | 'status' | 'queued' | 'createdAt' | 'updatedAt' | 'turns'>
 
 /** Explicit allowlist for tasks.list. A new detail field must never reach the panel by default. */
 export function rowOf(t: TaskRecord): TaskRow {
   return {
     id: t.id,
+    ...(t.panel === true ? { panel: true as const } : {}),
     provider: t.provider,
     shortTitle: taskLabel(t.shortTitle, t.prompt),
     answeredTurn: typeof t.lastReply === 'string' && /[^\s\p{C}]/u.test(t.lastReply) ? t.replyTurn : undefined,

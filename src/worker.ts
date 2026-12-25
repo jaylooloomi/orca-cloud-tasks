@@ -127,6 +127,15 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
   const service = new TaskService({
     store,
+    beforePanelLaunch: async (task) => {
+      if (task.provider !== 'codex') {
+        const { rows } = await localWorkspaces(orca)
+        if (!rows.some(w => w.id === task.workspace.id)) throw new ServiceError('no_workspace')
+      }
+      const values = await personal(true)
+      if (stopped || !optionsOf(values).enabled[task.provider] || task.environment ||
+          task.workspace.path !== runs.panelDirectory()) throw new ServiceError('task_changed')
+    },
     providers: {
       codex: new CodexProvider({ runs }),
       claude: new ClaudeProvider({ runs, port, autoCheck: async (sure) => checksBySelf(await personal(sure)), check: claudeChecks.run, log: (line) => orca.log(line) }),
@@ -284,6 +293,34 @@ export default function activate(orca: OrcaWorkerApi): void {
     const focusedId = focused?.workspaceId !== undefined && rows.some((w) => w.id === focused.workspaceId) ? focused.workspaceId : null
     return { workspaces: rows.map(({ id, name, detail }) => ({ id, name, detail })), focusedId, hidden }
   })
+  orca.panels.handle('tasks.dispatch', (input) =>
+    answer('dispatch', async () => {
+      if (!input || typeof input.key !== 'string' || !/^[a-zA-Z0-9_-]{16,64}$/.test(input.key) ||
+          Object.keys(input).some(k => !['provider', 'prompt', 'key'].includes(k))) throw new ServiceError('task_changed')
+      const key = 'panel:' + input.key
+      const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : ''
+      const existing = service.list().find(t => t.panel && t.idempotencyKey === key)
+      if (existing && (existing.provider !== input.provider || existing.prompt !== prompt)) throw new ServiceError('task_changed')
+      if (existing && (existing.status !== 'pending' || existing.queued)) return { id: existing.id }
+      const provider = input.provider as ProviderId
+      if (!Object.hasOwn(optionsOf({}).enabled, provider)) throw new ServiceError('unknown_service')
+      const values = await personal(true)
+      if (!optionsOf(values).enabled[provider]) throw new ServiceError('service_disabled')
+      // Only the host of an interactive terminal needs to be a workspace. Its project is never the CLI's cwd.
+      let id = 'cloud-tasks-text'
+      if (provider !== 'codex') {
+        const { rows } = await localWorkspaces(orca)
+        const here = existing?.workspace.id ?? (await orca.host.call('workspace.readContext').catch(() => null))?.workspaceId
+        if (!here || !rows.some(w => w.id === here)) throw new ServiceError('no_workspace')
+        id = here
+      }
+      let path: string
+      try { path = runs.panelDirectory() } catch { throw new ServiceError('no_workspace') }
+      const task = await service.create({ panel: true, provider, prompt, idempotencyKey: key, workspace: { id, name: 'Cloud Tasks', path } })
+      await service.confirm(task.id)
+      return { id: task.id }
+    })
+  )
   orca.panels.handle('tasks.create', (input) =>
     answer('create', async () => {
       // The folder comes from Orca, never from the panel.

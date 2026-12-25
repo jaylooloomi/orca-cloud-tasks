@@ -66,7 +66,7 @@ export class AntigravityProvider implements Provider {
     const resume = how.prompt === 'none' && task.cloudId ? [`--conversation=${task.cloudId}`] : []
     const script = runs.create(
       dir,
-      { cli: 'agy', args: ['--remote-agent', '--settings', join(dir, 'settings.json'), ...resume], env: QUIET_START, cwd: neutral, ...how },
+      { cli: 'agy', args: ['--remote-agent', '--settings', join(dir, 'settings.json'), ...resume], env: QUIET_START, cwd: neutral, textOnly: task.panel, ...how },
       prompt,
       { 'statusline.cjs': STATUSLINE_SCRIPT, 'settings.json': JSON.stringify(settings) }
     )

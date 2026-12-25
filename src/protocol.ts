@@ -35,6 +35,8 @@ declare module 'orca' {
     /** `locale` is Orca's language: the worker cannot read it and uses it for notifications. */
     'tasks.list': { input: { locale: string }; output: PanelState }
     'tasks.get': { input: { id: string }; output: { task: TaskDetail | null } }
+    /** An explicit press in the inline composer. Neither path nor cloud environment comes from the caller. */
+    'tasks.dispatch': { input: { provider: string; prompt: string; key: string }; output: Answer<{ id: string }> }
     'tasks.create': { input: { provider: string; prompt: string; workspaceId: string; key: string }; output: Answer<{ id: string }> }
     /** `environment` is the Codex environment that the person saw. */
     'tasks.confirm': { input: { id: string; environment?: string }; output: Answer }

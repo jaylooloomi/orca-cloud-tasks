@@ -26,6 +26,7 @@ import { RUN_SCRIPT } from './scripts'
 
 /** What run.cjs starts. `args` never hold task text. */
 export interface RunSpec {
+  textOnly?: boolean
   cli: 'codex' | 'claude' | 'agy'
   args: readonly string[]
   /** How the CLI gets the text: on stdin, as `<prefix><text>` in one argument, or not at all. */
@@ -139,6 +140,19 @@ export class RunFolders {
 
   ensureNeutral(): string {
     return ensurePlain(this.neutral)
+  }
+
+  /** No working tree, hidden files, or linked ancestors. The launcher checks again in its own process. */
+  panelDirectory(): string {
+    for (let dir = this.base; ; dir = dirname(dir)) {
+      const info = lstatSync(dir, { throwIfNoEntry: false })
+      if ((!info && dir !== this.base) || (info && !info.isDirectory()) ||
+          lstatSync(join(dir, '.git'), { throwIfNoEntry: false })) throw new Error('Unsafe panel directory')
+      if (dirname(dir) === dir) break
+    }
+    const dir = this.ensureNeutral()
+    if (!lstatSync(dir).isDirectory() || readdirSync(dir).length) throw new Error('Panel directory is not empty')
+    return dir
   }
 
   /** Creates the folder with everything the launcher needs. Refuses to reuse an existing one. */
