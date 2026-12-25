@@ -474,3 +474,11 @@ Windows，Orca 1.4.322，Node 24.13.0。驗證版本 `aecf4cf3ecf46a80d5ad478641
 - Windows、Orca 1.4.322，先核對沒有進行中或失讀的任務，再以 `orca plugin dev load` 載入 `9d53c99ce4229b8655ae1ca7e8da8cc7199cfaf6`。核對七項權限未變，租約指向同版入口及 Orca 隨附的命令列工具。僅依工作目錄查找的前版沒有取得命令列路徑。沒有派工。
 - Windows 隔離空目錄，`node --test scripts/agent-command.test.mjs` 四項通過。啟動、續問、留言及來源以假服務測試。轉傳、問答、內容不符、跨對話、過期及送出前變更都不能派工，重試同一事件不多送。只證實模擬結果。
 - `095e5be54f7f43be5d772981ba0d0ac4009f4cf1` 的程式在 Windows 執行 `node scripts/verify.mjs`，八項全過。先重現滿載時關閉再開啟服務會送出舊排隊項目、完成項目淘汰後舊請求可再送。修正後含重啟的測試通過。新測試曾將 true 推斷成 boolean，使兩項型別檢查失敗，已修正。此輪非發版三連驗證，沒有動用雲端額度。
+
+## 2026-12-25　Windows 桌面側欄與獨立留言
+
+`402a8d4b366d5d8b877eaea8cbb2247723e91260` 在 Windows、Orca 1.4.322 以空白 `CLOUD_TASKS_CLIS_WITHIN` 目錄隔離，執行 `node scripts/repeat-verify.mjs`，三輪各八項全過，54、54、55 秒，開始及結束均為同一已推送版本，工作樹乾淨。[CI 51773990807](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51773990807) 三平台首跑成功。
+
+`orca plugin shot local.cloud-tasks --width 320` 與 455 的深色空白側欄均載入完成、沒有錯誤。初次載入後立刻拍攝曾因面板尚未就緒失敗。視窗可見，指定淺色仍回報深色，未計為淺色通過。開發版以合成的唯讀 Agent 狀態列在 420、1280 px 各拍一次供文件與市集展示，未使用雲端，原始 PNG 直接保存，拍攝後清單與範例檔案皆為零。兩張圖展示不同數量的範例。
+
+獨立複驗通過滿載撤權、舊收據及重啟測試，但桌面會為獨立留言附上 `plain: true`。加上該欄後在隔離副本重現拒絕。修正只放行布林 true，字串、附件、問答與轉傳仍拒絕。修正後 `node --test scripts/agent-command.test.mjs` 四組全過，須重新執行發版驗證。

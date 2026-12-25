@@ -17,8 +17,8 @@
   "screenshots": [
     {
       "path": "images/panel.png",
-      "alt": "The panel in three steps: a Claude draft to confirm; a question from Claude and an Antigravity task that has stopped; two finished Codex turns.",
-      "caption": "Cards of the panel in Orca, put side by side, with sample tasks."
+      "alt": "Orca sidebar with a task input, service picker and send button above a list of Claude, Codex and Antigravity tasks.",
+      "caption": "Cloud Tasks in Orca with sample Agent tasks. Traditional Chinese, dark theme."
     }
   ],
   "engines": {

@@ -10,6 +10,11 @@ What has been tested, and what has not, is listed [below](#what-has-been-tested)
 
 ## Two ways to send a task
 
+<details>
+<summary>View the Orca sidebar with sample data</summary>
+<img src="images/sidebar.png" alt="Traditional Chinese sidebar with a task input, service picker and nine sample Agent tasks" width="380">
+</details>
+
 **In development, not yet listed.** Both routes launch new tasks in a dedicated empty folder outside Git. They send the supplied text without attaching your project or applying the legacy Codex environment setting. Anything you paste into the text goes to the service.
 
 1. **Sidebar.** Select a service in Cloud Tasks, enter text and press **Send to cloud**. This spends quota without another confirmation. Line breaks and expanding rows do not send work. Claude and Antigravity need an active local workspace to host a terminal. Expand a row for progress, the current reply or access to the original terminal when available. For an eligible panel Codex task with a reply to the finished turn, choose **Follow up**, then **Ask Codex again** to keep the same ID. Cancel sends nothing.

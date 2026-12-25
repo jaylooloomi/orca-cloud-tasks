@@ -143,7 +143,7 @@ async function checkInstruction(input, session, run) {
     item.status === 'in_progress' && item.lastEventId === input.event && item.assignee?.kind === 'bot' &&
     comment?.id === input.event && comment.kind === 'commented' && comment.actor?.kind === 'owner' &&
     Object.keys(comment.actor).length === 1 && comment.data && !comment.data.answers &&
-    Object.keys(comment.data).every(k => k === 'text' || k === 'requestId') &&
+    Object.keys(comment.data).every(k => k === 'text' || k === 'requestId' || (k === 'plain' && comment.data.plain === true)) &&
     Number.isSafeInteger(comment.at) && age >= 0 && age <= 10 * 60 * 1000, 'owner_instruction_required')
   const line = input.id ? '續問 Codex #' + input.id.slice(0, 8) + ' ' + input.after
     : '派到雲端 ' + names[input.provider]

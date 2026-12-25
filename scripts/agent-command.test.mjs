@@ -47,6 +47,8 @@ test('local caller, one launch, current answer only, scoped retrieval and disabl
     r => { r.events[0].actor = { kind: 'bot' } },
     r => { r.events[0].actor.person = 'teammate' },
     r => { r.events[0].data.answers = 'e1' },
+    r => { r.events[0].data.plain = 'true' },
+    r => { r.events[0].data.images = [{}] },
     r => { r.item.chat.id = 'other' },
     r => { r.events[0].at -= 700000 },
     r => { r.item.lastEventId = 'e3' }
@@ -111,7 +113,7 @@ function sandbox(t) {
 const session = '01234567-89ab-4cde-1234-123456789012'
 function ownerComment(event, text) {
   return { item: { number: 7, chat: { id: session }, status: 'in_progress', lastEventId: event, assignee: { kind: 'bot' } },
-    events: [{ id: event, kind: 'commented', actor: { kind: 'owner' }, at: Date.now(), data: { text } }] }
+    events: [{ id: event, kind: 'commented', actor: { kind: 'owner' }, at: Date.now(), data: { text, ...(event === 'e2' ? { plain: true } : {}) } }] }
 }
 function fakeOrca(kind, action, id, ...args) {
   if (kind === 'bot' && action === 'item' && id === 'show' && args[0] === '7' && args[1] === '--after') {
