@@ -449,3 +449,12 @@ orca plugin shot . --scenario listingFinished --theme dark --width 456 --out .or
 - **介面。** `orca plugin shot` 取得實機深淺色、窄寬、空清單和等待狀態，按狀態列切到正確的終端機。鎖住設定、儲存檔後各自重啟 worker，解鎖恢復原草稿。兩張舊畫面不採計。改為先鎖住空的測試儲存檔再載入，首次擷取回報 invalid_argument，第二次實際顯示「無法載入任務」與「重試」。解鎖後恢復。Windows 通知中心有 5 筆符合合成題目的通知，無法證明有人看見橫幅。
 - **另外測試 Claude 上傳詢問。** 在原已信任的空白目錄內建立無遠端、單一合成檔的 Git 儲存庫。透過同一版的 `tasks.create` 與 `tasks.confirm` 啟動一次，`orca terminal read --screen` 確認上傳選單預選 No。外掛顯示 `needs_input` 並送達 Windows 通知。使用者回報選 No。程序以 1 結束，終端機已退出且可讀輸出為零，`tasks.get` 回報 `unknown / cli_no_session`。一次啟動、無雲端編號、未重送。符合無明確輸出時的保守判定。未取得 CLI 明確拒絕字樣，不能獨立證明未上傳或未建立工作階段。6 項隔離測試均通過，不當作本次實機拒絕證明。
 - **清理與證據。** 使用 `tasks.forget`、`orca plugin dev unload .`，核對原設定和儲存檔雜湊相同。合成專案已從 Orca 移除，原目錄還原空白。只在本機留存驗收資料，包含 `proof.json`、`notification-evidence.json`、`installed-redacted.png`、`wait-redacted.png`、`light-370-redacted.png`、`light-490-redacted.png`、`l3-9adf743f-blocked2.png`、`e918/final.json`。沒有公開使用者畫面或完整編號。
+
+## 2026-12-25　唯讀清單和 Agent 派工離線原型
+
+Windows，Orca 1.4.322，Node 24.13.0。驗證版本 `aecf4cf3ecf46a80d5ad478641ee05f04b9e12d8`，含清單 `10104b5` 與隱私修正 `f38207b`。
+
+- 用 `10104b5` 的乾淨匯出加上三個回歸案例執行 `orca plugin test .`，654 項中 3 項失敗。重現指令被截短後當成標題、清單列夾帶詳細資料及通知引用指令。修正後由完整驗證重跑。
+- `node --import tsx --test scripts/dispatch-lab.test.mjs` 通過 14 項，未略過。測試含同時派工、重啟、已刪除的事件、撤回授權、讀取隔離及舊回覆。加上撤權時清單不得殘留草稿的斷言後先失敗，修正後通過。三家均用模擬供應商，事件來源與意圖由測試給定。
+- `node scripts/verify.mjs` 結束碼 0，8 項全過，無略過。核心與供應商測試 52.3 秒，Orca 測試 53.6 秒。空白目錄限制供應商 CLI。沒有載入、安裝、發送或推送。清單情境由檢查工具驗證，尚未在 320 像素的實機面板量測。
+- 目前沒有正式版原對話直接派工、閒置後喚回、跨工作區可見性或市集安裝的證據。測試層次和待辦見[改版規劃](AGENT-DISPATCH.md)。
