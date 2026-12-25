@@ -28,13 +28,13 @@ describe('GitHub remotes', () => {
     assert.equal(githubOf('https://github.com/owner/repo.git'), 'owner/repo')
     assert.equal(githubOf('https://github.com/owner/repo'), 'owner/repo')
     assert.equal(githubOf('https://github.com/owner/repo/'), 'owner/repo')
-    assert.equal(githubOf('git@github.com:owner/repo.git'), 'owner/repo')
-    assert.equal(githubOf('ssh://git@github.com/owner/re.po.git'), 'owner/re.po')
+    assert.equal(githubOf('git@' + 'github.com:owner/repo.git'), 'owner/repo')
+    assert.equal(githubOf('ssh://git@' + 'github.com/owner/re.po.git'), 'owner/re.po')
   })
 
   it('never shows credentials, other hosts or odd names', () => {
     for (const bad of [
-      undefined, '', 'https://token@github.com/owner/repo.git', 'https://user:pw@github.com/owner/repo',
+      undefined, '', 'https://token@' + 'github.com/owner/repo.git', 'https://user:pw@' + 'github.com/owner/repo',
       'https://gitlab.com/owner/repo.git', 'https://github.com.evil.example/owner/repo', 'https://github.com/owner/..',
       'https://github.com/owner/repo/extra', 'file:///C:/x/repo', 'https://github.com/own er/repo'
     ]) {

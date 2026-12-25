@@ -12,7 +12,7 @@ const GIT = findGit()
 const WINDOWS = process.platform === 'win32'
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync(GIT!, ['-c', 'core.autocrlf=false', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args], { cwd, encoding: 'utf8', windowsHide: true }).trim()
+  return execFileSync(GIT!, ['-c', 'core.autocrlf=false', '-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8', windowsHide: true }).trim()
 }
 
 /** A repository on `main` with one commit. Its origin is GitHub, as the person's would be. */

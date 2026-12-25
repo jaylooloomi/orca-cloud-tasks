@@ -27,7 +27,7 @@ const terminals = new FakeTerminals(w.env)
 const neutral = join(home, '.orca-cloud-tasks', 'empty')
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync(GIT!, ['-c', 'core.autocrlf=false', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args], { cwd, encoding: 'utf8', windowsHide: true }).trim()
+  return execFileSync(GIT!, ['-c', 'core.autocrlf=false', '-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8', windowsHide: true }).trim()
 }
 /** A repository of the person's on `main`, with a GitHub origin, one commit that the remote also has. */
 function repo(name: string): string {

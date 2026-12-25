@@ -106,7 +106,7 @@ describe('the live task', { concurrency: true }, () => {
 describe('a project send, with the same checks as the sidebar', { concurrency: true }, () => {
   it('starts Claude in the checkout, and its reply holds the version and the commit of that checkout', async () => {
     const repo = tempDir('checkout-')
-    const git = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args], { cwd: repo, encoding: 'utf8' })
+    const git = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: repo, encoding: 'utf8' })
     git('init', '-q', '-b', 'main')
     writeFileSync(join(repo, 'package.json'), JSON.stringify({ version: '9.9.9' }))
     git('add', 'package.json')
