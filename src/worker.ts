@@ -22,6 +22,7 @@ import { ClaudeChecks } from './providers/claude-check'
 import { cliSource } from './providers/clis'
 import { CodexProvider } from './providers/codex'
 import { RunFolders } from './providers/runs'
+import { interruptByEscape } from './providers/stop'
 import { hasNode, type TerminalPort } from './providers/terminal'
 
 const TICK_MS = 5_000
@@ -73,7 +74,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     create: async (input) => (await orca.host.call('terminal.create', input)).terminalId,
     read: (terminalId, maxLines) =>
       orca.host.call('terminal.read', { terminalId, maxLines }).then((r) => r.lines, () => undefined),
-    focus: (terminalId) => orca.host.call('terminal.focus', { terminalId }).then((r) => r.focused, () => false)
+    focus: (terminalId) => orca.host.call('terminal.focus', { terminalId }).then((r) => r.focused, () => false),
+    send: (terminalId, text) => orca.host.call('terminal.sendText', { terminalId, text }).then((r) => r.accepted, () => false)
   }
   let lang: Lang = 'en'
   const clis = cliSource()
@@ -438,6 +440,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!task?.panel || !task.terminalId || task.turns !== input.after ||
         !await port.focus(task.terminalId)) throw new ServiceError('not_found')
     return {}
+  }))
+  // Only Esc in the task's own Antigravity terminal. Every other way to stop is the owner's, on the service's page.
+  orca.panels.handle('tasks.stop', input => answer('stop', async () => {
+    const task = service.get(idOf(input))
+    if (!task?.panel) throw new ServiceError('not_supported')
+    if (task.turns !== Number(input?.after)) throw new ServiceError('task_changed')
+    return { sent: await interruptByEscape(port, task, task.turns) }
   }))
   orca.panels.handle('tasks.forget', (input) =>
     answer('remove', async () => (await service.forget(idOf(input), { warned: input?.warned === true, draft: input?.draft === true }), {}))
