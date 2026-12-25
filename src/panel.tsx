@@ -1,4 +1,5 @@
 import { atom, Badge, Box, Button, Code, env, Heading, Image, List, ListItem, plugin, read, Separator, set, Skeleton, Stack, Text, Textarea, Toolbar, type PanelContext } from 'orca'
+import { stoppedWithAnswer } from './core/agy-answer'
 import { MAX_PROMPT_CHARS, PROVIDERS, type ProviderId } from './core/types'
 import { displayName, type TaskDetail, type TaskRow } from './core/view'
 import { langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang } from './i18n'
@@ -348,10 +349,12 @@ function details(row: TaskRow, lang: Lang) {
   const current = d.status === 'done' && d.turns === d.replyTurn && d.answeredTurn === d.turns
   const locked = read(busy)
   const redundant = current && d.reply && (d.reason?.code === 'codex_done' || d.reason?.code === 'claude_turn_ended')
+  // Antigravity never reaches done: a stopped agent shows its last answer, labelled as not confirmed finished.
+  const stopped = !current && stoppedWithAnswer(d)
   return (
     <Stack gap="sm">
-      {d.reason && !redundant ? <Text size="sm">{reasonText(lang, d.reason.code, d.reason.because)}</Text> : null}
-      {current && d.reply ? <Text>{answerText(d.reply)}</Text> : null}
+      {stopped ? <Text size="sm">{ui(lang, 'agyStoppedAnswer')}</Text> : d.reason && !redundant ? <Text size="sm">{reasonText(lang, d.reason.code, d.reason.because)}</Text> : null}
+      {(current || stopped) && d.reply ? <Text>{answerText(d.reply)}</Text> : null}
       <Box direction="row" wrap gap="xs">
         {d.hasTerminal ? <Button size="sm" disabled={locked} onPress={() => act(lang, async () => {
           const result = await plugin.request('tasks.focus', { id: d.id, after: d.turns })

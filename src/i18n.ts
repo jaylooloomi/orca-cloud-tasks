@@ -211,6 +211,10 @@ const UI = {
   check: ['Check now', '立即檢查'],
   unavailableDetail: ['Details unavailable. Reopen to retry.', '無法讀取詳情，請收合再展開。'],
   waitingReply: ['Reading details…', '讀取詳情中…'],
+  agyStoppedAnswer: [
+    'Antigravity has stopped. The answer below is the last one seen; the terminal does not confirm that the turn is finished.',
+    'Antigravity 已停下來。下方是最後看到的回答；終端機無法確認這一輪是否已完成。'
+  ],
   title: ['Cloud Tasks', '雲端任務'],
   loading: ['Loading tasks', '正在載入任務'],
   historyTasks: ['Tasks', '任務'],
