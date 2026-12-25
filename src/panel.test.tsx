@@ -499,10 +499,10 @@ test('Claude and Codex never get a stop request from the plugin: Claude names it
     'tasks.get': input => ({ task: plain(detailOf(input?.id === 'claude-task' ? claude : codex, undefined)) }),
     'tasks.stop': input => { stops.push(input); return { ok: true, sent: false } }
   } }) })
-  await panel.press({ type: 'ListItem', text: 'Claude job' })
+  await panel.press({ type: 'ListItem', text: /Claude job/ })
   assert.ok(JSON.stringify(panel.tree()).includes('Only the owner can stop it there'))
   assert.equal(panel.find(button('Stop')), null)
-  await panel.press({ type: 'ListItem', text: 'Codex job' })
+  await panel.press({ type: 'ListItem', text: /Codex job/ })
   assert.ok(JSON.stringify(panel.tree()).includes('This plugin cannot stop this service'))
   assert.deepEqual(stops, [])
 })
