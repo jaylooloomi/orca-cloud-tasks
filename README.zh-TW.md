@@ -1,14 +1,26 @@
-[English](README.md) · **繁體中文**
+<h1 align="center"><img src="images/icon.png" width="84" alt=""><br>Cloud Tasks 雲端任務</h1>
 
-# Cloud Tasks 雲端任務
+<p align="center">
+  <b>電腦忙不過來？把任務委派給雲端 Agent，你繼續寫程式。</b><br>
+  Cloud Tasks 是 <a href="https://orca.dev">Orca</a> 的非官方外掛，支援 OpenAI Codex、Claude Code 和 Google Antigravity。你可以在同一個側欄派出文字任務，查看哪一筆需要處理。內建 Model Context Protocol（MCP）伺服器，支援的本機 Agent 和 Bot 可以直接派工，並把答案帶回聊天。
+</p>
 
-**把問題交給雲端，繼續寫程式。等有回覆，再回來接著問。**
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.1.0-informational" alt="version 1.1.0"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
+  <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
+  <a href="#讓-agent-找到雲端任務"><img src="https://img.shields.io/badge/MCP%20tools-11-c98a2b" alt="11 項 MCP 工具"></a>
+  <img src="https://img.shields.io/badge/Orca-1.4.320%2B-black" alt="Orca 1.4.320+">
+  <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6" alt="TypeScript 5.9">
+  <img src="https://img.shields.io/badge/Node.js-22.18%2B-5FA04E" alt="Node.js 22.18+">
+  <a href="README.md"><img src="https://img.shields.io/badge/lang-English-green" alt="English"></a>
+</p>
 
-Cloud Tasks 是 [Orca](https://orca.dev) 的非官方外掛。你可以在同一個側欄把文字任務交給 **OpenAI Codex**、**Claude Code** 或 **Google Antigravity**，查看哪一筆需要處理，也能接著追問 Codex。外掛內建 **Model Context Protocol（MCP）伺服器**，支援的本機 Agent 和 Bot 可以直接派工、追蹤進度並把答案帶回聊天。
+<p align="center"><a href="#安裝"><b>安裝</b></a> · <a href="#核心價值">核心價值</a> · <a href="#試送第一筆任務">試送第一筆任務</a> · <a href="#讓-agent-代填側欄">在 Bot 聊天中使用</a> · <a href="#讓-agent-找到雲端任務">MCP 工具</a> · <a href="#測試情況">測試情況</a></p>
 
-[核心價值](#核心價值) · [安裝](#安裝) · [試送第一筆任務](#試送第一筆任務) · [在 Bot 聊天中使用](#讓-agent-代填側欄) · [MCP 工具](#讓-agent-找到雲端任務) · [測試情況](#測試情況)
-
-![Cloud Tasks for Orca，在同一個側欄管理三家雲端程式代理](images/cloud-tasks-hero.png)
+<p align="center"><img src="images/cloud-tasks-hero.png" width="900" alt="Cloud Tasks for Orca，在同一個側欄管理三家雲端程式代理"></p>
 
 > **已上架 [Orca 社群市集](https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks)** · 送出任務會使用你登入命令列工具的帳號，可能消耗額度。任務從 Git 儲存庫外的空目錄啟動，專案留在本機。你貼進提示詞的內容都會送到選定的服務。
 

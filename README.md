@@ -1,14 +1,26 @@
-**English** · [繁體中文](README.zh-TW.md)
+<h1 align="center"><img src="images/icon.png" width="84" alt=""><br>Cloud Tasks for Orca</h1>
 
-# Cloud Tasks for Orca
+<p align="center">
+  <b>Computer busy? Delegate the task to a cloud agent and keep coding.</b><br>
+  Cloud Tasks is an unofficial <a href="https://orca.dev">Orca</a> plugin for OpenAI Codex, Claude Code and Google Antigravity. Send text tasks from one sidebar and see which ones need you. A built-in Model Context Protocol (MCP) server lets supported local agents and Bots send tasks and bring replies back to chat.
+</p>
 
-**Give a cloud agent a question. Keep coding. Come back to the answer.**
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.1.0-informational" alt="version 1.1.0"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
+  <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
+  <a href="#find-cloud-tasks-from-an-agent"><img src="https://img.shields.io/badge/MCP%20tools-11-c98a2b" alt="11 MCP tools"></a>
+  <img src="https://img.shields.io/badge/Orca-1.4.320%2B-black" alt="Orca 1.4.320+">
+  <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6" alt="TypeScript 5.9">
+  <img src="https://img.shields.io/badge/Node.js-22.18%2B-5FA04E" alt="Node.js 22.18+">
+  <a href="README.zh-TW.md"><img src="https://img.shields.io/badge/lang-%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-green" alt="繁體中文"></a>
+</p>
 
-Cloud Tasks is an unofficial [Orca](https://orca.dev) plugin for **OpenAI Codex**, **Claude Code** and **Google Antigravity**. Send text tasks from one sidebar, see which runs need attention and continue a Codex conversation in place. A built-in **Model Context Protocol (MCP) server** lets supported local agents and Bots send tasks directly and bring replies back to chat.
+<p align="center"><a href="#install"><b>Install</b></a> · <a href="#why-use-cloud-tasks">Why use it</a> · <a href="#try-a-task">Try a task</a> · <a href="#let-the-agent-fill-the-sidebar">Bot chat</a> · <a href="#find-cloud-tasks-from-an-agent">MCP tools</a> · <a href="#what-has-been-tested">Test results</a></p>
 
-[Why use it](#why-use-cloud-tasks) · [Install](#install) · [Try a task](#try-a-task) · [Bot chat](#let-the-agent-fill-the-sidebar) · [MCP tools](#find-cloud-tasks-from-an-agent) · [Test results](#what-has-been-tested)
-
-![Cloud Tasks for Orca — one sidebar for three cloud coding agents](images/cloud-tasks-hero.png)
+<p align="center"><img src="images/cloud-tasks-hero.png" width="900" alt="Cloud Tasks for Orca: one sidebar for three cloud coding agents"></p>
 
 > **Available in the [Orca community catalog](https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks)** · Each send uses your CLI account and can consume quota. Tasks start in an empty folder outside Git. Your project stays local. Anything you paste into the prompt goes to the selected service.
 
