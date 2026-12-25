@@ -117,22 +117,24 @@ function providers(base, run, place, host, empty) {
 }
 function validate(cmd, input) {
   const fields = { draft: ['provider','key','prompt','returnToChat'], result: ['id','timeoutMs'],
+    dispatch: ['provider','key','prompt','requestId','smoke'], continue: ['id','key','after','prompt','requestId'],
     start: ['provider','key','prompt','smoke','item','event'], get: ['id','key'],
     wait: ['id','timeoutMs','key'], 'follow-up': ['id','after','prompt','key','item','event'] }
   requireThat(Object.hasOwn(fields, cmd) && input && typeof input === 'object' && !Array.isArray(input) &&
     Object.keys(input).every(k => fields[cmd].includes(k)), 'invalid_input')
   if (cmd !== 'result') requireThat(typeof input.key === 'string' && /^[0-9a-f]{32,64}$/.test(input.key), 'invalid_key')
   if ('returnToChat' in input) requireThat(typeof input.returnToChat === 'boolean', 'invalid_input')
+  if (cmd === 'dispatch' || cmd === 'continue') requireThat(validId(input.requestId), 'invalid_request_id')
   if (cmd === 'start' || cmd === 'follow-up') {
     requireThat(Number.isSafeInteger(input.item) && input.item > 0 && typeof input.event === 'string' &&
       /^e[1-9][0-9]{0,13}$/.test(input.event), 'owner_instruction_required')
   }
-  if (cmd === 'start' || cmd === 'draft') {
+  if (cmd === 'start' || cmd === 'draft' || cmd === 'dispatch') {
     requireThat(!('smoke' in input) || typeof input.smoke === 'boolean', 'invalid_input')
     requireThat(typeof input.provider === 'string' && Object.hasOwn(names, input.provider), 'invalid_start')
   } else requireThat(validId(input.id) || (cmd === 'get' && typeof input.id === 'string' && /^[a-f0-9]{8}$/.test(input.id)), 'invalid_id')
-  if (cmd === 'follow-up') requireThat(Number.isSafeInteger(input.after) && input.after > 0, 'invalid_turn')
-  if ('prompt' in input || cmd === 'start' || cmd === 'draft' || cmd === 'follow-up')
+  if (cmd === 'follow-up' || cmd === 'continue') requireThat(Number.isSafeInteger(input.after) && input.after > 0, 'invalid_turn')
+  if ('prompt' in input || ['start','draft','follow-up','dispatch','continue'].includes(cmd))
     requireThat(typeof input.prompt === 'string' && input.prompt.trim() && input.prompt.length <= 32000, 'invalid_prompt')
   if ('timeoutMs' in input) requireThat(Number.isSafeInteger(input.timeoutMs) && input.timeoutMs >= 0 && input.timeoutMs <= 900000, 'invalid_timeout')
 }
@@ -221,7 +223,8 @@ async function step(cmd, input, options, root) {
     available: true, providers: Object.keys(names).filter(p => host.enabled[p]),
     draft: 'Owner reviews and sends in the sidebar. A draft does not spend cloud quota.',
     tracking: 'Use returnToChat=true and wait with cloud_result in this chat. Never post the task as the owner.',
-    direct: 'Requires an exact recent standalone owner comment on an in-progress Bot item in this chat.',
+    direct: 'For an explicit cloud instruction from the person, use cloud_dispatch, then cloud_wait in this chat. No item or click. Use cloud_continue for an authorized Codex follow-up. These tools spend account quota.',
+    item: 'Only cloud_start and cloud_follow_up require a fresh standalone Bot item owner comment.',
     cost: 'Sending, following up and checking Claude can use your own quota.'
   }
   if (cmd === 'result') {
@@ -248,7 +251,11 @@ async function step(cmd, input, options, root) {
   const path = join(root, 'private.json')
   const db = checkFile(path, limit) ? read(path, limit) : { version: 1, kv: { format: 1 }, owners: {}, requests: {} }
   requireThat(db.version === 1 && db.kv.format === 1 && db.owners && db.requests)
-  const grant = hash('owner-comment', input.item, input.event)
+  // Direct delegation trusts the calling Agent to recognize the user's intent.
+  // A request ID is a retry receipt, never evidence of who wrote a message.
+  const direct = cmd === 'dispatch' || cmd === 'continue'
+  const grant = direct ? hash('agent-request', input.requestId) : hash('owner-comment', input.item, input.event)
+  if (direct) cmd = cmd === 'dispatch' ? 'start' : 'follow-up'
   // Keep private command keys inside the existing locked database. A reconnect
   // can recover its own receipt, never a CLI task created with an unrelated key.
   if (options.tool && cmd !== 'draft') {
@@ -312,6 +319,10 @@ async function step(cmd, input, options, root) {
   const existing = store.get(id)
   if (!start) requireThat(existing, 'not_found')
   if (!start || receipt) requireThat(db.owners[id] === owner && db.keys[id] === access, 'not_found')
+  if (cmd === 'follow-up') {
+    const startedDirect = db.requests[existing.idempotencyKey]?.direct === true
+    requireThat(direct === startedDirect, 'wrong_dispatch_mode')
+  }
   const provider = start ? input.provider : existing?.provider
   requireThat(Object.hasOwn(names, provider) && host.enabled[provider] === true, 'disabled')
   const base = join(root, 'jobs')
@@ -339,6 +350,7 @@ async function step(cmd, input, options, root) {
     if (receipt) {
       requireThat(receipt.id === id && receipt.fingerprint === fingerprint, 'conflicting_retry')
       requireThat(existing && existing.turns >= receipt.turn, 'unknown_outcome')
+      requireThat(existing.turns === receipt.turn, 'turn_changed')
     } else {
       requireThat(start ? !existing : provider === 'codex' && existing.turns === input.after &&
         existing.status === 'done' && existing.cloudId, 'invalid_turn')
@@ -346,7 +358,7 @@ async function step(cmd, input, options, root) {
       requireThat(!db.grants[grant], 'instruction_already_used')
       if (!start) requireThat(store.list().filter(t => t.id.startsWith(id.slice(0, 8)) && db.owners[t.id] === owner).length === 1, 'ambiguous_task')
       requireThat(liveCount(service.list()) < host.maxLive, 'busy')
-      await checkInstruction(input, session, options.run)
+      if (!direct) await checkInstruction(input, session, options.run)
       if (agySmoke) trustedSmoke(options.home, empty)
       directory(base, true)
       directory(empty, !smoke)
@@ -358,7 +370,7 @@ async function step(cmd, input, options, root) {
         const current = await authorize(root, options.session.replace(/^orca_session_id:/, ''), options.run, options.tool)
         requireThat(current.owner === owner && current.host.enabled[provider] === true, 'disabled')
         requireThat(reserved + slots(root, 'panel') <= current.host.maxLive, 'busy')
-        await checkInstruction(input, session, options.run)
+        if (!direct) await checkInstruction(input, session, options.run)
         if (options.tool && start) {
           db.toolKeys ??= {}
           db.toolKeys[id] = input.key
@@ -366,7 +378,7 @@ async function step(cmd, input, options, root) {
         db.keys[id] = access
         db.grants[grant] = key
         db.owners[id] = owner
-        db.requests[key] = { id, fingerprint, smoke, turn: start ? 1 : input.after + 1 }
+        db.requests[key] = { id, fingerprint, smoke, direct, turn: start ? 1 : input.after + 1 }
         save() // Even a crash before the first task write must never authorize a retry.
         if (start) {
           await service.create({ provider, prompt: input.prompt, idempotencyKey: key,

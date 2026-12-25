@@ -526,3 +526,10 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - `54d4df2f0bf1ede1afabd685878f4e6f13648f64` 在 Orca 1.4.322 上以 GitHub 安裝版完成一次 Codex 直接派工。驗明當時最新本人留言後執行 `agent.mjs start`、`wait`、`get`。雲端編號存在，第一輪結束，Linux 及隨機挑戰的答案一致，重新讀取未重送。此結果僅屬該版本。[三平台 CI](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51802458828) 與本機三輪八項通過。
 - `b9156f561c1c0cbd25e45228f6e2351a6a73965b` 新增可選的草稿分享，原先要求草稿無法讀回的測試仍保留。另測有明示分享碼、本人送出後的首輪。最初的 MCP 測試未取得收據，修正後通過。獨審後先重現錯誤分享及停用服務仍可讀，再核對 Claude 和 MCP 共 191 項通過。另重現等待期間改選剛啟用的服務會漏回覆，修正後 MCP 7 項通過。
 - 以上回歸測試使用空白 `CLOUD_TASKS_CLIS_WITHIN` 隔離目錄。實機驗收另以 `liveTask` 搭配 `PrivateRuns` 固定在已信任且無版本控制的空目錄。這項測試使用產品供應商程式，不代表每個原生 Agent 已自動收到工具。
+
+### 2026-12-26　安裝版與直接派工
+
+- `0f4115e5b33b3896f8492bb5806e62e0db5a5593` 在 Windows 及 Orca 1.4.322 以 `node scripts/repeat-verify.mjs` 連續通過 8 項，三輪 63、58、61 秒。[三平台 CI](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51812483190) 通過。GitHub 安裝後核對目錄雜湊、七項權限與一個內建 MCP。獨立 SDK 取得七項工具，查詢成功，另六個無參數呼叫被拒絕。這是加入普通聊天直接派工之前的結果。
+- 同版使用安裝目錄的 `liveTask` 和 `PrivateRuns`。三家各一筆，僅用合成資料、已信任的空白非 Git 目錄。Codex 同編號續問重述首輪答案。Claude 自動檢查一次後收到回答。Antigravity 停下後狀態不明，無新提示重新開啟同一交談後核對答案。三家均取得 Linux 和預期的隨機挑戰答案，測試終端機皆已關閉。
+- 同版實際深色面板、狀態列與追蹤草稿均有本機證據。視窗使用中，要求的淺色主題未套用。因改為優先直接派工，測試草稿核對後撤回，沒有發送，不計為草稿實機送出。
+- 新命令的假服務測試先重現重播第一輪收到第二輪回答、初始化指示仍要求代填。修正後 `node --test scripts/mcp-server.test.mjs` 8 項與 `npm run verify` 8 項全過。新版本三輪、真服務與市集須另核對，見對應 PR 及發版紀錄。

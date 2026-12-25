@@ -10,7 +10,7 @@ import { contribution } from './pin-mcp.mjs'
 import { handler, callTool, tools, treeHash } from './mcp-server.mjs'
 
 const { FakeProvider } = await import('../src/core/fakes.ts')
-const { executeTool } = await import('./agent-command.mjs')
+const { executeTool, Refusal } = await import('./agent-command.mjs')
 const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url)))
 const key = 'jaylooloomi.cloud-tasks'
 const sha = 'd'.repeat(64)
@@ -49,8 +49,10 @@ test('manifest starts the pinned server from an unrelated cwd, missing session c
   const responses = out.stdout.trim().split('\n').map(line => JSON.parse(line))
   assert.deepEqual(responses.map(r => r.id), [1, 2, 3])
   assert.equal(responses[0].result.protocolVersion, '2025-06-18')
+  assert.match(responses[0].result.instructions, /cloud_dispatch/)
+  assert.doesNotMatch(responses[0].result.instructions, /never submit it/)
   assert.deepEqual(responses[1].result.tools, tools)
-  assert.equal(tools.length, 7)
+  assert.equal(tools.length, 9)
   assert.ok(tools.some(t => t.name === 'cloud_result'))
   assert.equal(decode(responses[2].result).error, 'missing_orca_context')
   const skill = spawnSync(process.execPath, [
@@ -133,6 +135,9 @@ function fixture(t) {
   }
   env.call = async (name, args) => callTool(name, args, (cmd, input) => executeTool(cmd, input, {
     home, session: env.session, run, tool: { installHash: sha }, providers: { codex }
+  }).catch(err => {
+    if (err instanceof Refusal) return { error: err.message }
+    throw err
   }))
   return env
 }
@@ -231,6 +236,50 @@ test('chat tracking requires review and permits only the first answer in the sam
   assert.equal(e.codex.launched.length, 0)
 })
 
+test('direct agent tool sends without an item or draft, deduplicates retries and binds a follow-up to this turn', async t => {
+  const e = fixture(t)
+  const args = { provider: 'codex', prompt: 'generate a checklist', requestId: 'a'.repeat(32) }
+  e.comment.data = {}
+  for (const bad of [{ ...args, item: 7 }, { ...args, event: 'e2' }, { ...args, requestId: 'short' },
+    { ...args, smoke: true }, { ...args, session }, { ...args, key: 'a'.repeat(32) }])
+    assert.equal((await e.call('cloud_dispatch', bad)).isError, true)
+  e.server.agentsOff.push('codex')
+  assert.equal((await e.call('cloud_dispatch', args)).isError, true)
+  e.server.agentsOff = []
+  e.lease.enabled.codex = false
+  e.publish()
+  assert.equal((await e.call('cloud_dispatch', args)).isError, true)
+  e.lease.enabled.codex = true
+  e.publish()
+  assert.equal(e.codex.launched.length, 0)
+  const dispatch = () => e.call('cloud_dispatch', args)
+  const [a, b] = await Promise.all([dispatch(), dispatch()])
+  const { id } = decode(a)
+  assert.match(id, /^[a-f0-9]{32}$/)
+  assert.equal(decode(b).id, id)
+  assert.equal(existsSync(join(e.root, 'draft.json')), false)
+  assert.equal((await e.call('cloud_dispatch', { ...args, prompt: 'changed' })).isError, true)
+  assert.equal(e.codex.launched.length, 1)
+  e.codex.seen = { status: 'done', code: 'codex_done', patch: { cloudId: 'task_1234', lastReply: 'first' } }
+  assert.equal(decode(await e.call('cloud_wait', { id })).reply, 'first')
+  const more = { id, after: 1, prompt: 'next', requestId: 'b'.repeat(32) }
+  e.place = 'folder:elsewhere'
+  assert.equal((await e.call('cloud_continue', more)).isError, true)
+  e.place = 'folder:demo'
+  assert.equal((await e.call('cloud_continue', { ...more, requestId: args.requestId })).isError, true)
+  assert.equal(decode(await e.call('cloud_continue', more)).turns, 2)
+  assert.equal(decode(await e.call('cloud_continue', more)).reply, undefined)
+  assert.equal(e.codex.launched.length, 2)
+  e.codex.seen = { status: 'done', code: 'codex_done', patch: { cloudId: 'task_1234', lastReply: 'second' } }
+  assert.equal(decode(await e.call('cloud_wait', { id })).reply, 'second')
+  assert.deepEqual(decode(await dispatch()), { error: 'turn_changed' })
+  assert.equal(decode(await e.call('cloud_continue', more)).reply, 'second')
+  const last = { ...more, after: 2, prompt: 'last', requestId: 'c'.repeat(32) }
+  assert.equal(decode(await e.call('cloud_continue', last)).turns, 3)
+  assert.deepEqual(decode(await e.call('cloud_continue', more)), { error: 'turn_changed' })
+  assert.equal(e.codex.launched.length, 3)
+})
+
 test('owner grants survive reconnection without duplicate launches, replies are scoped to this session, workspace and turn', async t => {
   const e = fixture(t)
   const results = await Promise.all([e.call('cloud_start', start), e.call('cloud_start', start)])
@@ -251,6 +300,7 @@ test('owner grants survive reconnection without duplicate launches, replies are 
   e.session = session
   e.comment.id = 'e3'
   e.comment.data.text = 'Follow up Codex #' + id.slice(0, 8) + ' 1\nnext'
+  assert.equal((await e.call('cloud_continue', { id, after: 1, prompt: 'next', requestId: 'd'.repeat(32) })).isError, true)
   const follow = { id, item: 7, event: 'e3', after: 1, prompt: 'next' }
   const reply = decode(await e.call('cloud_follow_up', follow))
   assert.equal(reply.turns, 2)

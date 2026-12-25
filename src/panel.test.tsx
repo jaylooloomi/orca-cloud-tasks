@@ -129,6 +129,59 @@ const row = { type: 'ListItem' }
 const field = { label: '新任務' }
 const selectedService = (p: TestPanel) => p.findAll({ type: 'Button' }).filter(b => b.props.icon === 'check').map(b => b.text)
 const send = button('派到雲端')
+test('filtering and archiving keep active tasks, never touch the composer or make a provider call', async () => {
+  let items = [
+    task({ id: 'one', provider: 'claude', status: 'failed', shortTitle: 'First' }),
+    task({ id: 'two', provider: 'codex', status: 'done', shortTitle: 'Second' }),
+    task({ id: 'three', provider: 'codex', status: 'unknown', shortTitle: 'Third' })
+  ]
+  const { tree, host, refresh } = await show(() => state(items))
+  const v = panel!
+  await v.press(button('Codex'))
+  await v.type(field, 'unsent')
+  await v.press(button('篩選'))
+  await v.press(button('已結束'))
+  await v.press(button('Claude · 1'))
+  assert.equal(v.findAll(row).length, 1)
+  assert.ok(tree().includes('First') && !tree().includes('Second') && tree().includes('未顯示的待處理任務'))
+  await v.press(button('整理'))
+  await v.press(button('封存已結束 · 1'))
+  items[1] = task({ id: 'two', provider: 'codex', status: 'failed', shortTitle: 'Second' })
+  await refresh()
+  assert.ok(v.find(button('確認封存 · 1')))
+  items = [...items, task({ id: 'four', provider: 'claude', status: 'done', shortTitle: 'Fourth' })]
+  await refresh()
+  assert.ok(!v.find(button('確認封存 · 1')))
+  await v.press(button('封存已結束 · 2'))
+  await v.press(button('確認封存 · 2'))
+  assert.ok(tree().includes('沒有符合的任務'))
+  await v.press(button('清除篩選'))
+  assert.equal(v.findAll(row).length, 2)
+  assert.ok(tree().includes('Third') && tree().includes('Second'))
+  assert.ok(!JSON.stringify(v.persisted.plugin).includes('First'))
+  await v.press(button('已封存 · 2'))
+  assert.equal(v.findAll(row).length, 2)
+  await v.press(button('還原符合項目 · 2'))
+  assert.equal(v.findAll(row).length, 4)
+  assert.equal(v.valueOf(field), 'unsent')
+  assert.deepEqual(selectedService(v), ['Codex'])
+  assert.deepEqual((host.callsOf('plugin.request') as { name: string }[]).map(c => c.name), ['tasks.list', 'tasks.list', 'tasks.list'])
+})
+test('a new turn empties the archive without trapping the next archive operation', async () => {
+  let items = [task({ id: 'alpha', status: 'done', shortTitle: 'Alpha', provider: 'codex' })]
+  const { tree, refresh } = await show(() => state(items))
+  const v = panel!
+  await v.press(button('整理'))
+  await v.press(button('封存已結束 · 1'))
+  await v.press(button('確認封存 · 1'))
+  await v.press(button('已封存 · 1'))
+  items = [task({ id: 'alpha', status: 'running', shortTitle: 'Alpha', provider: 'codex', turns: 2 }),
+    task({ id: 'beta', status: 'failed', shortTitle: 'Beta' })]
+  await refresh()
+  await v.press(button('封存已結束 · 1'))
+  await v.press(button('確認封存 · 1'))
+  assert.ok(tree().includes('Alpha') && !tree().includes('Beta'))
+})
 const answered = () => record({ panel: true, id: 'codex-turn', turns: 1, replyTurn: 1, lastReply: 'this answer',
   prompt: 'private original', provider: 'codex', cloudId: 'demo', status: 'done' })
 

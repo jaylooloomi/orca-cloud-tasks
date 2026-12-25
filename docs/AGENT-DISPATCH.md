@@ -1,10 +1,10 @@
 # Cloud Tasks 改版規劃
 
-> **現行入口**　請參照[由 Agent 代填側欄](../README.zh-TW.md#讓-agent-代填側欄)與[原對話派工規則](../README.zh-TW.md#原對話的命令)。[工具探索規劃](AGENT-DISCOVERY.md)列出 MCP、技能與 Bot 分批驗收方式。下方保留各階段的設計紀錄。
+> **2026-12-26 現行入口**　一般聊天明確要求用雲端時，原 Agent 或 Bot 直接使用 `cloud_dispatch`、`cloud_wait` 和 `cloud_continue`，也可使用已安裝命令 `dispatch`、`wait` 和 `continue`。僅在要求審閱時代填草稿。`cloud_start`、`cloud_follow_up` 保留舊的留言驗證。詳見[呼叫範例](../README.zh-TW.md#原對話的命令)與[工具探索](AGENT-DISCOVERY.md)。下方保留早期設計紀錄。
 
 **側欄操作定案（2026-12-25）**　[採用 A 直接輸入](PANEL-INTERACTIONS.md)。原對話保留派工與查詢能力。側欄多一個明確的交辦入口，兩者的任務來源分開。
 
-本機已實作輸入、選擇服務、展開任務及續問，安裝版的驗收進度見驗證紀錄。以下使用方式是目標體驗。早期唯讀側欄和 MCP 探索僅供比較，現行命令以本節及[呼叫範例](../README.zh-TW.md#原對話的命令)為準。
+本機已實作輸入、選擇服務、展開任務及續問，安裝版的驗收進度見驗證紀錄。以下使用方式是目標體驗。以下是 2026-12-25 的階段紀錄。
 
 ### 831ab7a 的呼叫條件
 
