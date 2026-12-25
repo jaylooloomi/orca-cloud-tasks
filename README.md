@@ -75,6 +75,8 @@ Your checkout page has a **Pay** button. A customer double-clicks it on a slow c
 
 On Windows, version 1.1.0 refused every Antigravity MCP call with `unverified_install`, because Orca passes the bare name `orca` to the plugin. Version 1.1.1 reads the CLI path from the plugin’s own lease for that name and keeps all other checks. This is covered by stand-in tests only; a live Antigravity run is still pending.
 
+**Send with a project (off by default, for each task).** A task is text only unless you press **Send with a project** under the text box. For Codex or Claude you then pick a saved environment id from the settings, or, for Claude, a local Git repository from Orca's workspaces. Before the send, the panel shows the repository, branch, commit and commits not yet on GitHub, and it refuses a folder with uncommitted changes. The plugin checks these facts again before the send and before the launch, and a changed fact sends nothing. Agents and MCP tools cannot turn this on. If Claude asks in its terminal whether to upload a repository, answer it there; the plugin never answers that question. Stand-in tests cover these checks. A live send on a real repository is not yet verified.
+
 Claude and Antigravity need an active local workspace to host a terminal. Check the folder and account before handling trust or sign-in prompts. Decline unexpected uploads. If delivery is unclear, check the existing task before sending anything else.
 
 ## Install
