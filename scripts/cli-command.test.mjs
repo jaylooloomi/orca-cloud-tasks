@@ -81,7 +81,7 @@ test('an absolute path equal to the lease still passes unchanged', async t => {
 })
 
 test('an arbitrary relative or unknown bare value is refused as unexpected', async t => {
-  for (const value of [exe, `..${'/'}${exe}`, './orca', 'orca-dev', 'node', 'Orca', '']) {
+  for (const value of ['orca.exe', '../orca.exe', './orca', 'orca-dev', 'node', 'Orca', '']) {
     const f = fixture(t)
     withEnv(t, env(f, value))
     assert.equal(await outcome(f), value === '' ? 'missing_orca_context' : 'unexpected_cli_command', JSON.stringify(value))
@@ -136,5 +136,5 @@ test('the agent script refuses the same way when run from Orca with a bare name'
   const bare = JSON.parse(run('orca').stdout.trim())
   assert.equal(bare.error, 'unavailable_or_unknown_outcome')
   assert.equal(JSON.parse(run(f.other).stdout.trim()).error, 'cli_lease_mismatch')
-  assert.equal(JSON.parse(run(exe).stdout.trim()).error, 'unexpected_cli_command')
+  assert.equal(JSON.parse(run('orca.exe').stdout.trim()).error, 'unexpected_cli_command')
 })
