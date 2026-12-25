@@ -3,6 +3,7 @@ import { MAX_PROMPT_CHARS, PROVIDERS, type ProviderId } from './core/types'
 import { displayName, type TaskDetail, type TaskRow } from './core/view'
 import { langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang } from './i18n'
 import type { Answer, PanelState } from './protocol'
+import { historyChanged, refreshHistory, taskHistory } from './history-controls'
 
 const tasks = atom<TaskRow[] | null>(null)
 const enabled = atom<PanelState['enabled'] | null>(null)
@@ -81,6 +82,8 @@ async function refresh() {
   try {
     const next = await plugin.request('tasks.list', { locale: env.locale })
     if (request !== revision) return
+    if (next.unreadable || !next.settingsRead) historyChanged()
+    else refreshHistory(next.tasks)
     const ids = new Set(next.tasks.map(t => t.id))
     const stale = next.unreadable ? (read(tasks) ?? []).filter(t => !ids.has(t.id)).slice(0, next.unreadable) : []
     set(tasks, [...next.tasks, ...stale])
@@ -116,6 +119,7 @@ async function refresh() {
     if (!active || !saved || !same(active, saved) || read(failed)) await showDetail(active)
   } catch {
     if (request !== revision) return
+    historyChanged()
     set(failed, true)
     set(enabled, null)
     set(expanded, null)
@@ -411,6 +415,10 @@ export default function Panel() {
   const lang = langOf(env.locale)
   const list = read(tasks)
   const error = read(failed)
+  const history = taskHistory(rows(list ?? [], lang), lang, error || read(busy) || !read(enabled), () => {
+    set(expanded, null)
+    void showDetail()
+  })
   return (
     <Stack gap="sm">
       {compose(lang)}
@@ -419,7 +427,8 @@ export default function Panel() {
       {!error && !list ? <Skeleton lines={2} label={ui(lang, 'loading')} /> : null}
       {!error && list?.length === 0 ? <Text muted>{ui(lang, 'empty')}</Text> : null}
       {list?.length ? <Separator /> : null}
-      {rows(list ?? [], lang).map(({ task, title }) => (
+      {list?.length ? history.bar : null}
+      {history.visible.map(({ task, title }) => (
         <Stack key={task.id} gap="xs">
           <List>
             <ListItem icon={read(expanded) === task.id ? 'expand' : 'next'} disabled={error || read(busy)} onPress={() => toggle(task)}>
@@ -435,10 +444,13 @@ export default function Panel() {
             </ListItem>
           </List>
           {!error && read(expanded) === task.id ? (
-            <Box background="muted" radius="md" padding="md">{details(task, lang)}</Box>
+            <Box background="muted" radius="md" padding="md">
+              <Stack gap="xs">{details(task, lang)}{history.single(task)}</Stack>
+            </Box>
           ) : null}
         </Stack>
       ))}
+      {history.more}
     </Stack>
   )
 }

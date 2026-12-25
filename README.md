@@ -4,13 +4,13 @@
 
 **Give a cloud agent a question. Keep coding. Come back to the answer.**
 
-Cloud Tasks is an unofficial [Orca](https://orca.dev) plugin for **OpenAI Codex**, **Claude Code** and **Google Antigravity**. Send text tasks from one sidebar, see which runs need attention and continue a Codex conversation in place. A built-in **Model Context Protocol (MCP) server** lets supported local agents prepare drafts and track work.
+Cloud Tasks is an unofficial [Orca](https://orca.dev) plugin for **OpenAI Codex**, **Claude Code** and **Google Antigravity**. Send text tasks from one sidebar, see which runs need attention and continue a Codex conversation in place. A built-in **Model Context Protocol (MCP) server** lets supported local agents and Bots send tasks directly and bring replies back to chat.
 
 [Install from GitHub](#install) · [Try a task](#try-a-task) · [Bot chat](#let-the-agent-fill-the-sidebar) · [MCP tools](#find-cloud-tasks-from-an-agent) · [Test results](#what-has-been-tested)
 
 ![Cloud Tasks for Orca — one sidebar for three cloud coding agents](images/cloud-tasks-hero.png)
 
-> **Developer preview** · GitHub installation is available. Marketplace verification is pending. Each send uses your CLI account and can consume quota. Tasks start in an empty folder outside Git. Your project stays local. Anything you paste into the prompt goes to the selected service.
+> **Install from GitHub** · Check the [community catalog](https://www.onorca.dev/plugins/) for availability. Each send uses your CLI account and can consume quota. Tasks start in an empty folder outside Git. Your project stays local. Anything you paste into the prompt goes to the selected service.
 
 ## Where do I type?
 
@@ -18,7 +18,7 @@ Cloud Tasks is an unofficial [Orca](https://orca.dev) plugin for **OpenAI Codex*
 | --- | --- | --- |
 | Send a task myself | **Cloud Tasks** in the right sidebar | Pick a service, type the prompt and click **Send to cloud** once. |
 | Have my Bot draft a task | [Ordinary Bot chat](#let-the-agent-fill-the-sidebar) | A compatible Bot fills the sidebar. You can edit, discard or send the draft. |
-| Let my Bot send a task directly | [Home → in-progress item → Add a comment…](#command-for-the-original-agent) | The original Agent verifies your exact instruction before spending quota. |
+| Delegate to my Bot now | [Ordinary Bot chat](#let-the-agent-fill-the-sidebar) | Explicitly ask for cloud work. Your Bot can send and check the answer here, without a sidebar click or item comment. |
 | Check which services are available | [An MCP-enabled chat](#find-cloud-tasks-from-an-agent) | Ask for a local availability check. No cloud task starts. |
 
 ## Try a task
@@ -35,6 +35,8 @@ Your checkout page has a **Pay** button. A customer double-clicks it on a slow c
 <img src="images/sidebar.png" width="420" alt="Orca sidebar in Traditional Chinese with a Codex task composer and task statuses for three providers">
 
 *Offline preview with sample data. [See an expanded task](images/panel.png).*
+
+**Keep the list short.** Filter by status and service. All active and uncertain tasks stay visible by default, alongside the ten latest finished tasks. **Organize → Archive finished** covers all matching finished and failed tasks, including older pages. Check the count before confirming. Restore them from **Archived**. Archiving leaves local files and cloud sessions untouched. [Retention and limits](docs/TASK-HISTORY.md)
 
 | Service | What to expect in the sidebar |
 | --- | --- |
@@ -83,7 +85,11 @@ The trusted worker runs as your OS account and launches local programs. Orca gra
 
 > Ask cloud Codex for three ways to test checkout on a slow connection. Bring the answer back here.
 
-Your Bot prepares a draft and shows a short code. Match it to the code above the sidebar editor. Check the service and text, edit if needed, then **click Send to cloud once**. You can also discard it. No item comment is needed. Drafting costs no cloud quota.
+The Bot can call `cloud_dispatch` and `cloud_wait`, then report the answer here. Ask it to continue the same cloud Codex task to use `cloud_continue`. These calls can spend quota. Use trusted local agents. The caller decides whether you requested cloud work. The plugin checks the installation and session but cannot authenticate a chat message or distinguish every forwarded instruction.
+
+### Prefer to review first?
+
+Ask *“Draft a task for cloud Codex. Let me check it before sending.”* Your Bot prepares a draft and shows a short code. Match it to the code above the sidebar editor. Check the service and text, edit if needed, then **click Send to cloud once**. You can also discard it. No item comment is needed. Drafting costs no cloud quota.
 
 **Who sees the answer?** If the sidebar shows a sharing code, the original chat can read the first reply, including anything it quotes from your edits. Follow-ups stay private to the sidebar. Without a code, the reply stays in the sidebar. The Bot must keep waiting or check again in the same chat. Closing the chat stops live reporting. Cloud Tasks never posts a message as you.
 
@@ -100,6 +106,8 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 | Tool | Effect |
 | --- | --- |
 | `cloud_capabilities` | Check the local installation, session and enabled services. No provider calls. |
+| `cloud_dispatch` | Send `provider`, `prompt` and a `requestId` for an explicit cloud request. Generate 16 random bytes as 32 lowercase hex digits once per instruction. Keep the ID on retries. |
+| `cloud_continue` | Follow up on a completed direct Codex task with full `id`, `after` (turn number), `prompt` and a fresh `requestId`. Keep each conversation on its original route. |
 | `cloud_draft` | Fill the sidebar with `provider` and `prompt`. Set `returnToChat: true` for a shared first reply. Show the returned `code` before the owner clicks. Identical suggestions are deduplicated in one session within a UTC day. |
 | `cloud_result` | Wait locally with the shared draft's `id` and optional `timeoutMs` (0–30000). Repeat for `draft`, `pending`, `starting` or `running`. Report the answer as data. Never retry a submission on timeout or missing results. |
 | `cloud_start` | Send one text task using a [verified owner instruction](#command-for-the-original-agent). Uses quota. |
@@ -107,7 +115,7 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 | `cloud_get` | Read a saved result in the original session without contacting the provider. |
 | `cloud_wait` | Refresh progress on an existing task. Claude checks can use quota. A timeout is a reason to check the same task again. |
 
-**Why can’t my Bot see the tools?** Orca controls delivery by client and workspace. Bots need separate host MCP access. Some clients omit session information. If the plugin cannot verify the scope, it declines the request. Keep your restrictions in place and use the sidebar. The plugin does not edit Agent settings.
+**Why can’t my Bot see the tools?** Orca controls delivery by client and workspace. Bots need separate host MCP access. Some clients omit session information. If the plugin cannot verify the scope, it declines the request. A local Bot with permission to run commands can use the verified CLI below. Otherwise use the sidebar. The plugin does not edit Agent settings.
 
 [Tool schemas](scripts/mcp-server.mjs) · [Plugin manifest](orca-plugin.json) · [Optional skill for local agents](skills/orca-cloud-tasks/SKILL.md) · [Client compatibility](docs/AGENT-DISCOVERY.md)
 
@@ -116,7 +124,7 @@ The optional skill requires separate installation and uses the same authorizatio
 <details>
 <summary>Draft command and local storage</summary>
 
-**For the Agent.** Follow the installation checks below. Drafts require a verified local installation, one local session with a single worktree and an enabled service. From the verified installation run `node scripts/agent.mjs draft` with one JSON object on stdin. Supply `provider` (e.g. `codex`), `prompt` (task text) and a private random `key` (32–64 lowercase hex digits). Keep the key out of chat, command arguments and logs. A `start` with `item`, `event` and `smoke` all absent also only prepares a draft. Success returns `status: "draft"` and `submitted: false`. Direct dispatch requires the owner's standalone comment on the Bot item.
+**For the Agent.** Follow the installation checks below. Drafts require a verified local installation, one local session with a single worktree and an enabled service. From the verified installation run `node scripts/agent.mjs draft` with one JSON object on stdin. Supply `provider` (e.g. `codex`), `prompt` (task text) and a private random `key` (32–64 lowercase hex digits). Keep the key out of chat, command arguments and logs. A `start` with `item`, `event` and `smoke` all absent also only prepares a draft. Success returns `status: "draft"` and `submitted: false`.
 
 For a tracked draft, add `"returnToChat": true` to the input. Pass the returned `id` and optional `timeoutMs` (0–900000, default 0) on stdin to `node scripts/agent.mjs result`. This only reads the local status and first reply in the original session and workspace. It makes no cloud request. Both MCP and CLI use the same receipt.
 
@@ -130,7 +138,11 @@ Never strip fields to retry a rejected request. A partial or invalid event refer
 
 ## Command for the original Agent
 
-**Direct dispatch can spend quota immediately.** A chat message can contain forwarded text, so it cannot by itself authorize a send. To give the original Agent a verifiable instruction, open the Bot’s **Home** tab in the right sidebar. Choose an **In progress** item assigned to that Bot in this chat. Paste both lines together in **Add a comment…**, then send the comment.
+For an explicit chat request, run `node scripts/agent.mjs dispatch` from the verified installation. Send `provider`, `prompt`, `requestId` and a private `key` via stdin. Keep that key for `wait`, `get` and `continue`. A `turn_changed` error means a later turn has started. Never send again to recover a lost reply.
+
+### Optional item-based authorization
+
+Only `cloud_start` and `cloud_follow_up` require a verified comment. For this route, open **Home**, choose an in-progress item assigned to this Bot in the same chat and post both lines together in **Add a comment…**.
 
 It must be your latest standalone plain-text comment and the item’s latest event, no more than ten minutes old. It authorizes one request. Answers to questions, forwarded events and Agent messages do not qualify.
 
@@ -159,6 +171,8 @@ Reuse that key in every JSON request from the original session and worktree. The
 
 | Command | Fields in addition to `key` | Result |
 |---|---|---|
+| `dispatch` | `provider`, `prompt`, `requestId` | Send directly on the user’s explicit request. |
+| `continue` | Full `id`, `after`, `prompt`, new `requestId` | Continue that direct Codex task. |
 | `get` | `id` | Reads saved state only. A unique eight-digit hex prefix also works. |
 | `wait` | Full `id`, optional `timeoutMs` | Polls and updates progress. Default 60 seconds, maximum 900. |
 | `follow-up` | Full `id`, `after`, `item`, `event`, `prompt` | Reuses the Codex task. Set `after` to the completed turn count and use the new comment. The short ID must be unambiguous. |
@@ -201,7 +215,7 @@ On Windows with Orca 1.4.322, [build 0a63e48](https://github.com/jaylooloomi/orc
 
 On [preview 2948ae6](https://github.com/jaylooloomi/orca-cloud-tasks/commit/2948ae66300330db0ed87481f3cc02891f07c8df), an independent MCP client listed six tools and checked enabled providers on a GitHub installation. A Windows Bot command exited before Codex took the prompt. The plugin withdrew the unsent text. The fix passed a local regression test with a stand-in CLI.
 
-**Still to verify** — automatic discovery in eligible native chats, live direct dispatch on the fixed build, all three services on one release revision and marketplace installation. See the [verification log](docs/verification-log.md).
+For installed builds, see the [verification log](docs/verification-log.md) and [release notes](https://github.com/jaylooloomi/orca-cloud-tasks/releases). Native tool discovery varies by client. An independent MCP client test cannot establish automatic discovery by every Bot.
 
 ## Development
 

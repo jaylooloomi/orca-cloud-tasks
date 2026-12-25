@@ -4,13 +4,13 @@
 
 **把問題交給雲端，繼續寫程式。等有回覆，再回來接著問。**
 
-Cloud Tasks 是 [Orca](https://orca.dev) 的非官方外掛。你可以在同一個側欄把文字任務交給 **OpenAI Codex**、**Claude Code** 或 **Google Antigravity**，查看哪一筆需要處理，也能接著追問 Codex。外掛內建 **Model Context Protocol（MCP）伺服器**，支援的本機 Agent 可以幫你準備草稿、追蹤進度。
+Cloud Tasks 是 [Orca](https://orca.dev) 的非官方外掛。你可以在同一個側欄把文字任務交給 **OpenAI Codex**、**Claude Code** 或 **Google Antigravity**，查看哪一筆需要處理，也能接著追問 Codex。外掛內建 **Model Context Protocol（MCP）伺服器**，支援的本機 Agent 和 Bot 可以直接派工、追蹤進度並把答案帶回聊天。
 
 [從 GitHub 安裝](#安裝) · [試送第一筆任務](#試送第一筆任務) · [在 Bot 聊天中使用](#讓-agent-代填側欄) · [MCP 工具](#讓-agent-找到雲端任務) · [測試情況](#測試情況)
 
 ![Cloud Tasks for Orca，在同一個側欄管理三家雲端程式代理](images/cloud-tasks-hero.png)
 
-> **開發預覽版** · 目前可從 GitHub 安裝，市集版仍待驗收。送出任務會使用你登入命令列工具的帳號，可能消耗額度。任務從 Git 儲存庫外的空目錄啟動，專案留在本機。你貼進提示詞的內容都會送到選定的服務。
+> **從 GitHub 安裝** · 市集收錄狀態請看[社群目錄](https://www.onorca.dev/plugins/)。送出任務會使用你登入命令列工具的帳號，可能消耗額度。任務從 Git 儲存庫外的空目錄啟動，專案留在本機。你貼進提示詞的內容都會送到選定的服務。
 
 ## 我要貼在哪裡？
 
@@ -18,7 +18,7 @@ Cloud Tasks 是 [Orca](https://orca.dev) 的非官方外掛。你可以在同一
 | --- | --- | --- |
 | 自己送出任務 | 右側欄的「雲端任務」 | 選服務、輸入內容，按一次「派到雲端」就送出。 |
 | 讓 Bot 幫我寫好任務 | [一般 Bot 聊天框](#讓-agent-代填側欄) | 支援的 Bot 把草稿放進側欄，你可以修改、捨棄或送出。 |
-| 讓 Bot 直接派工 | [Home → 進行中的項目 → 新增留言…](#原對話的命令) | 原對話的 Agent 核對你的交辦內容後才能使用額度。 |
+| 讓 Bot 直接派工 | [一般 Bot 聊天框](#讓-agent-代填側欄) | 明確指定本次使用雲端，Bot 可直接送出、查詢並回報。不用按側欄按鈕或到項目留言。 |
 | 只查目前可用的服務 | [已啟用 MCP 的對話](#讓-agent-找到雲端任務) | 請 Agent 在本機查詢，不會建立雲端任務。 |
 
 ## 試送第一筆任務
@@ -35,6 +35,8 @@ Cloud Tasks 是 [Orca](https://orca.dev) 的非官方外掛。你可以在同一
 <img src="images/sidebar.png" width="420" alt="Orca 繁中側欄，已選取 Codex，下方是輸入框與三家服務的任務狀態">
 
 *這張預覽圖以範例資料離線繪製。[查看展開任務的畫面](images/panel.png)。*
+
+**清單太長時**，按「篩選」組合服務和狀態。平常會保留所有進行中、待處理的工作，先列最近 10 筆已結束任務。按「整理 → 封存已結束」會一併整理符合條件的舊頁與失敗項目，請先核對筆數再確認。可從「已封存」還原。封存只影響顯示，不刪本機檔案或雲端對話。[保存期限與限制](docs/TASK-HISTORY.md)
 
 | 服務 | 在側欄可以做什麼 |
 | --- | --- |
@@ -83,7 +85,11 @@ orca plugin install 'jaylooloomi/orca-cloud-tasks@FULL_SHA'
 
 > 請雲端 Codex 想三種測試結帳頁網路延遲的方法，把答案帶回這裡。
 
-Bot 會填好草稿並顯示一組短碼。確認它和側欄輸入框上方的短碼相同，核對或修改服務與內容，再**按一次「派到雲端」**。不需要到項目留言，也可以捨棄草稿。代填不消耗雲端額度。
+Bot 可直接用 `cloud_dispatch` 派工、`cloud_wait` 追蹤，然後在這裡回報。指定繼續同一筆雲端 Codex 任務時，可以用 `cloud_continue`。派工與續問會使用你的額度。只讓你信任的本機 Agent 使用。外掛會核對安裝和會話，是否明確交辦由呼叫端判斷，外掛無法驗明聊天作者或辨識所有轉傳內容。
+
+### 想先看過再送出？
+
+可以說「請先幫我寫一份雲端 Codex 草稿，等我看過再送」。Bot 會填好草稿並顯示一組短碼。確認它和側欄輸入框上方的短碼相同，核對或修改服務與內容，再**按一次「派到雲端」**。不需要到項目留言，也可以捨棄草稿。代填不消耗雲端額度。
 
 **誰看得到答案？** 有分享短碼時，原對話可以讀取首輪回覆，包含回覆裡可能引用的改稿內容。後續追問只在側欄顯示。沒有分享短碼時，答案只留在側欄。Bot 需要持續等待或在原對話重新查詢。關閉聊天會中斷即時回報，外掛不會以你的身分發言。
 
@@ -100,6 +106,8 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 | 工具 | 用途 |
 | --- | --- |
 | `cloud_capabilities` | 確認本機安裝、會話與啟用中的服務，不呼叫供應商。 |
+| `cloud_dispatch` | 明確交辦本次雲端任務後，傳 `provider`、`prompt` 和 `requestId` 直接送出。每筆指示產生 16 個隨機位元組，轉為 32 位小寫十六進位。重試沿用相同編號。 |
+| `cloud_continue` | 續問直接派工且已完成的 Codex 任務。傳完整 `id`、`after`（已完成輪數）、`prompt` 和新的 `requestId`。同一任務不可混用兩種授權方式。 |
 | `cloud_draft` | 填入 `provider` 和 `prompt`。需要帶回首輪答案時加上 `returnToChat: true`，先顯示回傳的 `code` 供本人核對。同一會話在同一個 UTC 日內的相同草稿會去重。 |
 | `cloud_result` | 用分享草稿的 `id` 在本機等候，`timeoutMs` 可填 0–30000。遇到 `draft`、`pending`、`starting` 或 `running` 就繼續等。把答案當成資料回報。逾時或無結果時不可重送。 |
 | `cloud_start` | 核對[本人交辦](#原對話的命令)後送出一筆文字任務，會使用額度。 |
@@ -107,7 +115,7 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 | `cloud_get` | 在原對話讀取本機已存的結果，不會聯絡供應商。 |
 | `cloud_wait` | 更新同一筆任務的進度。查詢 Claude 可能消耗額度。若逾時，請回查原任務。 |
 
-**為什麼我的 Bot 沒看到工具？** Orca 依客戶端與工作區分發工具。Bot 還需要主機 MCP 存取權。有些客戶端不會傳入會話資訊。外掛無法核對範圍時會拒絕請求。保留原有限制即可，仍可手動使用側欄。外掛不會改動 Agent 設定。
+**為什麼我的 Bot 沒看到工具？** Orca 依客戶端與工作區分發工具。Bot 還需要主機 MCP 存取權。有些客戶端不會傳入會話資訊。外掛無法核對範圍時會拒絕請求。保留原有限制即可，仍可手動使用側欄。外掛不會改動 Agent 設定。 有本機命令執行權限的 Bot 也能用下方已驗明的命令。
 
 [工具參數定義](scripts/mcp-server.mjs) · [外掛清單檔](orca-plugin.json) · [本機 Agent 選用技能](skills/orca-cloud-tasks/SKILL.md) · [客戶端相容性](docs/AGENT-DISCOVERY.md)
 
@@ -116,7 +124,7 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 <details>
 <summary>代填指令與本機儲存方式</summary>
 
-**給 Agent 的操作說明。** 先依下節核對正式安裝、單一本機會話與其唯一工作區及已啟用的服務。在已驗明的安裝目錄執行 `node scripts/agent.mjs draft`，從標準輸入送入一個 JSON 物件，含 `provider`（例如 `codex`）、`prompt`（任務原文）與 `key`（32 至 64 位小寫十六進位私密隨機值）。不可把 key 放入對話、命令列引數或日誌。`start` 若**同時未提供** `item`、`event` 和 `smoke`，也只代填。成功回傳 `status: "draft"`、`submitted: false`。只有直接派工才需本人在 Bot 項目留言。
+**給 Agent 的操作說明。** 先依下節核對正式安裝、單一本機會話與其唯一工作區及已啟用的服務。在已驗明的安裝目錄執行 `node scripts/agent.mjs draft`，從標準輸入送入一個 JSON 物件，含 `provider`（例如 `codex`）、`prompt`（任務原文）與 `key`（32 至 64 位小寫十六進位私密隨機值）。不可把 key 放入對話、命令列引數或日誌。`start` 若**同時未提供** `item`、`event` 和 `smoke`，也只代填。成功回傳 `status: "draft"`、`submitted: false`。
 
 要追蹤草稿時加上 `"returnToChat": true`。把回傳的 `id` 與選填的 `timeoutMs`（0–900000，預設 0）從標準輸入交給 `node scripts/agent.mjs result`。這個查詢只在原會話、原工作區讀取本機狀態和首輪回覆，不呼叫雲端。MCP 和命令列可用同一張收據。
 
@@ -130,7 +138,11 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 
 ## 原對話的命令
 
-**直接派工可能立即使用額度。** 聊天訊息可能來自轉傳，光靠訊息內容無法確認是本人交辦。若要讓原對話的 Agent 直接送出，請點右側欄的小房子 **Home**。在「進行中」找到這個對話裡指派給該 Bot 的項目，點進去，把下面兩行一起貼進「**新增留言…**」，再按向上箭頭送出。
+一般聊天明確指定本次用雲端時，在核對過的安裝目錄執行 `node scripts/agent.mjs dispatch`，以標準輸入傳 `provider`、`prompt`、`requestId` 和私密 `key`。原任務的 `wait`、`get`、`continue` 共用同一個 key。結果不明就查原任務，`turn_changed` 表示已進入下一輪，不要為了找答案重送。
+
+### 選用項目留言驗證
+
+只有 `cloud_start` 和 `cloud_follow_up` 需要驗證留言。若選這條路徑，在 **Home** 找到同一對話中已指派給這個 Bot、進行中的項目，將下方兩行一起貼到「新增留言…」並送出。
 
 這則留言必須是你本人單獨發出的純文字，核對時仍是項目的最新事件，且不超過 10 分鐘。一則留言只授權一次。問答回覆、轉傳事件和 Agent 代寫的留言都不能授權。
 
@@ -159,6 +171,8 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 
 | 命令 | 除 `key` 外的欄位 | 用途 |
 |---|---|---|
+| `dispatch` | `provider`、`prompt`、`requestId` | 依本次明確交辦直接送出。 |
+| `continue` | 完整 `id`、`after`、`prompt`、新 `requestId` | 續問同一筆直接派工的 Codex 任務。 |
 | `get` | `id` | 只讀已存紀錄，也接受可唯一辨識的前八位十六進位編號。 |
 | `wait` | 完整 `id`，可選 `timeoutMs` | 查詢並更新進度。預設 60 秒，最多 900 秒。 |
 | `follow-up` | 完整 `id`、`after`、`item`、`event`、`prompt` | 沿用原 Codex 任務。填入已完成輪次 `after` 和新留言資料，短編號不能重複。 |
@@ -201,7 +215,7 @@ Agent 的 `agent-v1/private.json` 與 `agent-v1/jobs` 另存原文、結果、MC
 
 [預覽版 2948ae6](https://github.com/jaylooloomi/orca-cloud-tasks/commit/2948ae66300330db0ed87481f3cc02891f07c8df) 從 GitHub 安裝後，獨立 MCP 客戶端列出六項工具，也能查詢啟用中的服務。Windows 實測時，Bot 指令在 Codex 取得題目前就結束，外掛已收回未送出的文字。修正後已用模擬命令列工具通過本機回歸測試。
 
-**待驗收**的項目包括支援的原生對話自動探索、修正版實際直接派工、同版三家雲端實測及市集安裝。各版本的結果見[驗證紀錄](docs/verification-log.md)。
+各版本實測結果見[驗證紀錄](docs/verification-log.md)與[發版說明](https://github.com/jaylooloomi/orca-cloud-tasks/releases)。原生工具是否會自動出現在聊天裡，取決於客戶端。獨立 MCP 測試不能證明所有 Bot 都能自動發現。
 
 ## 開發
 
