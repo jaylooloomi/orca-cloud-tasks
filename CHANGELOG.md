@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 (2026-12-26)
+
+- Outline the selected provider with the Orca theme’s primary color. The selected and unselected backgrounds could look identical in the light theme.
+
 ## 1.0.0 (2026-12-26)
 
 - Choose a destination using three equal-width controls with local [service icons](images/providers/README.md). Selecting a service never sends a task.

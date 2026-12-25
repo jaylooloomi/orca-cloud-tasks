@@ -195,6 +195,9 @@ test('the native service toolbar starts unselected, tracks one choice and respec
   const logos = () => v.findAll({ type: 'Image' }).map(n => [n.props.src, n.props.alt])
   const expected = ['codex', 'claude', 'antigravity'].map(id => ['images/providers/' + id + '.png', ''])
   assert.deepEqual(logos(), expected)
+    const outlined = () => ['codex', 'claude', 'antigravity'].filter(id =>
+      v.find({ type: 'Box', testId: id })!.props.border === 'accent')
+    assert.deepEqual(outlined(), [])
   for (const id of ['codex', 'claude', 'antigravity']) {
     const cell = v.find({ type: 'Box', testId: id })!
     assert.equal(cell.props.width, 0)
@@ -206,8 +209,10 @@ test('the native service toolbar starts unselected, tracks one choice and respec
   assert.equal(v.find(send)?.disabled, true)
   await v.press(button('Antigravity'))
   assert.deepEqual(selectedService(v), ['Antigravity'])
+    assert.deepEqual(outlined(), ['antigravity'])
   await v.press(button('Codex'))
   assert.deepEqual(selectedService(v), ['Codex'])
+    assert.deepEqual(outlined(), ['codex'])
   assert.deepEqual(logos(), expected)
   assert.equal(v.find(send)?.disabled, false)
   assert.equal(host.callsOf('plugin.request').length, 1)
