@@ -482,3 +482,10 @@ Windows，Orca 1.4.322，Node 24.13.0。驗證版本 `aecf4cf3ecf46a80d5ad478641
 `orca plugin shot local.cloud-tasks --width 320` 與 455 的深色空白側欄均載入完成、沒有錯誤。初次載入後立刻拍攝曾因面板尚未就緒失敗。視窗可見，指定淺色仍回報深色，未計為淺色通過。開發版以合成的唯讀 Agent 狀態列在 420、1280 px 各拍一次供文件與市集展示，未使用雲端，原始 PNG 直接保存，拍攝後清單與範例檔案皆為零。兩張圖展示不同數量的範例。
 
 獨立複驗通過滿載撤權、舊收據及重啟測試，但桌面會為獨立留言附上 `plain: true`。加上該欄後在隔離副本重現拒絕。修正只放行布林 true，字串、附件、問答與轉傳仍拒絕。修正後 `node --test scripts/agent-command.test.mjs` 四組全過，須重新執行發版驗證。
+
+## 2026-12-25　GitHub 安裝與 Agent 草稿
+
+- `1eeca1d3eadf71577c81baf55fc060f3f45a62c7` 在 Windows 以 Node.js 24.13.0、Orca 1.4.322 執行 `node scripts/repeat-verify.mjs`。乾淨工作樹連續三次各 8 項通過，53、53、52 秒。[CI 51774764402](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51774764402) 三平台首跑通過。獨立複驗確認布林 plain 相容，字串、附件、問答及代發拒絕。
+- 依完整版本執行 `orca plugin install jaylooloomi/orca-cloud-tasks@<SHA>`，核對指紋、七項權限及 99 份檔案的內容雜湊與本機匯出相符，再執行核准命令。確認為 Git 來源、running、非開發版，320 px 深色側欄已載入。不存在的紀錄查詢回 not_found，隔離空白 CLI 的 Bot 代寫事件回 owner_instruction_required，未產生工作或使用雲端額度。
+- `323f5a61ca1293a9b2df0a9ef5bf895c916f2db6` 新增本機草稿。舊版測試無法自動帶入。修正後 `node scripts/verify.mjs` 8 項全過，使用隔離目錄和假服務。獨立複驗發現草稿失效會清空使用者改稿，兩個回歸案例在修正前都取得空字串。
+- `51390a1857187b4517742ee8588d5286600edc50` 在隔離副本只載入 panel.test.tsx 及 agent-draft-integration.test.tsx 後執行 `orca plugin test`，22/22 通過。已修改的文字或服務都會保留，檢查前不可用舊草稿送出。此結果限模擬主機及假 CLI，未計入 L2 或本人按鈕實測。

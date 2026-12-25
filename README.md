@@ -15,12 +15,28 @@ What has been tested, and what has not, is listed [below](#what-has-been-tested)
 <img src="images/sidebar.png" alt="Traditional Chinese sidebar with a task input, service picker and nine sample Agent tasks" width="380">
 </details>
 
-**In development, not yet listed.** Both routes launch new tasks in a dedicated empty folder outside Git. They send the supplied text without attaching your project or applying the legacy Codex environment setting. Anything you paste into the text goes to the service.
+**In development, not yet listed.** Both routes launch new tasks in a dedicated empty folder outside Git. They send the supplied text without attaching your project or applying the legacy Codex environment setting. The service receives any pasted content when you send it.
 
 1. **Sidebar.** Select a service in Cloud Tasks, enter text and press **Send to cloud**. This spends quota without another confirmation. Line breaks and expanding rows do not send work. Claude and Antigravity need an active local workspace to host a terminal. Expand a row for progress, the current reply or access to the original terminal when available. For an eligible panel Codex task with a reply to the finished turn, choose **Follow up**, then **Ask Codex again** to keep the same ID. Cancel sends nothing.
 2. **Bot item in the original chat.** This requires a local Agent that knows how to run the bundled command. Installing the plugin does not teach every Agent to find it. Ordinary chat does not dispatch tasks. There is no automatic MCP integration or guaranteed wake-up.
 
+## Let the Agent fill the sidebar
+
+**Pending acceptance testing.** Ask a command-capable local Agent, “Prepare a Codex draft explaining binary search in two sentences. Leave it for me to send.” This prepares a sidebar task without calling a cloud provider or spending cloud quota.
+
+An empty sidebar form picks up the service and text. If you already have input, a follow-up or a request awaiting verification, resolve that first. Review both fields, edit them or discard the draft. Only when **you press Send to cloud** does the panel submit the service and text currently shown. Look for the reply in that panel row. The drafting Agent cannot use the draft or its key to send the task or retrieve the result.
+
+If the suggestion expires or another window handles it, your edits stay in the current panel and sending is disabled. Check the list first. **Start a separate draft** keeps your edits without sending them. Unsaved edits do not survive closing the panel.
+
+**For the Agent.** Follow the installation checks below. Drafts require a verified local installation, one local session with a single worktree and an enabled service. From the verified installation run `node scripts/agent.mjs draft` with one JSON object on stdin. Supply `provider` (e.g. `codex`), `prompt` (task text) and a private random `key` (32–64 lowercase hex digits). Keep the key out of chat, command arguments and logs. A `start` with `item`, `event` and `smoke` all absent also only prepares a draft. Success returns `status: "draft"` and `submitted: false`. Direct dispatch requires the owner's standalone comment on the Bot item.
+
+Never strip fields to retry a rejected request. A partial or invalid event reference, another chat, a disabled service, a stale follow-up or withdrawn source or content must block submission without falling back to a draft.
+
+**Privacy.** One draft slot is shared across workspaces on this computer under the same OS account. The prompt is stored in plain text in `~/.orca-cloud-tasks/agent-v1/draft.json` and is valid for at most 24 hours. While running, the plugin clears it on expiry, discard or acceptance for submission. The file may remain while the plugin is off. A duplicate-prevention marker without the prompt remains. Keep sensitive material out of drafts.
+
 ## Command for the original Agent
+
+The following rules apply to **direct dispatch**, which bypasses the sidebar send button.
 
 On an **in-progress item assigned to a Bot in this same chat**, post a standalone plain-text comment yourself. Its event must still be the latest on the item and at most ten minutes old when checked. Answers to questions, forwarded messages and Agent text do not qualify. Each comment authorizes one request. Posting the following example can spend quota. Copy just the two lines, without the fences.
 
@@ -48,7 +64,7 @@ Reuse that key in every JSON request from the original session and worktree. The
 | `wait` | Full `id`, optional `timeoutMs` | Polls and updates progress. Default 60 seconds, maximum 900. |
 | `follow-up` | Full `id`, `after`, `item`, `event`, `prompt` | Reuses the Codex task. Set `after` to the completed turn count and use the new comment. The short ID must be unambiguous. |
 
-Keep the full 32-digit hex ID locally. The sidebar shows neutral progress only for Agent tasks. Ask the original Agent to check the existing task and return the current reply there. It must call `wait` to refresh progress. If delivery is uncertain, check the same task before doing anything else. Never resend with a new key or through the sidebar.
+Keep the full 32-digit hex ID locally. The sidebar shows only neutral progress for tasks dispatched directly by the Agent. Ask the original Agent to check the existing task and return the current reply there. It must call `wait` to refresh progress. If delivery is uncertain, check the same task before doing anything else. Never resend with a new key or through the sidebar.
 
 ## Requirements
 
