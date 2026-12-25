@@ -353,7 +353,7 @@ for (const edit of ['text', 'service']) test('keeps ' + edit + ' edits when a di
   assert.ok(!JSON.stringify(panel.persisted).includes(text))
   await panel.press(button('改為另一筆草稿'))
   assert.equal(panel.valueOf(field), text)
-  assert.deepEqual(inputs, [])
+  assert.equal(inputs.length, 0)
   await panel.press(send)
   assert.equal(inputs.length, 1)
   assert.notEqual(inputs[0]!.key, 'agent-' + id)

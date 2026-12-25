@@ -22,7 +22,7 @@ What has been tested, and what has not, is listed [below](#what-has-been-tested)
 
 ## Let the Agent fill the sidebar
 
-**Pending acceptance testing.** Ask a command-capable local Agent, “Prepare a Codex draft explaining binary search in two sentences. Leave it for me to send.” This prepares a sidebar task without calling a cloud provider or spending cloud quota.
+Ask a command-capable local Agent, “Prepare a Codex draft explaining binary search in two sentences. Leave it for me to send.” This prepares a sidebar task without calling a cloud provider or spending cloud quota.
 
 An empty sidebar form picks up the service and text. If you already have input, a follow-up or a request awaiting verification, resolve that first. Review both fields, edit them or discard the draft. Only when **you press Send to cloud** does the panel submit the service and text currently shown. Look for the reply in that panel row. The drafting Agent cannot use the draft or its key to send the task or retrieve the result.
 
@@ -127,7 +127,7 @@ Agent text, replies and run data live separately in `agent-v1/private.json` and 
 
 ## What has been tested
 
-**831ab7a** passed eight local Windows checks and 15/15 isolated panel tests. The development load covered the empty dark panel at 320 and 455 px. Initial macOS CI failed. A later revision, `06cc95a`, passed CI on Windows, macOS and Linux on its first attempt. Neither new route has been live-tested or released. See the [log](docs/verification-log.md).
+On Windows with Orca 1.4.322, the [GitHub build at 0a63e48](https://github.com/jaylooloomi/orca-cloud-tasks/commit/0a63e48ff42a6d6b1a83cf93e85fcf0c82028c90) received a real local Agent draft. The dark panel at 320 and 455 px showed Codex and the sample text before any task started. One panel submission subsequently received a current-turn reply. Direct dispatch from the original chat, randomized checks on all three services and marketplace installation still require verification. See the [log](docs/verification-log.md).
 
 ### Historical baseline (older UI and behavior below)
 

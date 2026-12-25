@@ -489,3 +489,11 @@ Windows，Orca 1.4.322，Node 24.13.0。驗證版本 `aecf4cf3ecf46a80d5ad478641
 - 依完整版本執行 `orca plugin install jaylooloomi/orca-cloud-tasks@<SHA>`，核對指紋、七項權限及 99 份檔案的內容雜湊與本機匯出相符，再執行核准命令。確認為 Git 來源、running、非開發版，320 px 深色側欄已載入。不存在的紀錄查詢回 not_found，隔離空白 CLI 的 Bot 代寫事件回 owner_instruction_required，未產生工作或使用雲端額度。
 - `323f5a61ca1293a9b2df0a9ef5bf895c916f2db6` 新增本機草稿。舊版測試無法自動帶入。修正後 `node scripts/verify.mjs` 8 項全過，使用隔離目錄和假服務。獨立複驗發現草稿失效會清空使用者改稿，兩個回歸案例在修正前都取得空字串。
 - `51390a1857187b4517742ee8588d5286600edc50` 在隔離副本只載入 panel.test.tsx 及 agent-draft-integration.test.tsx 後執行 `orca plugin test`，22/22 通過。已修改的文字或服務都會保留，檢查前不可用舊草稿送出。此結果限模擬主機及假 CLI，未計入 L2 或本人按鈕實測。
+
+## 2026-12-25　正式安裝版代填與 Codex 回覆
+
+Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a83cf93e85fcf0c82028c90`。原七項權限不變，安裝結果為 kept。安裝內容雜湊與本機匯出 102 份檔案相符。[CI 51779648560](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51779648560) 三平台通過。
+
+- 以正式安裝入口 `node scripts/agent.mjs draft` 送入本機合成文字，並以相同 key 測試不含事件的 `start`。兩次都回傳 draft、submitted false，檔案內容相同。於 `orca plugin shot jaylooloomi.cloud-tasks --width 320` 與 455 檢查，實機深色面板自動選好 Codex 和文字，來源未驗證提示、捨棄與送出按鈕都可見，無載入錯誤。當時 runs 為空，也沒有 Agent 私有任務。
+- 19:45:17 面板確認，19:45:43 執行中，19:45:48 已回覆（台北時間）。核對面板任務的防重記號、原合成文字、唯一執行目錄、雲端編號存在及當輪回覆。回覆以簡單加法示範單元測試，面板顯示已回覆。驗收腳本未代按送出或重送，沒有紀錄可證明操作者身分。原始截圖留在本機，沒有把任務識別碼或私密 key 寫入本紀錄。這筆計入本輪 Codex 一筆新任務，不能充當 Linux 隨機挑戰或原對話直接派工的證據。
+- 本機 `node scripts/repeat-verify.mjs` 前兩輪的完整型別檢查失敗。測試對可變陣列斷言等同空陣列，使 TypeScript 將元素縮窄成 never。改為核對長度後第三輪通過，因過程有變更，整組失敗，須重跑。此次修正只影響測試與文件。
