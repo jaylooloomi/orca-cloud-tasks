@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { limited } from './core/fakes'
+import { readResult } from './agent-result'
 import { tempDir, until, world } from './providers/fixtures/kit'
 import * as main from './worker'
 import * as panel from './panel'
@@ -19,7 +20,7 @@ const edited = 'edited synthetic instruction'
 const id = 'ab123456'.repeat(4)
 const key = 'agent-' + id
 
-function fixture() {
+function fixture(returnRoute?: string) {
   const home = tempDir('draft-home-')
   Object.assign(process.env, { HOME: home, USERPROFILE: home, CLOUD_TASKS_CLIS_WITHIN: home })
   assert.equal(homedir(), home)
@@ -35,7 +36,7 @@ function fixture() {
   mkdirSync(root, { recursive: true, mode: 0o700 })
   const file = join(root, 'draft.json')
   const draft = { id, provider: 'codex', prompt: source }
-  writeFileSync(file, JSON.stringify({ version: 1, createdAt: Date.now(), ...draft }), { mode: 0o600 })
+  writeFileSync(file, JSON.stringify({ version: 1, createdAt: Date.now(), ...draft, returnRoute }), { mode: 0o600 })
   return { file, w, draft }
 }
 
@@ -58,6 +59,49 @@ async function open(storage: MockHostOptions['storage'] = {}) {
   }
   return { worker, view, list, tree, close, privateFieldsStayPrivate }
 }
+
+test('only an explicit shared draft can return its first reply, including after restart', async () => {
+  const route = 'adcb017c'.repeat(8)
+  const { w } = fixture(route)
+  const first = await open()
+  let data: MockHostOptions['storage']
+  try {
+    assert.ok(first.tree().includes('shared with chat #adcb017c'))
+    assert.ok(!first.tree().includes(route))
+    await first.view.press({ type: 'Button', text: 'Antigravity' })
+    assert.ok(first.tree().includes('Only status is shared'))
+    await first.view.press({ type: 'Button', text: 'Claude' })
+    assert.ok(first.tree().includes('Only a verified first reply'))
+    await first.view.press(codex)
+    const old = { key, provider: 'codex', prompt: source }
+    for (const input of [old, { ...old, shareWith: 'a'.repeat(12) },
+      { ...old, key: 'manual-key-test-00', shareWith: route.slice(0, 12) }]) {
+      assert.deepEqual(await first.worker.request('tasks.dispatch', input), { ok: false, code: 'task_changed' })
+    }
+    assert.deepEqual(w.calls(), [])
+    assert.equal(readResult(homedir(), route), undefined)
+    await first.view.type(field, edited, { replace: true })
+    await first.view.press(send)
+    const task = (await first.list()).tasks[0]!
+    assert.ok(!JSON.stringify(task).includes(route))
+    await until(() => readResult(homedir(), route)?.status === 'done', 'the automatic first shared answer', 25000)
+    assert.deepEqual(readResult(homedir(), route), { provider: 'codex', status: 'done', reply: 'ECHO:' + edited })
+    await first.privateFieldsStayPrivate()
+  } finally { data = await first.close() }
+  const next = await open(data)
+  try {
+    assert.equal(readResult(homedir(), route)?.reply, 'ECHO:' + edited)
+    const task = (await next.list()).tasks[0]!
+    const result = await next.worker.request('tasks.followUp', { id: task.id, after: 1, text: 'new turn' })
+    assert.ok(result.ok)
+    assert.equal(readResult(homedir(), route), undefined)
+    await until(async () => {
+      await next.worker.request('tasks.check', { id: task.id })
+      return (await next.list()).tasks[0]?.status === 'done'
+    }, 'the private follow-up')
+    assert.equal(readResult(homedir(), route), undefined)
+  } finally { await next.close() }
+})
 
 for (const action of ['send', 'discard']) {
   test('agent handoff: ' + action + ' only on a panel press, including after restart', async () => {

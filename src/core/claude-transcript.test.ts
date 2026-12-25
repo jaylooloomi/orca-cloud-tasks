@@ -22,6 +22,19 @@ const ENDED = `[turn ended ${at}]`
 const QUESTION = `[Claude calls AskUserQuestion ${at}]\n  {"questions":[{"header":"Color","multiSelect":false,"options":[{"description":"Choose red","label":"red"},{"description":"Choose blue","label":"blue"}],"question":"red or blue?"}]}`
 
 describe('a recorded session', () => {
+  it('shares only a single complete turn that starts with the submitted prompt', () => {
+    const prompt = 'Reply with the kernel name and a code'
+    const match = (rows: string[], footer = END) => {
+      const reading = readTranscript(page(rows, footer), prompt)
+      return reading.state === 'turn_ended' && reading.originalTurn === true
+    }
+    assert.equal(match([ASKED, CALL, OUTPUT, SAID, ENDED]), true)
+    assert.equal(match([ASKED, SAID, ENDED, ASKED, SAID, ENDED]), false)
+    assert.equal(match([ASKED, ASKED, SAID, ENDED]), false)
+    assert.equal(match([ASKED, SAID, ENDED], MORE), false)
+    assert.equal(match([ASKED.replace('kernel', 'another'), SAID, ENDED]), false)
+    assert.equal(match([ASKED.replace('UTC]', 'UTC, start only]'), SAID, ENDED]), false)
+  })
   it('has finished its turn when the newest row is the end of a turn', () => {
     const seen = decideClaude(readTranscript(page([ASKED, CALL, OUTPUT, SAID, ENDED])))
     assert.deepEqual(seen, { status: 'done', code: 'claude_turn_ended', patch: { lastReply: 'Linux\n3955b83a911d' } })

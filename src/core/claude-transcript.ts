@@ -18,7 +18,7 @@ import type { Observation } from './provider'
 import { clip, MAX_DETAIL_CHARS, MAX_REPLY_CHARS, type ReasonCode } from './types'
 
 export type ClaudeReading =
-  | { state: 'turn_ended' | 'stopped' | 'working'; reply?: string }
+  | { state: 'turn_ended' | 'stopped' | 'working'; reply?: string; originalTurn?: true }
   | { state: 'question'; question?: string; reply?: string }
   /** The turn has ended, and its last message looks like an error of the CLI. `final`: it says that nothing goes on. */
   | { state: 'error'; reply: string; final: boolean }
@@ -41,7 +41,7 @@ const EMPTY = '[no messages on this page]'
 /** Tools with which Claude waits for the person. */
 const ASKS: readonly string[] = ['AskUserQuestion', 'ExitPlanMode']
 
-export function readTranscript(text: string): ClaudeReading {
+export function readTranscript(text: string, originalPrompt?: string): ClaudeReading {
   const bad = (why: string): ClaudeReading => ({ state: 'unreadable', why })
   const lines = text.split('\n')
   while (lines.length > 0 && lines.at(-1) === '') lines.pop()
@@ -104,7 +104,13 @@ export function readTranscript(text: string): ClaudeReading {
     // A message can arrive during the work, and then this may be the end of the turn before it.
     if (isNoAnswer(words)) return { state: 'unanswered' }
     if (isCliError(words)) return { state: 'error', reply: shown, final: isFinal(words) }
-    return { state: 'turn_ended', ...reply }
+    // Local turn numbers cannot see a user continuing at claude.ai. Only a full,
+    // unambiguous session from the submitted prompt can yield a shareable reply.
+    const first = rows[0]!
+    const originalTurn = originalPrompt !== undefined && complete && messageAt === 0 &&
+      first.kind === 'person' && !first.cut && bodyOf(first) === originalPrompt.trim() &&
+      ends.length === 1 && turn.every(r => ['claude', 'call', 'output', 'ended'].includes(r.kind))
+    return { state: 'turn_ended', ...reply, ...(originalTurn ? { originalTurn: true as const } : {}) }
   }
   if (newest.kind === 'call' && ASKS.includes(newest.tool)) {
     return { state: 'question', question: questionText(bodyOf(newest)), ...reply }

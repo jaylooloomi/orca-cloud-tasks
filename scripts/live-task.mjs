@@ -36,7 +36,9 @@ export async function liveTask(options) {
   const { provider, clis, base, project, port, say, environment, followUp = false, earlier, profile, version, env, now = Date.now } = options
   const { limit = 15 * MINUTE, step = 2 * MINUTE, person = 3 * MINUTE, every = 2000 } = options
   const started = Date.now()
-  const runs = new RunFolders(base, clis)
+  // A local acceptance harness can pin the same pre-trusted empty directory as
+  // the installed command. The public smoke command keeps its original default.
+  const runs = options.runs ?? new RunFolders(base, clis)
   const workspace = { id: 'smoke', name: 'smoke', path: project }
   const saved = new Map()
   /** Every status that was ever saved. */

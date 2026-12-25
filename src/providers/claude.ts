@@ -151,6 +151,9 @@ export class ClaudeProvider implements Provider {
       const failures = unread && auto ? checks.failures + 1 : 0
       const planned = next(failures)
       const seen = decideClaude(reading)
+      if (task.returnRoute && seen.patch?.lastReply !== undefined) {
+        seen.patch.originalTurn = reading.state === 'turn_ended' && reading.originalTurn === true
+      }
       if (reading.state === 'unanswered' && (wasUnanswered(task, this.now()) || (!manual && planned === undefined))) seen.code = 'claude_no_answer'
       const over = unread ? turnEnded(task) : seen.status === 'done' || seen.status === 'failed' || TURN_OVER.has(seen.code)
       const nextAt = over ? undefined : planned
@@ -180,7 +183,7 @@ export class ClaudeProvider implements Provider {
     const outcome = await this.options.check(cli, sessionId, this.options.runs.ensureNeutral())
     switch (outcome.kind) {
       case 'transcript':
-        return readTranscript(outcome.text)
+        return readTranscript(outcome.text, task.returnRoute ? task.prompt : undefined)
       case 'refused':
         return { state: 'unreadable', why: outcome.why, code: outcome.code, says: outcome.says }
       case 'extra_tools':

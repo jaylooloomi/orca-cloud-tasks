@@ -13,6 +13,7 @@ export interface Policy {
   enabled: Record<ProviderId, boolean>
   maxLive: number
   autoCheck: boolean
+  results?: string[]
 }
 
 const ENTRY = fileURLToPath(new URL('../scripts/agent.mjs', import.meta.url))
@@ -70,7 +71,21 @@ export class AgentFeed {
     if (entry && (!entry.isFile() || entry.nlink !== 1)) throw Error('Unsafe agent entry')
     const { codex, claude, antigravity } = policy.enabled
     const body = JSON.stringify({ version: 1, entry: ENTRY, cli: bundledCli(), updatedAt: Date.now(),
+      results: policy.results?.length ? policy.results : undefined,
       enabled: { codex, claude, antigravity }, maxLive: policy.maxLive, autoCheck: policy.autoCheck })
+    this.writeLease(body)
+  }
+
+  // Revoke a stale receipt immediately without extending the settings lease.
+  setResults(results: string[]): void {
+    if (!this.written) return
+    const lease = JSON.parse(this.written)
+    if (JSON.stringify(lease.results ?? []) === JSON.stringify(results)) return
+    if (read(this.lease, 16384) !== this.written) return
+    this.writeLease(JSON.stringify({ ...lease, results: results.length ? results : undefined }))
+  }
+
+  private writeLease(body: string): void {
     const tmp = join(this.root, randomUUID() + '.tmp')
     writeFileSync(tmp, body, { mode: 0o600, flag: 'wx' })
     try {
@@ -89,7 +104,7 @@ export class AgentFeed {
   stop(): void {
     try {
       if (this.written && directory(this.base, false) && directory(this.root, false) &&
-          read(this.lease) === this.written) unlinkSync(this.lease)
+          read(this.lease, 16384) === this.written) unlinkSync(this.lease)
     } catch { /* If inaccessible, the lease still expires after 60 seconds. */ }
   }
 

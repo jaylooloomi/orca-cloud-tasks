@@ -166,6 +166,9 @@ export function adviceText(lang: Lang, code: ReasonCode, canCheck: boolean): str
 const UI = {
   textOnly: ['Text only · no files', '只送文字 · 不傳專案'],
   suggested: ['Agent draft · Source unverified. Review the text and service.', 'Agent 草稿來源未驗證，請核對服務與文字。'],
+  shareFirst: ['Check this draft. The first reply may quote your edits and will be shared with chat', '請核對草稿。首輪回覆可能引用你的修改，將分享給原對話'],
+  shareClaude: ['Only a verified first reply is shared. It may quote your edits. Chat', '只分享可核實的首輪回覆，可能包含你的修改。原對話'],
+  shareStatus: ['Only status is shared with chat', '僅分享狀態給原對話'],
   waitingDraft: ['An Agent draft is waiting. Finish your current draft first.', '有一份 Agent 草稿，請先處理目前的內容。'],
   loadDraft: ['Load draft', '載入草稿'],
   discardDraft: ['Discard draft', '捨棄草稿'],

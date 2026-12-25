@@ -38,10 +38,10 @@ declare module 'orca' {
     /** `locale` is Orca's language: the worker cannot read it and uses it for notifications. */
     'tasks.list': { input: { locale: string }; output: PanelState }
     'tasks.get': { input: { id: string }; output: { task: TaskDetail | null } }
-    'tasks.agentDraft': { input: { id: string }; output: { draft: AgentDraft | null } }
+    'tasks.agentDraft': { input: { id: string }; output: { draft: (Omit<AgentDraft, 'returnRoute'> & { shareWith?: string }) | null } }
     'tasks.discardDraft': { input: { id: string }; output: Answer }
     /** An explicit press in the inline composer. Neither path nor cloud environment comes from the caller. */
-    'tasks.dispatch': { input: { provider: string; prompt: string; key: string }; output: Answer<{ id: string }> }
+    'tasks.dispatch': { input: { provider: string; prompt: string; key: string; shareWith?: string }; output: Answer<{ id: string }> }
     'tasks.receipt': { input: { key: string }; output: { id: string | null } }
     'tasks.create': { input: { provider: string; prompt: string; workspaceId: string; key: string }; output: Answer<{ id: string }> }
     /** `environment` is the Codex environment that the person saw. */

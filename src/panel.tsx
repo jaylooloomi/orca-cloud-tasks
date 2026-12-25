@@ -15,6 +15,7 @@ const service = atom<ProviderId | null>(null)
 // Private drafts live only in this panel, never in named (persisted) atoms.
 const draft = atom('')
 const suggestion = atom<string | null>(null)
+const sharing = atom<string | null>(null)
 const edited = atom(false)
 const available = atom<string | null>(null)
 // Persist only an opaque receipt. A reload or edit after a lost response is not a fresh dispatch.
@@ -58,6 +59,7 @@ async function loadSuggestion(id: string, request: number, selected: ProviderId 
     if (request !== revision || !emptyComposer(selected) || read(available) !== id) return
     if (!result.draft || result.draft.id !== id) { set(notice, ui(langOf(env.locale), 'noDraft')); return }
     set(suggestion, id)
+    set(sharing, result.draft.shareWith ?? null)
     set(edited, false)
     set(service, result.draft.provider)
     set(draft, result.draft.prompt)
@@ -68,6 +70,7 @@ async function loadSuggestion(id: string, request: number, selected: ProviderId 
 
 function clearSuggestion() {
   set(suggestion, null)
+  set(sharing, null)
   set(edited, false)
   set(draft, '')
   set(service, null)
@@ -181,6 +184,7 @@ function compose(lang: Lang) {
   const target = read(follow)
   const provider = target ? 'codex' : read(service)
   const source = target ? null : read(suggestion)
+  const shareWith = source ? read(sharing) : null
   const waiting = read(available)
   const stale = !!source && source !== waiting && !!settings && !read(failed)
   const slot = target ? target.id + ':' + target.after : ''
@@ -199,10 +203,10 @@ function compose(lang: Lang) {
       return t('continued')
     }
     if (provider !== read(service) || value !== read(draft) || source !== read(suggestion) ||
-        (source && source !== read(available))) return t('changed')
+        (source && (source !== read(available) || shareWith !== read(sharing)))) return t('changed')
     const key = read(requestKey) || (source ? 'agent-' + source : globalThis.crypto.randomUUID())
     set(requestKey, key)
-    const result = await plugin.request('tasks.dispatch', { provider, prompt: value, key })
+    const result = await plugin.request('tasks.dispatch', { provider, prompt: value, key, ...(shareWith ? { shareWith } : {}) })
     if (!result.ok) {
       if (['prompt_size', 'prompt_characters', 'prompt_is_session', 'prompt_is_command', 'no_workspace', 'unknown_service', 'service_disabled'].includes(result.code)) set(requestKey, '')
       return error(lang, result)
@@ -232,7 +236,9 @@ function compose(lang: Lang) {
         </Box>
       ) : source ? (
         <Box direction="row" align="center" gap="xs">
-          <Box grow minWidth={0}><Text tone="warning" size="xs">{t('suggested')}</Text></Box>
+          <Box grow minWidth={0}><Text tone="warning" size="xs">{shareWith
+            ? t(provider === 'antigravity' ? 'shareStatus' : provider === 'claude' ? 'shareClaude' : 'shareFirst') + ' #' + shareWith.slice(0, 8)
+            : t('suggested')}</Text></Box>
           <Box shrink={false}>
             <Button size="xs" variant="ghost" disabled={locked || !!read(requestKey)} onPress={() => act(lang, async () => {
               if (source !== read(suggestion) || read(requestKey)) return t('changed')

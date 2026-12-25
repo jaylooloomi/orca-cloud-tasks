@@ -50,7 +50,8 @@ test('manifest starts the pinned server from an unrelated cwd, missing session c
   assert.deepEqual(responses.map(r => r.id), [1, 2, 3])
   assert.equal(responses[0].result.protocolVersion, '2025-06-18')
   assert.deepEqual(responses[1].result.tools, tools)
-  assert.equal(tools.length, 6)
+  assert.equal(tools.length, 7)
+  assert.ok(tools.some(t => t.name === 'cloud_result'))
   assert.equal(decode(responses[2].result).error, 'missing_orca_context')
   const skill = spawnSync(process.execPath, [
     fileURLToPath(new URL('../skills/orca-cloud-tasks/scripts/run.mjs', import.meta.url)), 'cloud_capabilities'
@@ -149,6 +150,85 @@ test('capabilities and drafts consume no quota, reveal no session or key and can
   assert.equal((await e.call('cloud_start', task)).isError, true)
   assert.equal(e.codex.launched.length, 0)
   assert.equal(existsSync(join(e.root, 'private.json')), false)
+})
+
+test('chat tracking requires review and permits only the first answer in the same workspace and conversation', async t => {
+  const e = fixture(t)
+  const task = { provider: 'codex', prompt: start.prompt, returnToChat: true }
+  for (const bad of ['true', 1, null, {}]) {
+    assert.equal((await e.call('cloud_draft', { ...task, returnToChat: bad })).isError, true)
+  }
+  const ticket = decode(await e.call('cloud_draft', task))
+  assert.equal(ticket.submitted, false)
+  assert.match(ticket.id, /^[a-f0-9]{32}$/)
+  const input = { id: ticket.id, timeoutMs: 0 }
+  const result = async () => decode(await e.call('cloud_result', input))
+  assert.equal((await result()).status, 'draft')
+  assert.equal((await e.call('cloud_result', { ...input, session })).isError, true)
+  assert.equal((await e.call('cloud_draft', { provider: 'codex', prompt: start.prompt })).isError, true)
+  const { publishResults: publish } = await import('../src/agent-result.ts')
+  const owned = new Set()
+  const publishResults = (home, tasks) => {
+    e.lease.results = publish(home, tasks, owned)
+    e.publish()
+  }
+  const { returnRoute } = JSON.parse(readFileSync(join(e.root, 'draft.json')))
+  const row = { panel: true, idempotencyKey: 'panel:agent-' + ticket.id, returnRoute,
+    provider: 'codex', status: 'done', prompt: 'private', updatedAt: Date.now(),
+    turns: 1, replyTurn: 1, lastReply: 'the first answer' }
+  const waiting = e.call('cloud_result', { id: ticket.id, timeoutMs: 250 })
+  await new Promise(resolve => setTimeout(resolve, 60))
+  publishResults(e.home, [row])
+  assert.equal(decode(await waiting).reply, row.lastReply)
+  assert.deepEqual(await result(), { provider: 'codex', status: 'done', reply: row.lastReply })
+  e.lease.enabled.codex = false
+  e.publish()
+  assert.equal((await e.call('cloud_result', input)).isError, true)
+  e.lease.enabled.codex = true
+  e.publish()
+  e.session = 'a'.repeat(36)
+  assert.equal((await e.call('cloud_result', input)).isError, true)
+  e.session = session
+  e.place = 'folder:unrelated'
+  assert.equal((await e.call('cloud_result', input)).isError, true)
+  e.place = 'folder:demo'
+  e.server.agentsOff.push('codex')
+  assert.equal((await e.call('cloud_result', input)).isError, true)
+  e.server.agentsOff = []
+  publish(e.home, [], new Set())
+  assert.equal((await result()).reply, row.lastReply)
+  publishResults(e.home, [{ ...row, provider: 'claude', lastReply: 'private browser conversation' }])
+  assert.deepEqual(await result(), { provider: 'claude', status: 'done' })
+  publishResults(e.home, [{ ...row, provider: 'claude', originalTurn: true }])
+  assert.equal((await result()).reply, row.lastReply)
+  e.lease.enabled.claude = false
+  e.publish()
+  assert.equal((await e.call('cloud_result', input)).isError, true)
+  e.lease.enabled.claude = true
+  publishResults(e.home, [{ ...row, provider: 'antigravity' }])
+  assert.deepEqual(await result(), { provider: 'antigravity', status: 'unknown' })
+  publishResults(e.home, [{ ...row, turns: 2, replyTurn: 2, lastReply: 'private follow-up' }])
+  assert.equal((await result()).reply, undefined)
+  publishResults(e.home, [{ ...row, updatedAt: Date.now() - 86400001 }])
+  assert.equal((await result()).reply, undefined)
+  publishResults(e.home, [row])
+  publishResults(e.home, [])
+  assert.equal((await result()).reply, undefined)
+  const revoked = e.call('cloud_result', { id: ticket.id, timeoutMs: 250 })
+  await new Promise(resolve => setTimeout(resolve, 60))
+  e.lease.enabled.codex = false
+  publishResults(e.home, [row])
+  assert.equal((await revoked).isError, true)
+  e.lease.enabled.codex = true
+  e.lease.enabled.claude = false
+  publishResults(e.home, [])
+  const switched = e.call('cloud_result', { id: ticket.id, timeoutMs: 250 })
+  await new Promise(resolve => setTimeout(resolve, 60))
+  e.lease.enabled.claude = true
+  publishResults(e.home, [{ ...row, provider: 'claude', originalTurn: true }])
+  rmSync(join(e.root, 'draft.json'))
+  assert.equal(decode(await switched).reply, row.lastReply)
+  assert.equal(e.codex.launched.length, 0)
 })
 
 test('owner grants survive reconnection without duplicate launches, replies are scoped to this session, workspace and turn', async t => {

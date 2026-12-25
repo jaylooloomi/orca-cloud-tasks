@@ -10,6 +10,7 @@ import { TaskStore } from '../src/core/store.ts'
 import { liveCount } from '../src/core/scheduler.ts'
 import { publishSlots, slots } from '../src/capacity.ts'
 import { AgentDraftSlot } from '../src/agent-draft.ts'
+import { readResult } from '../src/agent-result.ts'
 import { RunFolders } from '../src/providers/runs.ts'
 import { CodexProvider } from '../src/providers/codex.ts'
 import { ClaudeProvider } from '../src/providers/claude.ts'
@@ -76,7 +77,7 @@ function checkEmpty(path) {
 }
 
 // An inherited terminal has Orca credentials even when the caller's process was scrubbed.
-class PrivateRuns extends RunFolders {
+export class PrivateRuns extends RunFolders {
   constructor(base, clis, empty) {
     super(base, clis)
     this.empty = empty
@@ -115,11 +116,13 @@ function providers(base, run, place, host, empty) {
   }
 }
 function validate(cmd, input) {
-  const fields = { draft: ['provider','key','prompt'], start: ['provider','key','prompt','smoke','item','event'], get: ['id','key'],
+  const fields = { draft: ['provider','key','prompt','returnToChat'], result: ['id','timeoutMs'],
+    start: ['provider','key','prompt','smoke','item','event'], get: ['id','key'],
     wait: ['id','timeoutMs','key'], 'follow-up': ['id','after','prompt','key','item','event'] }
   requireThat(Object.hasOwn(fields, cmd) && input && typeof input === 'object' && !Array.isArray(input) &&
     Object.keys(input).every(k => fields[cmd].includes(k)), 'invalid_input')
-  requireThat(typeof input.key === 'string' && /^[0-9a-f]{32,64}$/.test(input.key), 'invalid_key')
+  if (cmd !== 'result') requireThat(typeof input.key === 'string' && /^[0-9a-f]{32,64}$/.test(input.key), 'invalid_key')
+  if ('returnToChat' in input) requireThat(typeof input.returnToChat === 'boolean', 'invalid_input')
   if (cmd === 'start' || cmd === 'follow-up') {
     requireThat(Number.isSafeInteger(input.item) && input.item > 0 && typeof input.event === 'string' &&
       /^e[1-9][0-9]{0,13}$/.test(input.event), 'owner_instruction_required')
@@ -179,13 +182,34 @@ async function authorize(root, session, run, tool) {
       Array.isArray(owned[0].agentsOff) && !owned[0].agentsOff.includes(agent) &&
       owned[0].enabledForNewWorkspaces === true && owned[0].disabledWorkspaceCount === 0, 'scope_unverified')
   }
+  return { host: currentHost(root), session, owner: hash(session, p.worktreeId), place: p.worktreeId }
+}
+
+function currentHost(root) {
   const host = read(join(root, 'host.json'), 16384)
   const age = Date.now() - host.updatedAt
   requireThat(host.version === 1 && isAbsolute(host.entry) && resolve(host.entry) === entry &&
     Number.isSafeInteger(host.updatedAt) && age >= 0 && age <= 60000 &&
     Number.isInteger(host.maxLive) && host.maxLive >= 1 && host.maxLive <= 4 && typeof host.autoCheck === 'boolean' &&
     Object.keys(names).every(k => typeof host.enabled?.[k] === 'boolean'), 'invalid_lease')
-  return { host, session, owner: hash(session, p.worktreeId), place: p.worktreeId }
+  return host
+}
+
+function sharedResult(root, home, id, route, slot) {
+  // The draft may disappear between the lease read and the file read. A second
+  // lease read then sees the worker's receipt instead of incorrectly ending the wait.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const lease = currentHost(root)
+    if (Array.isArray(lease.results) && lease.results.includes(route)) {
+      const record = readResult(home, route)
+      if (record) {
+        requireThat(lease.enabled[record.provider] === true, 'disabled')
+        return record
+      }
+    }
+    if (slot.waiting(id, route)) return { status: 'draft' }
+  }
+  throw new Refusal('not_found')
 }
 
 const limit = 6 * 1024 * 1024
@@ -196,8 +220,30 @@ async function step(cmd, input, options, root) {
   if (cmd === 'capabilities') return {
     available: true, providers: Object.keys(names).filter(p => host.enabled[p]),
     draft: 'Owner reviews and sends in the sidebar. A draft does not spend cloud quota.',
+    tracking: 'Use returnToChat=true and wait with cloud_result in this chat. Never post the task as the owner.',
     direct: 'Requires an exact recent standalone owner comment on an in-progress Bot item in this chat.',
     cost: 'Sending, following up and checking Claude can use your own quota.'
+  }
+  if (cmd === 'result') {
+    const route = hash('return', owner, input.id)
+    const slot = new AgentDraftSlot(options.home)
+    // No command lock, no access to direct tasks, no provider refresh. Revalidate scope
+    // before returning a reply if the caller was waiting while the session changed.
+    const end = Date.now() + (input.timeoutMs ?? 0)
+    let waited = false
+    for (;;) {
+      const value = sharedResult(root, options.home, input.id, route, slot)
+      if (Date.now() >= end || !['draft','pending','starting','running'].includes(value.status)) {
+        if (waited) {
+          const check = await authorize(root, session, options.run, options.tool)
+          requireThat(check.owner === owner, 'not_found')
+          return sharedResult(root, options.home, input.id, route, slot)
+        }
+        return value
+      }
+      waited = true
+      await delay(Math.min(1500, end - Date.now()))
+    }
   }
   const path = join(root, 'private.json')
   const db = checkFile(path, limit) ? read(path, limit) : { version: 1, kv: { format: 1 }, owners: {}, requests: {} }
@@ -227,8 +273,11 @@ async function step(cmd, input, options, root) {
     requireThat(!db.requests[hash('start', input.key)], 'conflicting_retry')
     const prompt = input.prompt.trim()
     requireThat(!promptProblem(input.provider, prompt), 'invalid_prompt')
-    const status = slot.stage({ id: draftId, provider: input.provider, prompt })
+    const returnRoute = input.returnToChat ? hash('return', owner, draftId) : undefined
+    const status = slot.stage({ id: draftId, provider: input.provider, prompt, returnRoute })
     requireThat(status === 'draft', status)
+    if (returnRoute) return { status, submitted: false, id: draftId, code: returnRoute.slice(0, 8),
+      next: 'Show the matching code and ask the person to review and click Send to cloud once. Keep waiting with cloud_result using this id until a reply or attention is needed. Never resubmit.' }
     return { status, submitted: false }
   }
   if (cmd === 'start') {
@@ -360,7 +409,7 @@ export async function executeTool(cmd, input, options) {
   if (cmd === 'start') requireThat('item' in input && 'event' in input, 'owner_instruction_required')
   // A duplicate draft within one day cannot resurrect a handled suggestion.
   const key = cmd === 'draft' ? hash('mcp-draft', input.provider, input.prompt, Math.floor(Date.now() / 86400000)) : random()
-  const result = await execute(cmd, { ...input, key }, options)
+  const result = await execute(cmd, cmd === 'result' ? input : { ...input, key }, options)
   const { terminal, link, ...visible } = result
   return visible
 }
@@ -374,6 +423,7 @@ export async function execute(cmd, input, options) {
   directory(options.home)
   const parent = directory(join(options.home, '.orca-cloud-tasks'))
   const root = directory(join(parent, 'agent-v1'))
+  if (cmd === 'result') return step(cmd, input, options, root)
   const lock = join(root, 'command.lock')
   const end = Date.now() + (input.timeoutMs ?? 60000)
   let last = Date.now()
