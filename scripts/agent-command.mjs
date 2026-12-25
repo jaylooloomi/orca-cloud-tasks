@@ -136,6 +136,10 @@ async function authorize(root, session, run) {
   const { plugins } = await run('plugin', 'list')
   const matches = plugins.filter(x => x.pluginKey === 'jaylooloomi.cloud-tasks' && x.isDev !== true)
   requireThat(matches.length === 1 && matches[0].status === 'running' && matches[0].needsReconsent === false, 'plugin_unavailable')
+  const source = matches[0].source
+  requireThat(['git', 'marketplace'].includes(source?.kind) &&
+    /^https:\/\/github\.com\/jaylooloomi\/orca-cloud-tasks(?:\.git)?\/?$/i.test(source.url) &&
+    /^[0-9a-f]{40}$/.test(source.resolvedCommit), 'unverified_install')
   const host = read(join(root, 'host.json'), 16384)
   const age = Date.now() - host.updatedAt
   requireThat(host.version === 1 && isAbsolute(host.entry) && resolve(host.entry) === entry &&

@@ -15,6 +15,14 @@ export interface Policy {
 }
 
 const ENTRY = fileURLToPath(new URL('../scripts/agent.mjs', import.meta.url))
+
+/** The plugin host starts in Orca's executable directory. Never search the caller's project or PATH. */
+function bundledCli(): string | undefined {
+  const resource = process.platform === 'darwin' ? join(process.cwd(), '..', 'Resources') : join(process.cwd(), 'resources')
+  const file = process.platform === 'win32' ? 'orca.exe' : process.platform === 'darwin' ? 'orca' : 'orca-ide'
+  const cli = join(resource, 'bin', file)
+  return lstatSync(cli, { throwIfNoEntry: false })?.isFile() ? cli : undefined
+}
 const MAX_BYTES = 2048
 const FIELDS = new Set(['version', 'id', 'provider', 'createdAt', 'updatedAt', 'status', 'queued', 'turns', 'answeredTurn'])
 
@@ -84,7 +92,7 @@ export class AgentFeed {
     const entry = lstatSync(ENTRY, { throwIfNoEntry: false })
     if (entry && (!entry.isFile() || entry.nlink !== 1)) throw Error('Unsafe agent entry')
     const { codex, claude, antigravity } = policy.enabled
-    const body = JSON.stringify({ version: 1, entry: ENTRY, updatedAt: Date.now(),
+    const body = JSON.stringify({ version: 1, entry: ENTRY, cli: bundledCli(), updatedAt: Date.now(),
       enabled: { codex, claude, antigravity }, maxLive: policy.maxLive, autoCheck: policy.autoCheck })
     const tmp = join(this.root, randomUUID() + '.tmp')
     writeFileSync(tmp, body, { mode: 0o600, flag: 'wx' })

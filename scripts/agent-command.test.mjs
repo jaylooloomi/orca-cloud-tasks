@@ -23,7 +23,7 @@ test('local caller, one launch, current answer only, scoped retrieval and disabl
   lease()
   const codex = new FakeProvider('codex')
   codex.supportsFollowUp = true
-  const plugin = { pluginKey: 'jaylooloomi.cloud-tasks', status: 'running', needsReconsent: false }
+  const plugin = fakeOrca('plugin', 'list').plugins[0]
   const options = { home, session: '01234567-89ab-4cde-1234-123456789012',
     providers: { codex, claude: new FakeProvider('claude'), antigravity: new FakeProvider('antigravity') },
     run: async (kind, _, id) => kind === 'agent' ? { orcaSessionId: id.slice(16),
@@ -37,6 +37,8 @@ test('local caller, one launch, current answer only, scoped retrieval and disabl
   await assert.rejects(execute('start', request, { ...options, run: (...args) => args[0] === 'plugin'
     ? { plugins: [{ ...plugin, name: 'Cloud Tasks', isDev: true }] } : options.run(...args) }), /plugin_unavailable/)
   assert.equal(codex.launched.length, 0)
+  await assert.rejects(execute('start', request, { ...options, run: (...args) => args[0] === 'plugin'
+    ? { plugins: [{ ...plugin, source: { ...plugin.source, url: 'https://example.invalid/other' } }] } : options.run(...args) }), /unverified_install/)
   const [one, two] = await Promise.all([call('start', request), call('start', request)])
   const { id } = one
   assert.equal(id, two.id)
@@ -87,7 +89,8 @@ function fakeOrca(kind, action, id, ...args) {
   if (kind === 'agent' && action === 'show' && id === 'orca_session_id:' + session)
     return { orcaSessionId: session, places: [{ orcaSessionId: session, hostId: 'local', worktreeId: 'demo::/tmp/demo' }] }
   if (kind === 'plugin' && action === 'list')
-    return { plugins: [{ pluginKey: 'jaylooloomi.cloud-tasks', isDev: false, status: 'running', needsReconsent: false }] }
+    return { plugins: [{ pluginKey: 'jaylooloomi.cloud-tasks', isDev: false, status: 'running', needsReconsent: false,
+      source: { kind: 'git', url: 'https://github.com/jaylooloomi/orca-cloud-tasks.git', resolvedCommit: 'a'.repeat(40) } }] }
   if (kind === 'terminal' && action === 'create' && id === '--worktree' && args[0] === 'id:demo::/tmp/demo')
     return { terminal: { handle: 'mock-handle' } }
   throw new Error('unexpected call')
@@ -155,7 +158,12 @@ test('real terminal adapters prepare local launchers but the fake port never run
 
 import { spawnSync } from 'node:child_process'
 test('stdin CLI, no ambient Orca or user home, mocked local CLI and no actual terminal', t => {
-  const { home, root } = sandbox(t)
+  const { home, root, host, publish } = sandbox(t)
+  const bin = join(home, 'resources', 'bin')
+  mkdirSync(bin, { recursive: true })
+  host.cli = join(bin, process.platform === 'win32' ? 'orca.exe' : process.platform === 'darwin' ? 'orca' : 'orca-ide')
+  writeFileSync(host.cli, 'intercepted')
+  publish()
   const smoke = join(home, 'cloud-tasks-smoke', 'empty')
   mkdirSync(smoke, { recursive: true })
   const shim = join(home, 'fake-orca.mjs')
@@ -165,7 +173,7 @@ test('stdin CLI, no ambient Orca or user home, mocked local CLI and no actual te
     'const session = ' + JSON.stringify(session),
     fakeOrca.toString(),
     'child.execFile = (cmd, args, options, callback) => {',
-    "  if (cmd !== 'orca' || args.slice(-3).join(' ') !== '--environment local --json') throw Error('wrong host')",
+    "  if (cmd !== " + JSON.stringify(host.cli) + " || args.slice(-3).join(' ') !== '--environment local --json') throw Error('wrong host')",
     '  const result = fakeOrca(...args.slice(0,-3))',
     '  callback(null, { stdout: JSON.stringify({ ok: true, result }) })',
     '}',
