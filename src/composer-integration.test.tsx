@@ -11,7 +11,7 @@ import * as panel from './panel'
 
 const test = limited(run)
 const button = (text: string) => ({ type: 'Button', text })
-const row = { type: 'ListItem' }
+const row = { type: 'ListItem', text: /^(?!(?:Codex|Claude|Antigravity)$).+/ }
 const field = { label: '新任務' }
 
 async function fixture(feed = false) {
@@ -43,7 +43,7 @@ async function fixture(feed = false) {
   const list = async () => (await worker.request('tasks.list', { locale: 'zh-TW' })).tasks
   const tree = () => JSON.stringify(view.tree())
   async function submit(provider: 'codex' | 'claude' | 'antigravity', text: string) {
-    await view.press(button(SERVICE_NAMES[provider]))
+    await view.press({ type: 'ListItem', text: SERVICE_NAMES[provider] })
     await view.type(field, text)
     assert.equal(w.calls().length, 0)
     const presses = await Promise.allSettled([view.press(button('派到雲端')), view.press(button('派到雲端'))])

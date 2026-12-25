@@ -124,10 +124,11 @@ test('worker reasons retain both translations', async () => {
   await show(() => state([]))
 })
 
-const button = (text: string) => ({ type: 'Button', text })
-const row = { type: 'ListItem' }
+const button = (text: string) => ({ type: ['Codex', 'Claude', 'Antigravity'].includes(text) ? 'ListItem' : 'Button', text })
+const row = { type: 'ListItem', text: /^(?!(?:Codex|Claude|Antigravity)$).+/ }
 const field = { label: '新任務' }
-const selectedService = (p: TestPanel) => p.findAll({ type: 'Button' }).filter(b => b.props.icon === 'check').map(b => b.text)
+const selectedService = (p: TestPanel) => ['Codex', 'Claude', 'Antigravity'].filter(name =>
+  p.find(button(name))?.props.current === true)
 const send = button('派到雲端')
 test('filtering and archiving keep active tasks, never touch the composer or make a provider call', async () => {
   let items = [
@@ -191,6 +192,15 @@ test('the native service toolbar starts unselected, tracks one choice and respec
   const { host } = await show(() => data)
   const v = panel!
   assert.deepEqual(selectedService(v), [])
+  const logos = () => v.findAll({ type: 'Image' }).map(n => [n.props.src, n.props.alt])
+  const expected = ['codex', 'claude', 'antigravity'].map(id => ['images/providers/' + id + '.png', ''])
+  assert.deepEqual(logos(), expected)
+  for (const id of ['codex', 'claude', 'antigravity']) {
+    const cell = v.find({ type: 'Box', testId: id })!
+    assert.equal(cell.props.width, 0)
+    assert.equal(cell.props.minWidth, 0)
+    assert.equal(cell.props.grow, true)
+  }
   assert.equal(v.find(button('Claude'))?.disabled, true)
   await v.type(field, 'synthetic request')
   assert.equal(v.find(send)?.disabled, true)
@@ -198,6 +208,7 @@ test('the native service toolbar starts unselected, tracks one choice and respec
   assert.deepEqual(selectedService(v), ['Antigravity'])
   await v.press(button('Codex'))
   assert.deepEqual(selectedService(v), ['Codex'])
+  assert.deepEqual(logos(), expected)
   assert.equal(v.find(send)?.disabled, false)
   assert.equal(host.callsOf('plugin.request').length, 1)
 })

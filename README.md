@@ -34,7 +34,7 @@ Your checkout page has a **Pay** button. A customer double-clicks it on a slow c
 
 <img src="images/sidebar.png" width="420" alt="Orca sidebar in Traditional Chinese with a Codex task composer and task statuses for three providers">
 
-*Offline preview with sample data. [See an expanded task](images/panel.png).*
+*Sample tasks from the earlier text picker. The three services now have [local icons](images/providers/README.md) and equal widths. [See an expanded task](images/panel.png).*
 
 **Keep the list short.** Filter by status and service. All active and uncertain tasks stay visible by default, alongside the ten latest finished tasks. **Organize → Archive finished** covers all matching finished and failed tasks, including older pages. Check the count before confirming. Restore them from **Archived**. Archiving leaves local files and cloud sessions untouched. [Retention and limits](docs/TASK-HISTORY.md)
 

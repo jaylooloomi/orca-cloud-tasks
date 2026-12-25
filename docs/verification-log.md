@@ -533,3 +533,11 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 同版使用安裝目錄的 `liveTask` 和 `PrivateRuns`。三家各一筆，僅用合成資料、已信任的空白非 Git 目錄。Codex 同編號續問重述首輪答案。Claude 自動檢查一次後收到回答。Antigravity 停下後狀態不明，無新提示重新開啟同一交談後核對答案。三家均取得 Linux 和預期的隨機挑戰答案，測試終端機皆已關閉。
 - 同版實際深色面板、狀態列與追蹤草稿均有本機證據。視窗使用中，要求的淺色主題未套用。因改為優先直接派工，測試草稿核對後撤回，沒有發送，不計為草稿實機送出。
 - 新命令的假服務測試先重現重播第一輪收到第二輪回答、初始化指示仍要求代填。修正後 `node --test scripts/mcp-server.test.mjs` 8 項與 `npm run verify` 8 項全過。新版本三輪、真服務與市集須另核對，見對應 PR 及發版紀錄。
+
+### 2026-12-26　九個工具與歷程
+
+- `bd9a27a0b361d63f1eef27504beefe43984ba815` 在 Windows / Orca 1.4.322 以 `node scripts/repeat-verify.mjs` 通過 3 輪，每輪 8 項，104、83、95 秒。三平台 [PR CI](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51815214809) 及[合併後 CI](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51816463831) 通過，合併前後檔案樹相同。
+- 從 GitHub 指定該提交安裝。只含原七項權限與內建 MCP。獨立 SDK 列出九項工具，三個服務均可用，其餘八項傳空參數皆被拒絕。未另開 Bot 主機 MCP。實際原對話走安裝目錄的 `agent.mjs dispatch`、`wait`、`get`，Codex 加 `continue`。不需要留言或側欄點擊。三家各一筆，已信任空目錄與合成指令，每題比對 Linux 與隨機值的 SHA-256 前十二碼。
+- Codex 前兩輪均收到正確回覆，雲端編號一致，第二輪還能重述第一輪答案。Claude 一次自動查詢後完成。Antigravity 先執行中，後狀態不明，答案符合。測試程式原本要求重開後另外收到新觀察值，實際上同編號無新工作的情況不會發新事件。改查同一輪既存狀態及重開編號，仍為不明，未重送。三個專用終端機均已關閉。
+- 已拍安裝版 320、380、455 像素、狀態列與重啟後的任務。主機的 restart 命令會先停下 worker，當時租約消失，啟用後重新確認為 running，九個工具再查通過。隔離桌面使用同版程式與合成紀錄核對深淺色、空狀態、讀取失敗、草稿及篩選。沒有驗證每個原生聊天自動發現，也無 Windows 通知送達證據。
+- 後續圖示版先以 Image 放入 Button，Orca 拒絕非文字內容。改採整格 ListItem。最初測試查找最內層 Box，無法確認外層等寬規則，改依固定鍵檢查三格。面板和兩組整合測試 31 項通過。最終版本驗收另列於 GitHub 發版紀錄。

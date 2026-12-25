@@ -2,6 +2,8 @@
 
 ## 1.0.0 (2026-12-26)
 
+- Choose a destination using three equal-width controls with local [service icons](images/providers/README.md). Selecting a service never sends a task.
+
 - Contribute nine local MCP tools and provide an optional [Agent skill](skills/orca-cloud-tasks/SKILL.md). Verify the installed tree and the authorized scope at use time. Recognize the official community mirror when the catalog identifies this repository. Installed-client coverage is pending.
 
 - Send text to Codex, Claude or Antigravity from the English or Traditional Chinese sidebar. **Send to cloud** submits directly. New tasks use a dedicated empty directory without attaching a project or selecting a Codex environment.

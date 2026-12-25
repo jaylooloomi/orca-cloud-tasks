@@ -12,7 +12,7 @@ import * as panel from './panel'
 
 const test = limited(run)
 const field = { label: 'New task' }
-const codex = { type: 'Button', text: 'Codex' }
+const codex = { type: 'ListItem', text: 'Codex' }
 const send = { type: 'Button', text: 'Send to cloud' }
 const discard = { type: 'Button', text: 'Discard draft' }
 const source = 'synthetic task'
@@ -68,9 +68,9 @@ test('only an explicit shared draft can return its first reply, including after 
   try {
     assert.ok(first.tree().includes('shared with chat #adcb017c'))
     assert.ok(!first.tree().includes(route))
-    await first.view.press({ type: 'Button', text: 'Antigravity' })
+    await first.view.press({ type: 'ListItem', text: 'Antigravity' })
     assert.ok(first.tree().includes('Only status is shared'))
-    await first.view.press({ type: 'Button', text: 'Claude' })
+    await first.view.press({ type: 'ListItem', text: 'Claude' })
     assert.ok(first.tree().includes('Only a verified first reply'))
     await first.view.press(codex)
     const old = { key, provider: 'codex', prompt: source }
@@ -113,7 +113,7 @@ for (const action of ['send', 'discard']) {
       const { view, worker, list, tree } = first
       assert.deepEqual((await list()).tasks, [])
       assert.equal(view.valueOf(field), source, 'the idle composer should load the file without a press')
-      assert.equal(view.find(codex)?.props.icon, 'check')
+      assert.equal(view.find(codex)?.props.current, true)
       assert.deepEqual(await worker.request('tasks.agentDraft', { id }), { draft })
       assert.deepEqual(await worker.request('tasks.agentDraft', { id: 'b'.repeat(32) }), { draft: null })
       assert.equal((await worker.request('tasks.receipt', { key })).id, null)
@@ -147,7 +147,7 @@ for (const action of ['send', 'discard']) {
         const event = worker.posts.filter(p => p.event === 'tasks.changed').at(-1)!
         await view.post('tasks.changed', event.payload as { live: number })
         assert.ok(!tree().includes(edited))
-        await view.press({ type: 'ListItem' })
+        await view.press({ type: 'ListItem', text: /#/ })
         assert.ok(tree().includes('ECHO:' + edited))
         assert.deepEqual(w.calls('codex').map(c => c.stdin), [edited])
       }
