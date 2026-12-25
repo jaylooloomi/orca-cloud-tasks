@@ -356,12 +356,12 @@ function details(row: TaskRow, lang: Lang) {
   const redundant = current && d.reply && (d.reason?.code === 'codex_done' || d.reason?.code === 'claude_turn_ended')
   // Antigravity never reaches done: a stopped agent shows its last answer, labelled as not confirmed finished.
   const state = explainState(d, current, !!redundant)
-  const follow = explainFollowUp(d)
+  const followLine = explainFollowUp(d)
   return (
     <Stack gap="sm">
       {state === 'stopped' ? <Text size="sm">{ui(lang, 'agyStoppedAnswer')}</Text> : state === 'reason' ? <Text size="sm">{reasonText(lang, d.reason!.code, d.reason!.because)}</Text> : null}
-      {follow === 'close_cli' ? <Text size="sm">{t('closeCliFirst')}</Text> : follow === 'no_id' ? <Text size="sm">{t('noConversationId')}</Text> : null}
-      {follow === 'claude_link' ? <Text size="sm">{t('claudeNoFollowUp')} {d.link}</Text> : null}
+      {followLine === 'close_cli' ? <Text size="sm">{t('closeCliFirst')}</Text> : followLine === 'no_id' ? <Text size="sm">{t('noConversationId')}</Text> : null}
+      {followLine === 'claude_link' ? <Text size="sm">{t('claudeNoFollowUp')} {d.link}</Text> : null}
       {(current || state === 'stopped') && d.reply ? <Text>{answerText(d.reply)}</Text> : null}
       <Box direction="row" wrap gap="xs">
         {d.hasTerminal ? <Button size="sm" disabled={locked} onPress={() => act(lang, async () => {
