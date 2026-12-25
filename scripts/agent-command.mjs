@@ -113,19 +113,47 @@ function providers(base, run, place, host, empty) {
   }
 }
 function validate(cmd, input) {
-  const fields = { start: ['provider','key','prompt','smoke'], get: ['id'], wait: ['id','timeoutMs'], 'follow-up': ['id','after','prompt'] }
+  const fields = { start: ['provider','key','prompt','smoke','item','event'], get: ['id','key'],
+    wait: ['id','timeoutMs','key'], 'follow-up': ['id','after','prompt','key','item','event'] }
   requireThat(Object.hasOwn(fields, cmd) && input && typeof input === 'object' && !Array.isArray(input) &&
     Object.keys(input).every(k => fields[cmd].includes(k)), 'invalid_input')
+  requireThat(typeof input.key === 'string' && /^[0-9a-f]{32,64}$/.test(input.key), 'invalid_key')
+  if (cmd === 'start' || cmd === 'follow-up') {
+    requireThat(Number.isSafeInteger(input.item) && input.item > 0 && typeof input.event === 'string' &&
+      /^e[1-9][0-9]{0,13}$/.test(input.event), 'owner_instruction_required')
+  }
   if (cmd === 'start') {
     requireThat(!('smoke' in input) || typeof input.smoke === 'boolean', 'invalid_input')
-    requireThat(typeof input.provider === 'string' && Object.hasOwn(names, input.provider) &&
-      typeof input.key === 'string' && /^[a-zA-Z0-9_-]{16,128}$/.test(input.key), 'invalid_start')
+    requireThat(typeof input.provider === 'string' && Object.hasOwn(names, input.provider), 'invalid_start')
   } else requireThat(validId(input.id) || (cmd === 'get' && typeof input.id === 'string' && /^[a-f0-9]{8}$/.test(input.id)), 'invalid_id')
   if (cmd === 'follow-up') requireThat(Number.isSafeInteger(input.after) && input.after > 0, 'invalid_turn')
   if ('prompt' in input || cmd === 'start' || cmd === 'follow-up')
     requireThat(typeof input.prompt === 'string' && input.prompt.trim() && input.prompt.length <= 32000, 'invalid_prompt')
   if ('timeoutMs' in input) requireThat(Number.isSafeInteger(input.timeoutMs) && input.timeoutMs >= 0 && input.timeoutMs <= 900000, 'invalid_timeout')
 }
+// An Agent's own text or a forwarded chat cannot establish permission to spend quota.
+// A fresh, standalone owner comment has an actor and a stable id assigned by Orca.
+async function checkInstruction(input, session, run) {
+  const cursor = Number(input.event.slice(1)) - 1
+  const result = await run('bot', 'item', 'show', String(input.item), ...(cursor ? ['--after', 'e' + cursor] : []))
+  const item = result?.item
+  const comment = result?.events?.at(-1)
+  const age = Date.now() - comment?.at
+  requireThat(item?.number === input.item && item.chat?.id === session &&
+    item.status === 'in_progress' && item.lastEventId === input.event && item.assignee?.kind === 'bot' &&
+    comment?.id === input.event && comment.kind === 'commented' && comment.actor?.kind === 'owner' &&
+    Object.keys(comment.actor).length === 1 && comment.data && !comment.data.answers &&
+    Object.keys(comment.data).every(k => k === 'text' || k === 'requestId') &&
+    Number.isSafeInteger(comment.at) && age >= 0 && age <= 10 * 60 * 1000, 'owner_instruction_required')
+  const line = input.id ? '續問 Codex #' + input.id.slice(0, 8) + ' ' + input.after
+    : '派到雲端 ' + names[input.provider]
+  const english = input.id ? 'Follow up Codex #' + input.id.slice(0, 8) + ' ' + input.after
+    : 'Send to cloud ' + names[input.provider]
+  const text = comment.data.text
+  requireThat(typeof text === 'string' && [line, english].some(prefix =>
+    text.replaceAll('\r\n', '\n') === prefix + '\n' + input.prompt.replaceAll('\r\n', '\n')), 'instruction_mismatch')
+}
+
 async function authorize(root, session, run) {
   requireThat(typeof session === 'string' && /^[a-f0-9-]{36}$/.test(session), 'no_session')
   const shown = await run('agent', 'show', 'orca_session_id:' + session)
@@ -146,14 +174,14 @@ async function authorize(root, session, run) {
     Number.isSafeInteger(host.updatedAt) && age >= 0 && age <= 60000 &&
     Number.isInteger(host.maxLive) && host.maxLive >= 1 && host.maxLive <= 4 && typeof host.autoCheck === 'boolean' &&
     Object.keys(names).every(k => typeof host.enabled?.[k] === 'boolean'), 'invalid_lease')
-  return { host, owner: hash(session, p.worktreeId), place: p.worktreeId }
+  return { host, session, owner: hash(session, p.worktreeId), place: p.worktreeId }
 }
 
 const limit = 6 * 1024 * 1024
 async function step(cmd, input, options, root) {
   directory(dirname(root))
   directory(root)
-  const { host, owner, place } = await authorize(root, options.session?.replace(/^orca_session_id:/, ''), options.run)
+  const { host, owner, place, session } = await authorize(root, options.session?.replace(/^orca_session_id:/, ''), options.run)
   const path = join(root, 'private.json')
   const db = checkFile(path, limit) ? read(path, limit) : { version: 1, kv: { format: 1 }, owners: {}, requests: {} }
   requireThat(db.version === 1 && db.kv.format === 1 && db.owners && db.requests)
@@ -173,6 +201,10 @@ async function step(cmd, input, options, root) {
   const start = cmd === 'start'
   const key = start ? hash('start', input.key) : hash('follow', input.id, input.after)
   const receipt = db.requests[key]
+  const access = hash('read', owner, input.key)
+  const grant = hash('owner-comment', input.item, input.event)
+  db.keys ??= {}
+  db.grants ??= {}
   let id = start ? receipt?.id ?? random() : input.id
   if (cmd === 'get' && id.length === 8) {
     const candidates = store.list().filter(t => t.id.startsWith(id) && db.owners[t.id] === owner)
@@ -182,7 +214,7 @@ async function step(cmd, input, options, root) {
   requireThat(validId(id))
   const existing = store.get(id)
   if (!start) requireThat(existing, 'not_found')
-  if (!start || receipt) requireThat(db.owners[id] === owner, 'not_found')
+  if (!start || receipt) requireThat(db.owners[id] === owner && db.keys[id] === access, 'not_found')
   const provider = start ? input.provider : existing?.provider
   requireThat(Object.hasOwn(names, provider) && host.enabled[provider] === true, 'disabled')
   const base = join(root, 'jobs')
@@ -205,7 +237,7 @@ async function step(cmd, input, options, root) {
     store, newId: () => id, options: () => ({ enabled: host.enabled, maxLive: host.maxLive }),
     providers: options.providers
   })
-  const fingerprint = hash(owner, provider, input.prompt, smoke)
+  const fingerprint = hash(owner, provider, input.prompt, smoke, grant)
   if (start || cmd === 'follow-up') {
     if (receipt) {
       requireThat(receipt.id === id && receipt.fingerprint === fingerprint, 'conflicting_retry')
@@ -214,7 +246,10 @@ async function step(cmd, input, options, root) {
       requireThat(start ? !existing : provider === 'codex' && existing.turns === input.after &&
         existing.status === 'done' && existing.cloudId, 'invalid_turn')
       requireThat(!promptProblem(provider, input.prompt.trim()), 'invalid_prompt')
+      requireThat(!db.grants[grant], 'instruction_already_used')
+      if (!start) requireThat(store.list().filter(t => t.id.startsWith(id.slice(0, 8)) && db.owners[t.id] === owner).length === 1, 'ambiguous_task')
       requireThat(liveCount(service.list()) < host.maxLive, 'busy')
+      await checkInstruction(input, session, options.run)
       if (agySmoke) trustedSmoke(options.home, empty)
       directory(base, true)
       directory(empty, !smoke)
@@ -226,6 +261,9 @@ async function step(cmd, input, options, root) {
         const current = await authorize(root, options.session.replace(/^orca_session_id:/, ''), options.run)
         requireThat(current.owner === owner && current.host.enabled[provider] === true, 'disabled')
         requireThat(reserved + slots(root, 'panel') <= current.host.maxLive, 'busy')
+        await checkInstruction(input, session, options.run)
+        db.keys[id] = access
+        db.grants[grant] = key
         db.owners[id] = owner
         db.requests[key] = { id, fingerprint, smoke, turn: start ? 1 : input.after + 1 }
         save() // Even a crash before the first task write must never authorize a retry.

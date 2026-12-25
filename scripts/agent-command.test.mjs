@@ -24,12 +24,14 @@ test('local caller, one launch, current answer only, scoped retrieval and disabl
   const codex = new FakeProvider('codex')
   codex.supportsFollowUp = true
   const plugin = fakeOrca('plugin', 'list').plugins[0]
+  let instruction = '派到雲端 Codex\nprivate prompt'
   const options = { home, session: '01234567-89ab-4cde-1234-123456789012',
     providers: { codex, claude: new FakeProvider('claude'), antigravity: new FakeProvider('antigravity') },
-    run: async (kind, _, id) => kind === 'agent' ? { orcaSessionId: id.slice(16),
+    run: async (kind, _, id, ...args) => kind === 'bot' ? ownerComment('e' + (Number(args.at(-1).slice(1)) + 1), instruction)
+      : kind === 'agent' ? { orcaSessionId: id.slice(16),
       places: [{ orcaSessionId: id.slice(16), worktreeId: 'folder:demo', hostId: 'local' }] } : { plugins: [plugin] } }
-  const call = (cmd, args) => execute(cmd, args, options)
-  const request = { key: 'a'.repeat(32), provider: 'codex', prompt: 'private prompt' }
+  const call = (cmd, args) => execute(cmd, { key: 'a'.repeat(32), ...args }, options)
+  const request = { item: 7, event: 'e2', key: 'a'.repeat(32), provider: 'codex', prompt: 'private prompt' }
   writeFileSync(join(root, 'panel-slots.json'), '1')
   await assert.rejects(call('start', request), /busy/)
   assert.equal(readFileSync(join(root, 'agent-slots.json'), 'utf8'), '0')
@@ -39,20 +41,42 @@ test('local caller, one launch, current answer only, scoped retrieval and disabl
   assert.equal(codex.launched.length, 0)
   await assert.rejects(execute('start', request, { ...options, run: (...args) => args[0] === 'plugin'
     ? { plugins: [{ ...plugin, source: { ...plugin.source, url: 'https://example.invalid/other' } }] } : options.run(...args) }), /unverified_install/)
+  await assert.rejects(call('start', { ...request, event: undefined }), /owner_instruction_required/)
+  await assert.rejects(call('start', { ...request, prompt: 'changed' }), /instruction_mismatch/)
+  for (const alter of [
+    r => { r.events[0].actor = { kind: 'bot' } },
+    r => { r.events[0].actor.person = 'teammate' },
+    r => { r.events[0].data.answers = 'e1' },
+    r => { r.item.chat.id = 'other' },
+    r => { r.events[0].at -= 700000 },
+    r => { r.item.lastEventId = 'e3' }
+  ]) {
+    let checks = 0
+    await assert.rejects(execute('start', request, { ...options, run: async (...args) => {
+      const result = await options.run(...args)
+      if (args[0] === 'bot' && ++checks === 2) alter(result)
+      return result
+    } }), /owner_instruction_required/)
+    assert.equal(checks, 2)
+    assert.equal(codex.launched.length, 0)
+  }
   const [one, two] = await Promise.all([call('start', request), call('start', request)])
   const { id } = one
   assert.equal(id, two.id)
   assert.deepEqual(codex.launched, [id])
   assert.equal((await call('get', { id: id.slice(0, 8) })).id, id)
   assert.equal(readFileSync(join(root, 'agent-slots.json'), 'utf8'), '1')
-  await assert.rejects(call('start', { ...request, key: 'b'.repeat(32) }), /busy/)
+  await assert.rejects(call('start', { ...request, key: 'b'.repeat(32) }), /instruction_already_used/)
+  await assert.rejects(call('start', { ...request, key: 'b'.repeat(32), event: 'e9' }), /busy/)
   await assert.rejects(call('start', { ...request, prompt: 'changed' }))
   await assert.rejects(call('get', { id: '../invalid' }))
-  await assert.rejects(execute('get', { id }, { ...options, session: options.session.replace('1234', '3333') }))
+  await assert.rejects(execute('get', { id, key: request.key }, { ...options, session: options.session.replace('1234', '3333') }))
   codex.seen = { status: 'done', code: 'codex_done', patch: { cloudId: 'task_1234', lastReply: 'private answer' } }
   assert.equal((await call('get', { id })).status, 'starting')
   assert.equal((await call('wait', { id })).reply, 'private answer')
-  const follow = { id, after: 1, prompt: 'again' }
+  await assert.rejects(call('get', { id, key: 'c'.repeat(32) }), /not_found/)
+  instruction = '續問 Codex #' + id.slice(0, 8) + ' 1\nagain'
+  const follow = { item: 7, event: 'e3', id, after: 1, prompt: 'again' }
   assert.equal((await call('follow-up', follow)).reply, undefined)
   assert.equal((await call('follow-up', follow)).turns, 2)
   assert.equal(codex.launched.length, 2)
@@ -85,7 +109,17 @@ function sandbox(t) {
   return { home, root, host, publish }
 }
 const session = '01234567-89ab-4cde-1234-123456789012'
+function ownerComment(event, text) {
+  return { item: { number: 7, chat: { id: session }, status: 'in_progress', lastEventId: event, assignee: { kind: 'bot' } },
+    events: [{ id: event, kind: 'commented', actor: { kind: 'owner' }, at: Date.now(), data: { text } }] }
+}
 function fakeOrca(kind, action, id, ...args) {
+  if (kind === 'bot' && action === 'item' && id === 'show' && args[0] === '7' && args[1] === '--after') {
+    const event = 'e' + (Number(args[2].slice(1)) + 1)
+    return ownerComment(event, { e2: '派到雲端 Codex\njob', e3: '派到雲端 Claude\nsample',
+      e4: '派到雲端 Antigravity\nsample', e5: '派到雲端 Claude\nfrom stdin', e6: '派到雲端 Antigravity\njob',
+      e7: 'Send to cloud Codex\nsample', e8: '續問 Codex #SHORT_ID 1\nnext', e9: '派到雲端 Claude\njob' }[event])
+  }
   if (kind === 'agent' && action === 'show' && id === 'orca_session_id:' + session)
     return { orcaSessionId: session, places: [{ orcaSessionId: session, hostId: 'local', worktreeId: 'demo::/tmp/demo' }] }
   if (kind === 'plugin' && action === 'list')
@@ -103,10 +137,10 @@ test('competing processes reserve just once, even after a lost response', async 
     "const { execute } = await import('./scripts/agent-command.mjs')",
     "const { FakeProvider } = await import('./src/core/fakes.ts')",
     'const session = ' + JSON.stringify(session),
-    fakeOrca.toString(),
+    ownerComment.toString(), fakeOrca.toString(),
     "const codex = new FakeProvider('codex')",
     "codex.launch = async t => { appendFileSync(process.argv[1] + '/calls', t.id); return {} }",
-    "const result = await execute('start', {provider:'codex',key:'a'.repeat(32),prompt:'job'}, {home:process.argv[1], session,run:fakeOrca,providers:{codex}})",
+    "const result = await execute('start', {item:7,event:'e2',provider:'codex',key:'a'.repeat(32),prompt:'job'}, {home:process.argv[1], session,run:fakeOrca,providers:{codex}})",
     'console.log(result.id)'
   ].join('\n')
   const run = async () => {
@@ -132,7 +166,7 @@ test('real terminal adapters prepare local launchers but the fake port never run
     else process.env.CLOUD_TASKS_CLIS_WITHIN = prior
   })
   const options = { home, session, run: fakeOrca }
-  const start = { provider: 'claude', key: 'a'.repeat(32), prompt: 'sample' }
+  const start = { item: 7, event: 'e3', provider: 'claude', key: 'a'.repeat(32), prompt: 'sample' }
   host.updatedAt -= 61000
   publish()
   await assert.rejects(execute('start', start, options), /invalid_lease/)
@@ -142,7 +176,7 @@ test('real terminal adapters prepare local launchers but the fake port never run
   await assert.rejects(execute('start', start, { ...options, run: () => ({ orcaSessionId: session,
     places: [{ orcaSessionId: session, hostId: 'remote', worktreeId: 'folder:demo' }] }) }), /no_local_place/)
   for (const provider of ['claude','antigravity']) {
-    const result = await execute('start', { ...start, provider, key: provider.repeat(4) }, options)
+    const result = await execute('start', { ...start, provider, event: provider === 'claude' ? 'e3' : 'e4', key: (provider === 'claude' ? 'c' : 'a').repeat(32) }, options)
     assert.equal(result.terminal, 'mock-handle')
     const folder = join(root,'jobs','runs',result.id + '-1')
     const spec = JSON.parse(readFileSync(join(folder, 'run.json')))
@@ -152,7 +186,7 @@ test('real terminal adapters prepare local launchers but the fake port never run
     assert.equal(spec.clis.within, empty)
     assert.match(readFileSync(join(folder, 'run.cjs'), 'utf8'), /delete process.env/)
     assert.ok(readFileSync(join(folder, 'run.cjs'), 'utf8').includes('const agentCwd = ' + JSON.stringify(spec.cwd)))
-    assert.equal((await execute('wait', { id: result.id, timeoutMs: 0 }, options)).timedOut, true)
+    assert.equal((await execute('wait', { id: result.id, key: (provider === 'claude' ? 'c' : 'a').repeat(32), timeoutMs: 0 }, options)).timedOut, true)
   }
 })
 
@@ -171,7 +205,7 @@ test('stdin CLI, no ambient Orca or user home, mocked local CLI and no actual te
     "import child from 'node:child_process'",
     "import { syncBuiltinESMExports } from 'node:module'",
     'const session = ' + JSON.stringify(session),
-    fakeOrca.toString(),
+    ownerComment.toString(), fakeOrca.toString(),
     'child.execFile = (cmd, args, options, callback) => {',
     "  if (cmd !== " + JSON.stringify(host.cli) + " || args.slice(-3).join(' ') !== '--environment local --json') throw Error('wrong host')",
     '  const result = fakeOrca(...args.slice(0,-3))',
@@ -196,24 +230,24 @@ test('stdin CLI, no ambient Orca or user home, mocked local CLI and no actual te
     assert.equal(child.status, 0, child.stderr + child.stdout)
     return JSON.parse(child.stdout)
   }
-  const task = invoke('start', { provider: 'claude', key: 'd'.repeat(32), prompt: 'from stdin', smoke: true })
+  const task = invoke('start', { item: 7, event: 'e5', provider: 'claude', key: 'd'.repeat(32), prompt: 'from stdin', smoke: true })
   assert.equal(task.terminal, 'mock-handle')
   const spec = JSON.parse(readFileSync(join(root,'jobs','runs', task.id + '-1','run.json')))
   assert.equal(spec.cwd, smoke)
-  assert.deepEqual(invoke('get', { id: task.id }), task)
-  assert.equal(invoke('wait', { id: task.id, timeoutMs: 0 }).timedOut, true)
+  assert.deepEqual(invoke('get', { id: task.id, key: 'd'.repeat(32) }), task)
+  assert.equal(invoke('wait', { id: task.id, key: 'd'.repeat(32), timeoutMs: 0 }).timedOut, true)
   const settings = join(home, '.gemini', 'antigravity-cli')
   mkdirSync(settings, { recursive: true })
   const trust = paths => writeFileSync(join(settings, 'settings.json'), JSON.stringify({ trustedWorkspaces: paths }))
   trust([smoke])
-  assert.throws(() => invoke('start', { provider: 'antigravity', key: 'f'.repeat(32), prompt: 'job', smoke: true }), /untrusted_directory/)
+  assert.throws(() => invoke('start', { item: 7, event: 'e6', provider: 'antigravity', key: 'f'.repeat(32), prompt: 'job', smoke: true }), /untrusted_directory/)
   trust([agyCwd])
-  const agy = invoke('start', { provider: 'antigravity', key: 'f'.repeat(32), prompt: 'job', smoke: true })
+  const agy = invoke('start', { item: 7, event: 'e6', provider: 'antigravity', key: 'f'.repeat(32), prompt: 'job', smoke: true })
   const agyDir = join(root, 'jobs', 'runs', agy.id + '-1')
   assert.equal(JSON.parse(readFileSync(join(agyDir, 'run.json'))).cwd, agyCwd)
   assert.deepEqual(JSON.parse(readFileSync(join(agyDir, 'settings.json'))).trustedWorkspaces, [agyCwd])
-  assert.equal(invoke('get', { id: agy.id }).id, agy.id)
-  const codex = invoke('start', { provider: 'codex', key: 'c'.repeat(32), prompt: 'sample', smoke: true })
+  assert.equal(invoke('get', { id: agy.id, key: 'f'.repeat(32) }).id, agy.id)
+  const codex = invoke('start', { item: 7, event: 'e7', provider: 'codex', key: 'c'.repeat(32), prompt: 'sample', smoke: true })
   assert.equal(codex.status, 'starting')
   const dir = join(root, 'jobs', 'runs', codex.id + '-1')
   const first = JSON.parse(readFileSync(join(dir, 'run.json')))
@@ -227,14 +261,15 @@ test('stdin CLI, no ambient Orca or user home, mocked local CLI and no actual te
     { type: 'item.completed', item: { type: 'agent_message', text: 'ANSWER', phase: 'final_answer' } },
     { type: 'turn.completed', usage: {} }
   ]))
-  assert.equal(invoke('wait', { id: codex.id, timeoutMs: 0 }).reply, 'ANSWER')
-  const next = invoke('follow-up', { id: codex.id, after: 1, prompt: 'next' })
+  assert.equal(invoke('wait', { id: codex.id, key: 'c'.repeat(32), timeoutMs: 0 }).reply, 'ANSWER')
+  writeFileSync(shim, readFileSync(shim, 'utf8').replace('SHORT_ID', codex.id.slice(0, 8)))
+  const next = invoke('follow-up', { item: 7, event: 'e8', id: codex.id, key: 'c'.repeat(32), after: 1, prompt: 'next' })
   assert.equal(next.reply, undefined)
   assert.equal(next.status, 'starting')
   const second = JSON.parse(readFileSync(join(root, 'jobs', 'runs', codex.id + '-2', 'run.json')))
   assert.equal(second.cwd, smoke)
   assert.equal(second.args.includes('01234567-89ab-4cde'), true)
   writeFileSync(join(smoke, '.hidden'), '')
-  assert.throws(() => invoke('start', { provider: 'claude', key: 'e'.repeat(32), prompt: 'job', smoke: true }), /unsafe_directory/)
+  assert.throws(() => invoke('start', { item: 7, event: 'e9', provider: 'claude', key: 'e'.repeat(32), prompt: 'job', smoke: true }), /unsafe_directory/)
   assert.equal(readFileSync(join(root, 'private.json'), 'utf8').includes(session), false)
 })
