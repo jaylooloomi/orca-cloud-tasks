@@ -93,7 +93,7 @@ const LOOK_YOURSELF: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
 ])
 
 /** Each of these proves that the text did not leave this computer. */
-const NOT_SENT: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
+export const NOT_SENT: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'node_missing',
   'cli_missing',
   'cli_shim',

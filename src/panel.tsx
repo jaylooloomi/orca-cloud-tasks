@@ -1,30 +1,231 @@
-import { atom, Box, env, Heading, plugin, read, Separator, set, Skeleton, Stack, Text, type PanelContext } from 'orca'
-import { displayName, type TaskRow } from './core/view'
-import { langOf, statusText, ui, type Lang } from './i18n'
-import type {} from './protocol'
+import { atom, Box, Button, env, Heading, List, ListItem, plugin, read, Select, set, Skeleton, Stack, Text, Textarea, type PanelContext } from 'orca'
+import { MAX_PROMPT_CHARS, PROVIDERS, type ProviderId } from './core/types'
+import { displayName, type TaskDetail, type TaskRow } from './core/view'
+import { langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang } from './i18n'
+import type { Answer, PanelState } from './protocol'
 
 const tasks = atom<TaskRow[] | null>(null)
+const enabled = atom<PanelState['enabled'] | null>(null)
 const failed = atom(false)
+const busy = atom(false)
+const notice = atom('')
+const expanded = atom<string | null>(null)
+const detail = atom<TaskDetail | null | undefined>(undefined)
+const service = atom<ProviderId | null>(null)
+// Private drafts live only in this panel, never in named (persisted) atoms.
+const draft = atom('')
+const requestKey = atom('')
+const follow = atom<{ id: string; after: number } | null>(null)
+const replies = atom<Record<string, string>>({})
+let revision = 0
+let opened = 0
+
+function same(row: TaskRow, d: TaskDetail) {
+  return row.panel && d.panel && row.id === d.id && row.provider === d.provider &&
+    row.turns === d.turns && row.updatedAt === d.updatedAt && row.status === d.status
+}
+
+async function showDetail(row?: TaskRow) {
+  const token = ++opened
+  set(detail, undefined)
+  if (!row?.panel || read(failed)) return
+  try {
+    const { task } = await plugin.request('tasks.get', { id: row.id })
+    if (opened === token) set(detail, task && same(row, task) ? task : null)
+  } catch {
+    if (opened === token) set(detail, null)
+  }
+}
+
+function canAsk(row: TaskRow) {
+  return row.panel && row.provider === 'codex' && row.status === 'done' && row.turns > 0 && row.answeredTurn === row.turns
+}
+
+async function refresh() {
+  const request = ++revision
+  try {
+    const next = await plugin.request('tasks.list', { locale: env.locale })
+    if (request !== revision) return
+    const ids = new Set(next.tasks.map(t => t.id))
+    const stale = next.unreadable ? (read(tasks) ?? []).filter(t => !ids.has(t.id)).slice(0, next.unreadable) : []
+    set(tasks, [...next.tasks, ...stale])
+    set(enabled, next.settingsRead ? next.enabled : null)
+    set(failed, next.unreadable > 0)
+    const target = read(follow)
+    if (target && !next.tasks.some(t => t.id === target.id && t.turns === target.after && canAsk(t))) {
+      set(follow, null)
+      if (!read(busy)) set(notice, ui(langOf(env.locale), 'changed'))
+    }
+    const active = next.tasks.find(t => t.id === read(expanded))
+    if (!active || read(failed)) set(expanded, null)
+    const saved = read(detail)
+    if (!active || !saved || !same(active, saved) || read(failed)) await showDetail(active)
+  } catch {
+    if (request !== revision) return
+    set(failed, true)
+    set(enabled, null)
+    set(expanded, null)
+    await showDetail()
+  }
+}
 
 export function setup(ctx: PanelContext): void {
-  let revision = 0
-  async function refresh() {
-    const request = ++revision
-    try {
-      const next = await plugin.request('tasks.list', { locale: env.locale })
-      if (request !== revision) return
-      // An agent row can be available even when the old local store is not.
-      // Keep at most one previous row per unreadable record until recovery.
-      const ids = new Set(next.tasks.map(t => t.id))
-      const stale = next.unreadable ? (read(tasks) ?? []).filter(t => !ids.has(t.id)).slice(0, next.unreadable) : []
-      set(tasks, [...next.tasks, ...stale])
-      set(failed, next.unreadable > 0)
-    } catch {
-      if (request === revision) set(failed, true)
-    }
-  }
   ctx.subscriptions.push(plugin.on('tasks.changed', () => void refresh()))
   void refresh()
+}
+
+function error(lang: Lang, result: Answer) {
+  if (result.ok) return ''
+  switch (result.code) {
+    case 'busy': return ui(lang, 'busy')
+    case 'no_workspace': return ui(lang, 'unsafe')
+    case 'service_disabled': case 'settings_unread': return ui(lang, 'unavailable')
+    case 'task_changed': case 'turn_changed': case 'not_done': return ui(lang, 'changed')
+    case 'prompt_size': case 'prompt_characters': case 'prompt_is_session': case 'prompt_is_command': return ui(lang, 'invalid')
+    default: return ui(lang, 'uncertain')
+  }
+}
+
+async function act(lang: Lang, fn: () => Promise<string>) {
+  if (read(busy) || read(failed)) return
+  set(busy, true)
+  set(notice, '')
+  try { set(notice, await fn()) }
+  catch { set(notice, ui(lang, 'uncertain')) }
+  finally {
+    await refresh()
+    set(busy, false)
+  }
+}
+
+function compose(lang: Lang) {
+  const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
+  const settings = read(enabled)
+  const target = read(follow)
+  const provider = target ? 'codex' : read(service)
+  const slot = target ? target.id + ':' + target.after : ''
+  const value = target ? read(replies)[slot] ?? '' : read(draft)
+  const locked = read(busy)
+  const ready = !!(settings && provider && settings[provider] && !read(failed) && value.trim())
+  const send = () => act(lang, async () => {
+    if (!ready || !provider || target !== read(follow)) return t('changed')
+    if (target) {
+      if (value !== read(replies)[slot]) return t('changed')
+      const result = await plugin.request('tasks.followUp', { ...target, text: value })
+      if (!result.ok) return error(lang, result)
+      set(replies, { ...read(replies), [slot]: '' })
+      set(follow, null)
+      return t('continued')
+    }
+    if (provider !== read(service) || value !== read(draft)) return t('changed')
+    const key = read(requestKey) || globalThis.crypto.randomUUID()
+    set(requestKey, key)
+    const result = await plugin.request('tasks.dispatch', { provider, prompt: value, key })
+    if (!result.ok) return error(lang, result)
+    set(draft, '')
+    set(requestKey, '')
+    set(service, null)
+    return t('submitted')
+  })
+  return (
+    <Stack gap="xs">
+      <Box direction="row" align="center" justify="between" wrap gap="xs">
+        <Heading level={2}>{t('title')}</Heading>
+        <Text muted size="sm">{target ? 'Codex #' + target.id.slice(0, 8) : t('textOnly')}</Text>
+      </Box>
+      <Textarea label={target ? t('followLabel') : t('task')} labelHidden
+        placeholder={target ? t('followLabel') : t('prompt')} value={value} rows={2}
+        maxLength={MAX_PROMPT_CHARS} disabled={locked}
+        onChange={text => {
+          if (read(busy) || target !== read(follow)) return
+          if (target) set(replies, { ...read(replies), [slot]: text })
+          else { set(draft, text); set(requestKey, '') }
+          set(notice, '')
+        }} />
+      <Box direction="row" gap="sm" align="center" justify="between">
+        {target
+          ? <Button size="sm" variant="ghost" disabled={locked} onPress={() => set(follow, null)}>{t('cancel')}</Button>
+          : <Box grow minWidth={0}>
+              <Select label={t('pick')} labelHidden placeholder={t('pick')} value={provider ?? ''}
+                options={PROVIDERS.map(p => ({ value: p, label: SERVICE_NAMES[p], disabled: !settings?.[p] }))}
+                disabled={locked || !settings} onChange={v => {
+                  if (!read(busy) && v !== read(service) && PROVIDERS.some(p => p === v)) {
+                    set(service, v as ProviderId)
+                    set(requestKey, '')
+                    set(notice, '')
+                  }
+                }} />
+            </Box>}
+        <Box shrink={false}>
+          <Button size="sm" variant="solid" disabled={!ready || locked} onPress={send}>
+            {locked ? t('sending') : target ? t('followSend') : t('send')}
+          </Button>
+        </Box>
+      </Box>
+      {settings && !PROVIDERS.some(p => settings[p]) ? <Text tone="warning" size="sm">{t('disabled')}</Text> : null}
+      {!settings && read(tasks) && !read(failed) ? <Text tone="warning" size="sm">{t('unavailable')}</Text> : null}
+      {read(notice) ? <Text size="sm">{read(notice)}</Text> : null}
+    </Stack>
+  )
+}
+
+async function toggle(task: TaskRow) {
+  if (read(failed) || read(busy)) return
+  const active = read(expanded) === task.id ? undefined : task
+  set(expanded, active?.id ?? null)
+  set(notice, '')
+  await showDetail(active)
+}
+
+function details(row: TaskRow, lang: Lang) {
+  const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
+  if (!row.panel) {
+    const short = row.id.slice(0, 8)
+    const match = (read(tasks) ?? []).filter(r => r.provider === row.provider && r.id.startsWith(short))
+    return (
+      <Stack gap="xs">
+        <Text muted size="sm">{t('agent')}</Text>
+        {match.length === 1 && /^[a-f0-9]{32}$/.test(row.id)
+          ? <Text size="sm">{[t('query'), SERVICE_NAMES[row.provider] + ' #' + short, t('notAgain')].join(' ').trim()}</Text>
+          : null}
+      </Stack>
+    )
+  }
+  const d = read(detail)
+  if (!d || !same(row, d)) return <Text muted size="sm">{t(d === undefined ? 'waitingReply' : 'unavailableDetail')}</Text>
+  const current = d.status === 'done' && d.turns === d.replyTurn && d.answeredTurn === d.turns
+  const locked = read(busy)
+  return (
+    <Stack gap="xs">
+      {d.reason ? <Text size="sm">{reasonText(lang, d.reason.code, d.reason.because)}</Text> : null}
+      {current && d.reply ? <Text>{d.reply}</Text> : null}
+      <Box direction="row" wrap gap="xs">
+        {d.hasTerminal ? <Button size="sm" disabled={locked} onPress={() => act(lang, async () => {
+          const result = await plugin.request('tasks.focus', { id: d.id, after: d.turns })
+          return result.ok ? '' : t('gone')
+        })}>{t('inspect')}</Button> : null}
+        {d.can.check && (d.status === 'running' || d.status === 'unknown' || d.status === 'needs_input')
+          ? <Button size="sm" variant="outline" disabled={locked} onPress={() => act(lang, async () =>
+              error(lang, await plugin.request('tasks.check', { id: d.id })))}>
+              {t(d.provider === 'claude' ? 'quota' : 'check')}
+            </Button> : null}
+        {current && canAsk(row) && d.can.followUp
+          ? <Button size="sm" disabled={locked} onPress={() => {
+              set(follow, { id: d.id, after: d.turns })
+              set(expanded, null)
+              set(notice, '')
+              void showDetail()
+            }}>{t('follow')}</Button> : null}
+        {d.canRestore ? <Button size="sm" disabled={locked} onPress={() => {
+          if (read(draft).trim() || read(follow)) { set(notice, t('keep')); return }
+          set(draft, d.prompt)
+          set(service, d.provider)
+          set(requestKey, '')
+          set(notice, t('restored'))
+        }}>{t('restore')}</Button> : null}
+      </Box>
+    </Stack>
+  )
 }
 
 function priority(t: TaskRow): number {
@@ -54,7 +255,7 @@ function status(t: TaskRow, lang: Lang) {
 function rows(list: TaskRow[], lang: Lang) {
   // Number by creation order, independently of the changing status order.
   const ordered = [...list].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
-  const names = ordered.map((t, i) => displayName(t.shortTitle) ?? `${ui(lang, 'fallback')} ${i + 1}`)
+  const names = ordered.map((t, i) => displayName(t.shortTitle) ?? (t.panel ? SERVICE_NAMES[t.provider] + ' #' + t.id.slice(0, 8) : undefined) ?? `${ui(lang, 'fallback')} ${i + 1}`)
   return ordered.map((task, i) => {
     const name = names[i]!
     const title = names.indexOf(name) === names.lastIndexOf(name) ? name : `${i + 1} · ${name}`
@@ -68,17 +269,23 @@ export default function Panel() {
   const error = read(failed)
   return (
     <Stack gap="sm">
-      <Heading level={2}>{ui(lang, 'title')}</Heading>
+      {compose(lang)}
       {error ? <Text tone="warning">{ui(lang, 'failedList')}{list?.length ? ' · ' + ui(lang, 'stale') : ''}</Text> : null}
+      {error || (list && !read(enabled)) ? <Button size="sm" onPress={refresh}>{ui(lang, 'refresh')}</Button> : null}
       {!error && !list ? <Skeleton lines={2} label={ui(lang, 'loading')} /> : null}
       {!error && list?.length === 0 ? <Text muted>{ui(lang, 'empty')}</Text> : null}
       {rows(list ?? [], lang).map(({ task, title }) => (
-        <Stack key={task.id} gap="sm">
-          <Separator />
-          <Box direction="row" gap="sm" align="center" paddingY="xs">
-            <Box grow minWidth={0}><Text truncate>{title}</Text></Box>
-            <Box shrink={false}>{status(task, lang)}</Box>
-          </Box>
+        <Stack key={task.id} gap="xs">
+          <List>
+            <ListItem current={read(expanded) === task.id} disabled={error || read(busy)} onPress={() => toggle(task)}>
+              <Box direction="row" align="center" gap="xs" grow minWidth={0}>
+                <Box grow minWidth={0}><Text truncate>{title}</Text></Box>
+                <Box shrink={false}>{status(task, lang)}</Box>
+                <Text muted>{read(expanded) === task.id ? '⌄' : '›'}</Text>
+              </Box>
+            </ListItem>
+          </List>
+          {!error && read(expanded) === task.id ? details(task, lang) : null}
         </Stack>
       ))}
     </Stack>

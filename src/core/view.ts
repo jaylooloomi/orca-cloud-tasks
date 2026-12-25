@@ -33,6 +33,9 @@ export interface TaskSummary {
 }
 
 export interface TaskDetail extends TaskSummary {
+  /** True only when the original terminal is still bound to a panel task. */
+  hasTerminal?: true
+  canRestore?: true
   prompt: string
   workspacePath: string
   reply?: string
@@ -100,6 +103,7 @@ export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): 
 export function detailOf(t: TaskRecord, draftEnvironment: string | undefined): TaskDetail {
   return {
     ...summaryOf(t, draftEnvironment),
+    ...(t.panel && t.terminalId ? { hasTerminal: true as const } : {}),
     prompt: t.prompt,
     workspacePath: t.workspace.path,
     reply: t.lastReply,

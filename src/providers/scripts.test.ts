@@ -28,6 +28,21 @@ const start = (script: string, w: World, env: NodeJS.ProcessEnv = w.env): SpawnS
   spawnSync(process.execPath, [script], { env, encoding: 'utf8', timeout: 30_000 })
 
 describe('the launcher', () => {
+  it('checks text-only isolation again when a terminal finally starts the launcher', () => {
+    const w = world()
+    for (const change of ['hidden file', 'git parent', 'wrong cwd']) {
+      const base = tempDir()
+      const cwd = join(base, change === 'wrong cwd' ? 'project' : 'empty')
+      mkdirSync(cwd)
+      const { script, view } = prepare('should stay here', { textOnly: true, cwd }, base)
+      if (change === 'hidden file') writeFileSync(join(cwd, '.local'), 'test')
+      if (change === 'git parent') mkdirSync(join(base, '.git'))
+      assert.equal(start(script, w).status, 4)
+      assert.equal(view().notStarted?.code, 'launch_failed')
+      assert.equal(w.calls().length, 0)
+    }
+  })
+
   it('hands the text over as one argument, character for character', () => {
     const w = world()
     for (const prompt of [TRICKY, '--dangerously-skip-permissions', '-p', '--help']) {

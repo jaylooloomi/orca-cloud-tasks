@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { isSafeCloudId } from './core/codex-jsonl'
 import { clampMaxLive, liveCount } from './core/scheduler'
-import { INVALID_ENVIRONMENT, ServiceError, TaskService, type ErrorCode, type Options } from './core/service'
+import { INVALID_ENVIRONMENT, NOT_SENT, ServiceError, TaskService, type ErrorCode, type Options } from './core/service'
 import { Settings, SettingsError, type Values } from './core/settings'
 import { StorageError, TaskStore, type KeyValue } from './core/store'
 import { plain, type ProviderId, type TaskWorkspace } from './core/types'
@@ -285,7 +285,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     await listed()
     const task = service.get(idOf(input))
     const { environment } = optionsOf(await personal())
-    return { task: task ? plain(detailOf(task, environment === INVALID_ENVIRONMENT ? undefined : environment)) : null }
+    if (!task) return { task: null }
+    const detail = detailOf(task, environment === INVALID_ENVIRONMENT ? undefined : environment)
+    if (task.panel && task.turns === 1 && task.status === 'failed' && detail.reason &&
+        NOT_SENT.has(detail.reason.code)) detail.canRestore = true
+    return { task: plain(detail) }
+
   })
   orca.panels.handle('workspaces.list', async () => {
     const { rows, hidden } = await localWorkspaces(orca)
@@ -343,6 +348,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     answer('follow-up', async () => (await service.followUp(idOf(input), typeof input?.text === 'string' ? input.text : '', Number(input?.after)), {}))
   )
   orca.panels.handle('tasks.open', (input) => answer('open', async () => ({ result: await service.open(idOf(input)) })))
+  orca.panels.handle('tasks.focus', input => answer('focus', async () => {
+    const task = service.get(idOf(input))
+    if (!task?.panel || !task.terminalId || task.turns !== input.after ||
+        !await port.focus(task.terminalId)) throw new ServiceError('not_found')
+    return {}
+  }))
   orca.panels.handle('tasks.forget', (input) =>
     answer('remove', async () => (await service.forget(idOf(input), { warned: input?.warned === true, draft: input?.draft === true }), {}))
   )

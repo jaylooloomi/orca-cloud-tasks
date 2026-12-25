@@ -561,6 +561,24 @@ describe('the worker', () => {
 })
 
 describe('the inline composer', () => {
+  test('uses the local terminal but sends Claude text from an empty non-project folder, and only focuses its own turn', async () => {
+    const { worker, host } = await start({ settings: { claudeAutoCheck: false } })
+    const prompt = 'inline claude request'
+    const made = await worker.request('tasks.dispatch', { provider: 'claude', prompt, key: 'panel-claude-focus-1' })
+    assert.ok(made.ok)
+    const request = () => w.calls('claude').find(c => c.args.includes('--cloud=' + prompt))
+    await until(() => !!request(), 'Claude in the neutral folder')
+    const task = (await worker.request('tasks.get', { id: made.id })).task!
+    assert.notEqual(request()!.cwd, project)
+    assert.equal(request()!.cwd, task.workspacePath)
+    assert.equal(task.hasTerminal, true)
+    assert.deepEqual(await worker.request('tasks.focus', { id: made.id, after: 0 }), { ok: false, code: 'not_found' })
+    assert.deepEqual(await worker.request('tasks.focus', { id: 'a'.repeat(32), after: 1 }), { ok: false, code: 'not_found' })
+    assert.deepEqual(await worker.request('tasks.focus', { id: made.id, after: 1 }), { ok: true })
+    assert.equal(host.callsOf('terminal.focus').length, 1)
+    assert.equal(host.callsOf('terminal.create').length, 1)
+  })
+
   test('dispatches text once across concurrent presses, ignores the project environment and follows the same Codex task', async () => {
     const { worker } = await start({ settings: { codexEnvironment: 'project_env' } })
     const input = { provider: 'codex', prompt: 'panel first', key: 'panel-entry-codex-1' }

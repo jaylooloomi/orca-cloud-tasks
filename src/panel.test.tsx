@@ -2,7 +2,7 @@ import { afterEach, assert, hostError, mockHost, mount, test as anyTest, type Te
 import { limited, record } from './core/fakes'
 import { MAX_STORED_TASKS } from './core/store'
 import { plain, REASONS, type TaskRecord } from './core/types'
-import { rowOf, type TaskRow } from './core/view'
+import { detailOf, rowOf, type TaskRow } from './core/view'
 import { reasonText } from './i18n'
 import * as panelModule from './panel'
 import type { PanelState } from './protocol'
@@ -35,7 +35,9 @@ test('reads only the list, reports the locale and follows changes', async () => 
   tasks = [task({ shortTitle: '補上購物車測試', status: 'running' })]
   await refresh()
   assert.ok(tree().includes('補上購物車測試') && tree().includes('執行中'))
-  assert.ok(!/Button|Card|Textarea|Select|CodeView|secret|old private|Codex|demo|沒有雲端/.test(tree()))
+  assert.ok(!/Card|CodeView|secret|old private|demo|沒有雲端/.test(tree()))
+  assert.ok(panel!.find({ label: '選擇服務' }) && panel!.find({ label: '新任務' }))
+  assert.equal(panel!.find({ type: 'Button', text: '派到雲端' })?.disabled, true)
   const calls = host.callsOf('plugin.request') as { name: string; input?: unknown; data?: unknown }[]
   assert.deepEqual(calls.map(c => c.name), ['tasks.list', 'tasks.list'])
   assert.deepEqual(calls[0]!.input ?? calls[0]!.data, { locale: 'zh-TW' })
@@ -91,7 +93,7 @@ test('hides legacy prompts, addresses, paths, unsafe links and credentials', asy
   const { tree } = await show(() => state(titles.map((shortTitle, i) => ({
     ...task({ id: 'hidden' + i, ...(shortTitle ? { shortTitle } : {}) }), title: 'private legacy prompt', link: 'file:///private'
   }))), 'en-US')
-  assert.ok(!/private|hidden|secret|file:|example|Link|Button/.test(tree()))
+  assert.ok(!/private|secret|file:|example|Link|private legacy prompt|hidden\d/.test(tree()))
   assert.equal(new Set(tree().match(/Task [A-Z0-9]+/g)).size, titles.length)
 })
 
@@ -120,4 +122,132 @@ test('uses a neutral label for a copied first line, old drafts and secret-like n
 test('worker reasons retain both translations', async () => {
   for (const code of REASONS) for (const lang of ['en','zh-TW'] as const) assert.ok(reasonText(lang, code))
   await show(() => state([]))
+})
+
+const button = (text: string) => ({ type: 'Button', text })
+const row = { type: 'ListItem' }
+const field = { label: '新任務' }
+const pick = { label: '選擇服務' }
+const send = button('派到雲端')
+const answered = () => record({ panel: true, id: 'codex-turn', turns: 1, replyTurn: 1, lastReply: 'this answer',
+  prompt: 'private original', provider: 'codex', cloudId: 'demo', status: 'done' })
+
+test('typing and selecting never dispatch, only the button sends one text-only request', async () => {
+  const requests: unknown[] = []
+  const host = mockHost({ requests: {
+    'tasks.list': state([]),
+    'tasks.dispatch': input => { requests.push(input); return { ok: true, id: 'new' } }
+  } })
+  panel = await mount(panelModule, { host, locale: 'zh-TW' })
+  await panel.type(field, '  ')
+  await panel.select(pick, 'claude')
+  assert.ok(panel.find(send)?.disabled)
+  await panel.type(field, '列出三步\n先只解釋', { replace: true })
+  assert.equal(requests.length, 0)
+  assert.equal(panel.find(send)?.disabled, false)
+  await panel.press(send)
+  assert.equal(requests.length, 1)
+  const key = (requests[0] as { key: string }).key
+  assert.match(key, /^[a-zA-Z0-9_-]{16,64}$/)
+  assert.deepEqual(requests[0], { provider: 'claude', prompt: '列出三步\n先只解釋', key })
+  assert.equal(panel.valueOf(field), '')
+  assert.ok(panel.find(send)?.disabled)
+  assert.ok(!JSON.stringify(panel.persisted).includes('列出三步'))
+})
+
+test('a lost dispatch response retains the draft and its request key', async () => {
+  const keys: string[] = []
+  panel = await mount(panelModule, { locale: 'zh-TW', host: mockHost({ requests: {
+    'tasks.list': state([]),
+    'tasks.dispatch': input => {
+      keys.push(input.key)
+      if (keys.length === 1) throw hostError('unavailable')
+      return { ok: true, id: 'recovered' }
+    }
+  } }) })
+  await panel.select(pick, 'antigravity')
+  await panel.type(field, 'keep')
+  await panel.press(send)
+  assert.equal(panel.valueOf(field), 'keep')
+  assert.ok(JSON.stringify(panel.tree()).includes('尚未確認'))
+  await panel.press(send)
+  assert.equal(keys.length, 2)
+  assert.equal(keys[0], keys[1])
+})
+
+test('expanding an agent row never requests private details, a terminal or a new task', async () => {
+  const { tree, host } = await show(() => state([task({ id: 'a'.repeat(32), shortTitle: 'Agent', status: 'needs_input' })]))
+  await panel!.press(row)
+  assert.ok(tree().includes('回原對話') && tree().includes('aaaaaaaa'))
+  assert.equal(panel!.find(button('開啟原終端機')), null)
+  await panel!.press(row)
+  assert.ok(!tree().includes('回原對話'))
+  assert.equal(host.callsOf('plugin.request').length, 1)
+})
+
+test('Codex follow-up stays on its own turn and preserves the new task draft', async () => {
+  const task = answered()
+  const turns: unknown[] = []
+  panel = await mount(panelModule, { locale: 'zh-TW', host: mockHost({ requests: {
+    'tasks.list': () => state([plain(rowOf(task))]),
+    'tasks.get': () => ({ task: plain(detailOf(task, undefined)) }),
+    'tasks.followUp': input => { turns.push(input); return { ok: true } }
+  } }) })
+  await panel.select(pick, 'claude')
+  await panel.type(field, 'new draft')
+  const ask = button('續問這筆')
+  const reply = { label: '續問內容' }
+  await panel.press(row)
+  assert.ok(JSON.stringify(panel.tree()).includes('this answer'))
+  assert.ok(!JSON.stringify(panel.tree()).includes('private original'))
+  await panel.press(ask)
+  assert.equal(panel.find(pick), null)
+  await panel.type(reply, 'what happened?')
+  await panel.press(button('取消續問'))
+  assert.equal(panel.valueOf(field), 'new draft')
+  await panel.press(row)
+  await panel.press(ask)
+  assert.equal(panel.valueOf(reply), 'what happened?')
+  await panel.press(button('續問 Codex'))
+  assert.deepEqual(turns, [{ id: task.id, after: 1, text: 'what happened?' }])
+  assert.equal(panel.valueOf(field), 'new draft')
+  assert.equal(panel.valueOf(pick), 'claude')
+  await panel.press(row)
+  task.turns++
+  task.status = 'running'
+  await panel.post('tasks.changed', { live: 1 })
+  assert.ok(!JSON.stringify(panel.tree()).includes('this answer'))
+  assert.equal(panel.find(ask), null)
+})
+
+test('list failure clears private details, and disables stale row actions', async () => {
+  const d = answered()
+  let broken = false
+  panel = await mount(panelModule, { locale: 'zh-TW', host: mockHost({ requests: {
+    'tasks.list': () => { if (broken) throw hostError('unavailable'); return state([plain(rowOf(d))]) },
+    'tasks.get': { task: plain(detailOf(d, undefined)) }
+  } }) })
+  await panel.press(row)
+  assert.ok(JSON.stringify(panel.tree()).includes('this answer'))
+  broken = true
+  await panel.post('tasks.changed', { live: 0 })
+  assert.equal(panel.find(row)?.disabled, true)
+  assert.ok(!JSON.stringify(panel.tree()).includes('this answer'))
+})
+
+test('failed text only returns to the composer by choice and never overwrites the current draft', async () => {
+  const d = record({ panel: true, turns: 1, prompt: 'try later', provider: 'claude', status: 'failed' })
+  panel = await mount(panelModule, { locale: 'zh-TW', host: mockHost({ requests: {
+    'tasks.list': state([plain(rowOf(d))]),
+    'tasks.get': { task: plain({ ...detailOf(d, undefined), canRestore: true as const }) }
+  } }) })
+  await panel.press(row)
+  await panel.type(field, 'important')
+  await panel.press(button('帶回草稿'))
+  assert.equal(panel.valueOf(field), 'important')
+  await panel.type(field, '', { replace: true })
+  await panel.press(button('帶回草稿'))
+  assert.equal(panel.valueOf(field), 'try later')
+  assert.equal(panel.valueOf(pick), 'claude')
+  assert.equal(panel.host.callsOf('plugin.request').length, 2)
 })
