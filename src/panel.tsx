@@ -1,5 +1,5 @@
 import { atom, Badge, Box, Button, Code, env, Heading, Image, List, ListItem, plugin, read, Separator, set, shell, Skeleton, Stack, Text, Textarea, Toolbar, type PanelContext } from 'orca'
-import { stoppedWithAnswer } from './core/agy-answer'
+import { explainFollowUp, explainState } from './core/explain'
 import { MAX_PROMPT_CHARS, PROVIDERS, type ProviderId } from './core/types'
 import { displayName, type TaskDetail, type TaskRow } from './core/view'
 import { langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang } from './i18n'
@@ -355,13 +355,14 @@ function details(row: TaskRow, lang: Lang) {
   const locked = read(busy)
   const redundant = current && d.reply && (d.reason?.code === 'codex_done' || d.reason?.code === 'claude_turn_ended')
   // Antigravity never reaches done: a stopped agent shows its last answer, labelled as not confirmed finished.
-  const stopped = !current && stoppedWithAnswer(d)
+  const state = explainState(d, current, !!redundant)
+  const follow = explainFollowUp(d)
   return (
     <Stack gap="sm">
-      {stopped ? <Text size="sm">{ui(lang, 'agyStoppedAnswer')}</Text> : d.reason && !redundant ? <Text size="sm">{reasonText(lang, d.reason.code, d.reason.because)}</Text> : null}
-      {d.followUpNote ? <Text size="sm">{t(d.followUpNote === 'close_cli' ? 'closeCliFirst' : 'noConversationId')}</Text> : null}
-      {d.provider === 'claude' && d.link && !d.can.followUp ? <Text size="sm">{t('claudeNoFollowUp')} {d.link}</Text> : null}
-      {(current || stopped) && d.reply ? <Text>{answerText(d.reply)}</Text> : null}
+      {state === 'stopped' ? <Text size="sm">{ui(lang, 'agyStoppedAnswer')}</Text> : state === 'reason' ? <Text size="sm">{reasonText(lang, d.reason!.code, d.reason!.because)}</Text> : null}
+      {follow === 'close_cli' ? <Text size="sm">{t('closeCliFirst')}</Text> : follow === 'no_id' ? <Text size="sm">{t('noConversationId')}</Text> : null}
+      {follow === 'claude_link' ? <Text size="sm">{t('claudeNoFollowUp')} {d.link}</Text> : null}
+      {(current || state === 'stopped') && d.reply ? <Text>{answerText(d.reply)}</Text> : null}
       <Box direction="row" wrap gap="xs">
         {d.hasTerminal ? <Button size="sm" disabled={locked} onPress={() => act(lang, async () => {
           const result = await plugin.request('tasks.focus', { id: d.id, after: d.turns })

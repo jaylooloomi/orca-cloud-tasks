@@ -43,3 +43,13 @@ describe('a new turn may start only from a stopped Antigravity turn', () => {
     assert.equal(canTransition('unknown', 'starting'), false)
   })
 })
+
+describe('after Esc was accepted and the agent stopped', () => {
+  it('the answer is labelled stopped, and follow-up needs the printed id, not the stop', async () => {
+    const { stoppedWithAnswer } = await import('./agy-answer')
+    const t = record({ provider: 'antigravity', status: 'unknown', turns: 2, replyTurn: 2, lastReply: 'answer', evidence: [{ at: 1, status: 'unknown', code: 'agy_stopped' }] })
+    assert.equal(stoppedWithAnswer({ provider: t.provider, status: t.status, reason: t.evidence.at(-1), reply: t.lastReply, replyTurn: t.replyTurn, turns: t.turns }), true)
+    assert.equal(canContinue(t), false, 'no printed id: no follow-up')
+    assert.equal(canContinue({ ...t, cloudId: 'c-1' }), true, 'with the printed id, and the CLI closed, the service allows it')
+  })
+})
