@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1 (2026-12-26)
+
+- Fix Antigravity calls on Windows. Orca’s launcher passes the bare name `orca` in `ORCA_CLI_COMMAND`, which made every MCP call fail with `unverified_install`. The plugin now uses the CLI path in its own lease for that bare name, with the same checks as before. Stand-in tests cover it; a live Antigravity run after this release is still pending.
+- Return distinct refusal codes for an unexpected CLI value, a CLI that differs from the lease, a missing lease and a stale lease. `unverified_install` now means only a real installation mismatch.
+
 ## 1.1.0 (2026-12-26)
 
 - Direct cloud tasks keep a local inbox per conversation, workspace and interface. Recover each turn with `cloud_inbox` and confirm it with `cloud_ack`.
