@@ -1,0 +1,268 @@
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, writeFileSync, chmodSync } from 'node:fs'
+import { join, dirname, resolve, isAbsolute, relative, sep } from 'node:path'
+import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
+import { randomBytes, createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import { promptProblem } from '../src/core/prompt.ts'
+import { TaskService } from '../src/core/service.ts'
+import { TaskStore } from '../src/core/store.ts'
+import { liveCount } from '../src/core/scheduler.ts'
+import { RunFolders } from '../src/providers/runs.ts'
+import { CodexProvider } from '../src/providers/codex.ts'
+import { ClaudeProvider } from '../src/providers/claude.ts'
+import { ClaudeChecks } from '../src/providers/claude-check.ts'
+import { AntigravityProvider } from '../src/providers/antigravity.ts'
+import { cliSource } from '../src/providers/clis.ts'
+import { OrcaTerminals } from './orca-terminals.mjs'
+
+const entry = fileURLToPath(new URL('./agent.mjs', import.meta.url))
+const names = { codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity' }
+const hash = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
+const random = () => randomBytes(16).toString('hex')
+const validId = id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)
+export class Refusal extends Error {}
+function requireThat(ok, reason = 'unavailable') {
+  if (!ok) throw new Refusal(reason)
+}
+function directory(path, create = false) {
+  if (create && !lstatSync(path, { throwIfNoEntry: false })) {
+    try { mkdirSync(path, { mode: 0o700 }) } catch (e) { if (e.code !== 'EEXIST') throw e }
+  }
+  requireThat(lstatSync(path).isDirectory())
+  if (create && process.platform !== 'win32') chmodSync(path, 0o700)
+  return path
+}
+function checkFile(path, max) {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat) return false
+  requireThat(stat.isFile() && stat.nlink === 1 && stat.size <= max)
+  return true
+}
+function read(path, max) {
+  requireThat(checkFile(path, max))
+  return JSON.parse(readFileSync(path, 'utf8'))
+}
+function write(path, value, max) {
+  const data = JSON.stringify(value)
+  requireThat(Buffer.byteLength(data) <= max, 'full')
+  checkFile(path, max)
+  const tmp = join(dirname(path), '.' + random())
+  writeFileSync(tmp, data, { flag: 'wx', mode: 0o600, flush: true })
+  renameSync(tmp, path)
+}
+function trustedSmoke(home, path) {
+  const part = relative(tmpdir(), path)
+  requireThat(part && !isAbsolute(part) && part !== '..' && !part.startsWith('..' + sep), 'unsafe_directory')
+  checkEmpty(path)
+  const gemini = directory(join(home, '.gemini'))
+  const config = directory(join(gemini, 'antigravity-cli'))
+  const { trustedWorkspaces } = read(join(config, 'settings.json'), 1024 * 1024)
+  requireThat(Array.isArray(trustedWorkspaces) && trustedWorkspaces.some(p =>
+    typeof p === 'string' && isAbsolute(p) && relative(p, path) === ''), 'untrusted_directory')
+}
+
+function checkEmpty(path) {
+  directory(path)
+  requireThat(!readdirSync(path).length, 'unsafe_directory')
+  for (let p = path; ; p = dirname(p)) {
+    directory(p)
+    requireThat(!lstatSync(join(p, '.git'), { throwIfNoEntry: false }), 'unsafe_directory')
+    if (p === dirname(p)) break
+  }
+}
+
+// An inherited terminal has Orca credentials even when the caller's process was scrubbed.
+class PrivateRuns extends RunFolders {
+  constructor(base, clis, empty) {
+    super(base, clis)
+    this.empty = empty
+  }
+  ensureNeutral() {
+    checkEmpty(this.empty)
+    return this.empty
+  }
+  create(...args) {
+    checkEmpty(this.empty)
+    requireThat(args[1].cwd === this.empty)
+    const file = super.create(...args)
+    const body = readFileSync(file, 'utf8')
+    writeFileSync(file, "'use strict'\nfor(const k of Object.keys(process.env))if(/^(ORCA_|GIT_DIR$|GIT_WORK_TREE$|GIT_INDEX_FILE$|GIT_CONFIG_|NODE_OPTIONS$)/i.test(k))delete process.env[k]\n" + body)
+    return file
+  }
+}
+function providers(base, run, place, host, empty) {
+  const clis = cliSource()
+  const runs = new PrivateRuns(base, clis, empty)
+  const env = { ...process.env }
+  for (const key in env) if (/^(ORCA_|GIT_|NODE_OPTIONS$|CODEX_HOME$)/i.test(key)) delete env[key]
+  const port = new OrcaTerminals({ run })
+  port.open = async (title, command) => {
+    const { terminal } = await run('terminal', 'create', '--worktree', 'id:' + place, '--title', title, '--command', command, '--keep-open')
+    requireThat(typeof terminal.handle === 'string' && terminal.handle.length > 0)
+    return terminal.handle
+  }
+  return {
+    codex: new CodexProvider({ runs, env, node: process.execPath }),
+    claude: new ClaudeProvider({ runs, port, env, autoCheck: () => host.autoCheck, check: new ClaudeChecks(clis).run }),
+    antigravity: new AntigravityProvider({ runs, port, env })
+  }
+}
+function validate(cmd, input) {
+  const fields = { start: ['provider','key','prompt','smoke'], get: ['id'], wait: ['id','timeoutMs'], 'follow-up': ['id','after','prompt'] }
+  requireThat(Object.hasOwn(fields, cmd) && input && typeof input === 'object' && !Array.isArray(input) &&
+    Object.keys(input).every(k => fields[cmd].includes(k)), 'invalid_input')
+  if (cmd === 'start') {
+    requireThat(!('smoke' in input) || typeof input.smoke === 'boolean', 'invalid_input')
+    requireThat(typeof input.provider === 'string' && Object.hasOwn(names, input.provider) &&
+      typeof input.key === 'string' && /^[a-zA-Z0-9_-]{16,128}$/.test(input.key), 'invalid_start')
+  } else requireThat(validId(input.id), 'invalid_id')
+  if (cmd === 'follow-up') requireThat(Number.isSafeInteger(input.after) && input.after > 0, 'invalid_turn')
+  if ('prompt' in input || cmd === 'start' || cmd === 'follow-up')
+    requireThat(typeof input.prompt === 'string' && input.prompt.trim() && input.prompt.length <= 32000, 'invalid_prompt')
+  if ('timeoutMs' in input) requireThat(Number.isSafeInteger(input.timeoutMs) && input.timeoutMs >= 0 && input.timeoutMs <= 900000, 'invalid_timeout')
+}
+async function authorize(root, session, run) {
+  requireThat(typeof session === 'string' && /^[a-f0-9-]{36}$/.test(session), 'no_session')
+  const shown = await run('agent', 'show', 'orca_session_id:' + session)
+  const p = shown.places?.[0]
+  requireThat(shown.orcaSessionId === session && shown.places.length === 1 && p?.orcaSessionId === session &&
+    (p.hostId === 'local') && typeof p.worktreeId === 'string' &&
+    /^(?:folder:[\w.-]+|[\w.-]+::[^\0\r\n]+)$/.test(p.worktreeId), 'no_local_place')
+  const { plugins } = await run('plugin', 'list')
+  const matches = plugins.filter(x => x.pluginKey === 'jaylooloomi.cloud-tasks' || (x.isDev === true && x.name === 'Cloud Tasks'))
+  requireThat(matches.length === 1 && matches[0].status === 'running' && matches[0].needsReconsent === false, 'plugin_unavailable')
+  const host = read(join(root, 'host.json'), 16384)
+  const age = Date.now() - host.updatedAt
+  requireThat(host.version === 1 && isAbsolute(host.entry) && resolve(host.entry) === entry &&
+    Number.isSafeInteger(host.updatedAt) && age >= 0 && age <= 60000 &&
+    Number.isInteger(host.maxLive) && host.maxLive >= 1 && host.maxLive <= 4 && typeof host.autoCheck === 'boolean' &&
+    Object.keys(names).every(k => typeof host.enabled?.[k] === 'boolean'), 'invalid_lease')
+  return { host, owner: hash(session, p.worktreeId), place: p.worktreeId }
+}
+
+const limit = 6 * 1024 * 1024
+async function step(cmd, input, options, root) {
+  directory(dirname(root))
+  directory(root)
+  const { host, owner, place } = await authorize(root, options.session?.replace(/^orca_session_id:/, ''), options.run)
+  const path = join(root, 'private.json')
+  const db = checkFile(path, limit) ? read(path, limit) : { version: 1, kv: { format: 1 }, owners: {}, requests: {} }
+  requireThat(db.version === 1 && db.kv.format === 1 && db.owners && db.requests)
+  const save = () => write(path, db, limit)
+  const store = new TaskStore({
+    get: async key => db.kv[key] ?? null,
+    keys: async () => Object.keys(db.kv),
+    set: async (key, value) => {
+      requireThat(cmd !== 'get')
+      db.kv[key] = value
+      save()
+    },
+    delete: async () => { throw new Refusal('unexpected_delete') }
+  })
+  await store.load()
+  requireThat(!store.droppedOnLoad && store.list().every(t => validId(t.id) && t.workspace.id === db.owners[t.id]))
+  const start = cmd === 'start'
+  const key = start ? hash('start', input.key) : hash('follow', input.id, input.after)
+  const receipt = db.requests[key]
+  const id = start ? receipt?.id ?? random() : input.id
+  requireThat(validId(id))
+  const existing = store.get(id)
+  if (!start) requireThat(existing, 'not_found')
+  if (!start || receipt) requireThat(db.owners[id] === owner, 'not_found')
+  const provider = start ? input.provider : existing?.provider
+  requireThat(Object.hasOwn(names, provider) && host.enabled[provider] === true, 'disabled')
+  const base = join(root, 'jobs')
+  const smoke = start ? input.smoke === true : db.requests[existing.idempotencyKey]?.smoke === true
+  const agySmoke = smoke && provider === 'antigravity'
+  const empty = agySmoke ? (start ? process.cwd() : existing.workspace.path)
+    : smoke ? join(tmpdir(), 'cloud-tasks-smoke', 'empty') : join(base, 'empty')
+  requireThat(isAbsolute(empty))
+  if (existing) requireThat(existing.id === id && existing.workspace.id === owner && existing.workspace.path === empty)
+  // Keep provider observations across polling steps while reloading committed state under the lock.
+  options.currentHost = host
+  if (!options.providers) {
+    options.providers = providers(base, options.run, place, { get autoCheck() { return options.currentHost.autoCheck } }, empty)
+    for (const adapter of Object.values(options.providers)) {
+      const observe = adapter.observe.bind(adapter)
+      adapter.observe = (task, look) => observe(task, { ...look, awakeSince: options.awakeSince })
+    }
+  }
+  const service = new TaskService({
+    store, newId: () => id, options: () => ({ enabled: host.enabled, maxLive: host.maxLive }),
+    providers: options.providers
+  })
+  const fingerprint = hash(owner, provider, input.prompt, smoke)
+  if (start || cmd === 'follow-up') {
+    if (receipt) {
+      requireThat(receipt.id === id && receipt.fingerprint === fingerprint, 'conflicting_retry')
+      requireThat(existing && existing.turns >= receipt.turn, 'unknown_outcome')
+    } else {
+      requireThat(start ? !existing : provider === 'codex' && existing.turns === input.after &&
+        existing.status === 'done' && existing.cloudId, 'invalid_turn')
+      requireThat(!promptProblem(provider, input.prompt.trim()), 'invalid_prompt')
+      requireThat(liveCount(service.list()) < host.maxLive, 'busy')
+      if (agySmoke) trustedSmoke(options.home, empty)
+      directory(base, true)
+      directory(empty, !smoke)
+      checkEmpty(empty)
+      directory(join(base, 'runs'), true)
+      db.owners[id] = owner
+      db.requests[key] = { id, fingerprint, smoke, turn: start ? 1 : input.after + 1 }
+      save() // Even a crash before the first task write must never authorize a retry.
+      if (start) {
+        await service.create({ provider, prompt: input.prompt, idempotencyKey: key,
+          workspace: { id: owner, name: 'Cloud Tasks', path: empty } })
+        await service.confirm(id)
+      } else await service.followUp(id, input.prompt, input.after)
+    }
+  } else if (cmd === 'wait' && !['done', 'failed'].includes(existing.status)) {
+    directory(base)
+    if (agySmoke) trustedSmoke(options.home, empty)
+    else checkEmpty(empty)
+    await service.observe(id, provider === 'claude' && !host.autoCheck && !!existing.cloudId)
+  }
+  const task = service.get(id)
+  requireThat(task && task.workspace.id === owner && task.workspace.path === empty)
+  const { createdAt, updatedAt, status, queued, turns } = task
+  const reply = task.replyTurn === turns && task.lastReply?.trim() ? task.lastReply : undefined
+  const row = { version: 1, id, provider, createdAt, updatedAt, status, queued, turns, answeredTurn: reply ? turns : undefined }
+  const result = { ...row, shortTitle: names[provider] + ' #' + id.slice(0, 8), reply,
+    reason: task.evidence.at(-1)?.code, terminal: task.terminalId, link: task.link }
+  if (cmd !== 'get') {
+    try {
+      const rows = directory(join(root, 'rows'), true)
+      write(join(rows, id + '.json'), row, 4096)
+    } catch { result.feedUnavailable = true }
+  }
+  return result
+}
+
+export async function execute(cmd, input, options) {
+  validate(cmd, input)
+  options = { ...options, awakeSince: Date.now() }
+  directory(options.home)
+  const parent = directory(join(options.home, '.orca-cloud-tasks'))
+  const root = directory(join(parent, 'agent-v1'))
+  const lock = join(root, 'command.lock')
+  const end = Date.now() + (input.timeoutMs ?? 60000)
+  let last = Date.now()
+  for (;;) {
+    if (Date.now() - last > 30000) options.awakeSince = Date.now()
+    last = Date.now()
+    // Never break a lock by age: another process may be about to launch.
+    const until = Date.now() + 10000
+    while (cmd !== 'get') {
+      try { mkdirSync(lock, { mode: 0o700 }); break } catch (err) {
+        requireThat(err.code === 'EEXIST' && Date.now() < until, 'locked')
+        await delay(60)
+      }
+    }
+    let result
+    try { result = await step(cmd, input, options, root) }
+    finally { if (cmd !== 'get') rmdirSync(lock) }
+    if (cmd !== 'wait' || (result.provider === 'claude' && !options.currentHost.autoCheck && result.reason !== 'confirmed') || !['starting','running'].includes(result.status)) return result
+    if (Date.now() >= end) return { ...result, timedOut: true }
+    await delay(Math.min(2500, end - Date.now()))
+  }
+}
