@@ -514,3 +514,9 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - `orca plugin shot` 實際深色側欄為 320、455、700 px。視窗可見時要求淺色得到 `themeApplied=false`，未列入通過。閒置時 `orca plugin restart` 令背景程序停在 idle，畫面仍能顯示先前的資料。停用再啟用同版，回到 running，重新連線成功，455 px 畫面相同。截圖留在本機。
 - **直接派工未通過。** 原對話 Bot 執行安裝版 `agent.mjs start`，核對本人單獨留言成功，收據顯示 starting。`wait` 首次逾時，超過 90 秒後得到 failed / launcher_silent。沒有 launcher 事件和雲端編號，啟動資料夾的互斥記號為 withdrawn。確認本機未交出題目，未重送，也未續問。
 - 在獨立空目錄以假 Codex 執行相同命令流程。原版短命令三次都沒有啟動紀錄，延長命令生命週期後可收到完整回覆。回歸測試 `node --test --test-name-pattern="survives the exit" scripts/agent-command.test.mjs` 在原版實測為 starting，預期 done。修正 `4670230` 直接以目前的 Node 執行檔啟動獨立程序，保留桌面版的版本管理器相容路徑。原重現步驟三次均收到假回覆，Agent 與 MCP 測試共 13 項通過。仍須新交辦驗證實際雲端，原收據不得重用。
+
+### 2026-12-25 · 共用測試紀錄的寫入時序
+
+- `c6b0db19a9e9a3f1ae46fda5c85d2d06e91b9171` 的[三平台 CI](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51801821106) 通過。Windows 的 `npm run verify:repeat` 前兩輪八項全過，第三輪 `orca plugin test` 的重啟防重送檢查預期 20 筆呼叫，實際 21 筆。三輪分別為 61、58、62 秒，整次失敗。
+- 隔離副本延後 500 毫秒核對紀錄，辨識到多出的是上一個案例的假 Codex 請求。該案例現在先核對面板回應時限，再等自己的假任務完成。保留下一個案例原本的計數斷言。同一隔離重現測試從 3/4 變為 4/4。沒有調整產品的重送規則。
+- 此提交已從 GitHub 安裝並核對內容雜湊。SDK 再次列出六項工具、查詢三項已啟用服務，另五個工具收到空物件時均拒絕。三家空目錄預檢通過，沒有送出雲端任務。
