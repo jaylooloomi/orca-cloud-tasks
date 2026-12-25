@@ -9,6 +9,7 @@ import { TaskService } from '../src/core/service.ts'
 import { TaskStore } from '../src/core/store.ts'
 import { liveCount } from '../src/core/scheduler.ts'
 import { publishSlots, slots } from '../src/capacity.ts'
+import { AgentDraftSlot } from '../src/agent-draft.ts'
 import { RunFolders } from '../src/providers/runs.ts'
 import { CodexProvider } from '../src/providers/codex.ts'
 import { ClaudeProvider } from '../src/providers/claude.ts'
@@ -113,7 +114,7 @@ function providers(base, run, place, host, empty) {
   }
 }
 function validate(cmd, input) {
-  const fields = { start: ['provider','key','prompt','smoke','item','event'], get: ['id','key'],
+  const fields = { draft: ['provider','key','prompt'], start: ['provider','key','prompt','smoke','item','event'], get: ['id','key'],
     wait: ['id','timeoutMs','key'], 'follow-up': ['id','after','prompt','key','item','event'] }
   requireThat(Object.hasOwn(fields, cmd) && input && typeof input === 'object' && !Array.isArray(input) &&
     Object.keys(input).every(k => fields[cmd].includes(k)), 'invalid_input')
@@ -122,12 +123,12 @@ function validate(cmd, input) {
     requireThat(Number.isSafeInteger(input.item) && input.item > 0 && typeof input.event === 'string' &&
       /^e[1-9][0-9]{0,13}$/.test(input.event), 'owner_instruction_required')
   }
-  if (cmd === 'start') {
+  if (cmd === 'start' || cmd === 'draft') {
     requireThat(!('smoke' in input) || typeof input.smoke === 'boolean', 'invalid_input')
     requireThat(typeof input.provider === 'string' && Object.hasOwn(names, input.provider), 'invalid_start')
   } else requireThat(validId(input.id) || (cmd === 'get' && typeof input.id === 'string' && /^[a-f0-9]{8}$/.test(input.id)), 'invalid_id')
   if (cmd === 'follow-up') requireThat(Number.isSafeInteger(input.after) && input.after > 0, 'invalid_turn')
-  if ('prompt' in input || cmd === 'start' || cmd === 'follow-up')
+  if ('prompt' in input || cmd === 'start' || cmd === 'draft' || cmd === 'follow-up')
     requireThat(typeof input.prompt === 'string' && input.prompt.trim() && input.prompt.length <= 32000, 'invalid_prompt')
   if ('timeoutMs' in input) requireThat(Number.isSafeInteger(input.timeoutMs) && input.timeoutMs >= 0 && input.timeoutMs <= 900000, 'invalid_timeout')
 }
@@ -185,6 +186,20 @@ async function step(cmd, input, options, root) {
   const path = join(root, 'private.json')
   const db = checkFile(path, limit) ? read(path, limit) : { version: 1, kv: { format: 1 }, owners: {}, requests: {} }
   requireThat(db.version === 1 && db.kv.format === 1 && db.owners && db.requests)
+  const slot = new AgentDraftSlot(options.home)
+  const draftId = hash('draft', owner, input.key).slice(0, 32)
+  if (cmd === 'draft') {
+    requireThat(host.enabled[input.provider] === true, 'disabled')
+    requireThat(!db.requests[hash('start', input.key)], 'conflicting_retry')
+    const prompt = input.prompt.trim()
+    requireThat(!promptProblem(input.provider, prompt), 'invalid_prompt')
+    const status = slot.stage({ id: draftId, provider: input.provider, prompt })
+    requireThat(status === 'draft', status)
+    return { status, submitted: false }
+  }
+  if (cmd === 'start') {
+    requireThat(!slot.owns(draftId), 'conflicting_retry')
+  }
   const save = () => write(path, db, limit)
   const store = new TaskStore({
     get: async key => db.kv[key] ?? null,
@@ -298,6 +313,9 @@ async function step(cmd, input, options, root) {
 }
 
 export async function execute(cmd, input, options) {
+  // Only a plain new request can become a suggestion. Invalid or revoked grants fail closed.
+  if (cmd === 'start' && input && typeof input === 'object' &&
+      !('item' in input) && !('event' in input) && !('smoke' in input)) cmd = 'draft'
   validate(cmd, input)
   options = { ...options, awakeSince: Date.now() }
   directory(options.home)

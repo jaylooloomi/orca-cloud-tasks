@@ -1,6 +1,7 @@
 // The plugin's worker: connects the TaskService to Orca and answers the panel. The rules are in
 // src/core; this file only adapts Orca's API to them.
 import { AgentFeed } from './agent-feed'
+import { AgentDraftSlot } from './agent-draft'
 import { isLive } from './core/state'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -81,6 +82,21 @@ export default function activate(orca: OrcaWorkerApi): void {
   // Stand-in hosts must never use the desktop's agent files. Only the isolated
   // worker test explicitly puts its mock home inside the CLI fence.
   const feed = clis === 'installed' || clis.within === homedir() ? new AgentFeed(homedir()) : undefined
+  const drafts = feed && new AgentDraftSlot(homedir())
+  let lastDraft: string | undefined
+  let dispatchingDraft = false
+  const pendingDraft = () => {
+    try {
+      const draft = drafts?.peek()
+      if (!draft) return
+      const key = 'panel:agent-' + draft.id
+      if (store.retiredPanelKey(key) || service.list().some(t => t.panel && t.idempotencyKey === key && (t.turns > 0 || t.queued || t.queueRevoked))) {
+        drafts?.finish(draft.id)
+        return
+      }
+      return draft
+    } catch { return undefined }
+  }
   let external: TaskRow[] = []
   let stopped = false
   let generation = 0
@@ -99,7 +115,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     feed.publish({ enabled, maxLive: policy.maxLive, autoCheck: !!valid && checksBySelf(values) }, liveCount(service.list()))
     const rows = feed.rows().filter(row => !service.get(row.id))
     const previous = new Map(external.map(row => [row.id, row]))
-    const different = JSON.stringify(rows) !== JSON.stringify(external)
+    const nextDraft = pendingDraft()?.id
+    const different = lastDraft !== nextDraft || JSON.stringify(rows) !== JSON.stringify(external)
+    lastDraft = nextDraft
     external = rows
     if (different) changed()
     if (initialized && different && values && values.notifications !== false) {
@@ -289,7 +307,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const o = optionsOf(values)
     const environment = o.environment === INVALID_ENVIRONMENT ? undefined : o.environment
     const tasks = service.list()
+    const draftId = sure && store.droppedOnLoad === 0 ? pendingDraft()?.id : undefined
     return {
+      ...(draftId ? { draftId } : {}),
       tasks: plain([...tasks.map(rowOf), ...external]),
       unreadable: store.droppedOnLoad,
       live: liveCount(tasks) + activeAgentCount(),
@@ -319,6 +339,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     const focusedId = focused?.workspaceId !== undefined && rows.some((w) => w.id === focused.workspaceId) ? focused.workspaceId : null
     return { workspaces: rows.map(({ id, name, detail }) => ({ id, name, detail })), focusedId, hidden }
   })
+  orca.panels.handle('tasks.agentDraft', async input => {
+    await ready()
+    const draft = pendingDraft()
+    return { draft: draft && input?.id === draft.id && (await settings.known()).sure ? draft : null }
+  })
+  orca.panels.handle('tasks.discardDraft', input => answer('discard draft', async () => {
+    if (dispatchingDraft || !drafts?.finish(input?.id)) throw new ServiceError('task_changed')
+    changed()
+    return {}
+  }))
   orca.panels.handle('tasks.receipt', async input => {
     await listed()
     const id = typeof input?.key === 'string' && /^[a-zA-Z0-9_-]{16,64}$/.test(input.key)
@@ -349,9 +379,23 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       let path: string
       try { path = runs.panelDirectory() } catch { throw new ServiceError('no_workspace') }
-      const task = await service.create({ panel: true, provider, prompt, idempotencyKey: key, workspace: { id, name: 'Cloud Tasks', path } })
-      await service.confirm(task.id, { sidebarRetry: true })
-      return { id: task.id }
+      const draftId = input.key.startsWith('agent-') ? input.key.slice(6) : undefined
+      if (draftId !== undefined) {
+        if (dispatchingDraft || !draftId || pendingDraft()?.id !== draftId) throw new ServiceError('task_changed')
+        dispatchingDraft = true
+      }
+      try {
+        const task = await service.create({ panel: true, provider, prompt, idempotencyKey: key, workspace: { id, name: 'Cloud Tasks', path } })
+        await service.confirm(task.id, { sidebarRetry: true })
+        if (draftId) {
+          // An accepted task is authoritative even if local cleanup needs a later retry.
+          try { drafts?.finish(draftId) } catch { orca.log('Agent draft cleanup pending') }
+          changed()
+        }
+        return { id: task.id }
+      } finally {
+        if (draftId) dispatchingDraft = false
+      }
     })
   )
   // A panel from a previous build can still be open during an upgrade. It must not submit a project.

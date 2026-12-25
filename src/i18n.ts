@@ -165,6 +165,12 @@ export function adviceText(lang: Lang, code: ReasonCode, canCheck: boolean): str
 
 const UI = {
   textOnly: ['Text only · no project upload', '只送文字 · 不傳專案'],
+  suggested: ['Agent draft · Source unverified. Review the text and service.', 'Agent 草稿 · 來源未驗證，請核對文字與服務。'],
+  waitingDraft: ['An Agent draft is waiting. Finish your current draft first.', '有一份 Agent 草稿，請先處理目前的內容。'],
+  loadDraft: ['Load draft', '載入草稿'],
+  discardDraft: ['Discard draft', '捨棄草稿'],
+  noDraft: ['This draft is no longer available. Nothing was sent here.', '這份草稿已失效，本次未送出。'],
+  draftCleared: ['Draft discarded. Nothing was sent.', '已捨棄草稿，未送出。'],
   pendingReceipt: ['Retry uses the previous request. Check the list first.', '重試會沿用上次送出編號，請先核對清單。'],
   separate: ['Start a separate draft', '改為另一筆草稿'],
   received: ['Found the previous task', '已查到上次任務'],

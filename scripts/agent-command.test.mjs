@@ -275,3 +275,54 @@ test('stdin CLI, no ambient Orca or user home, mocked local CLI and no actual te
   assert.throws(() => invoke('start', { item: 7, event: 'e9', provider: 'claude', key: 'e'.repeat(32), prompt: 'job', smoke: true }), /unsafe_directory/)
   assert.equal(readFileSync(join(root, 'private.json'), 'utf8').includes(session), false)
 })
+
+test('unverified new text can fill a single draft but cannot spend, overwrite or read a reply', async t => {
+  const { home, root, host, publish } = sandbox(t)
+  const options = { home, session, run: fakeOrca, providers: {} }
+  const input = { provider: 'codex', prompt: 'review only', key: '7'.repeat(32) }
+  const first = await execute('start', input, options)
+  assert.deepEqual(first, { status: 'draft', submitted: false })
+  const path = join(root, 'draft.json')
+  const raw = readFileSync(path, 'utf8')
+  const draft = JSON.parse(raw)
+  assert.equal(draft.prompt, input.prompt)
+  assert.equal(draft.provider, input.provider)
+  assert.ok(!raw.includes(session) && !raw.includes(input.key))
+  assert.deepEqual(await execute('draft', input, options), first)
+  assert.equal(readFileSync(path, 'utf8'), raw)
+  await assert.rejects(execute('draft', { ...input, key: '8'.repeat(32) }, options), /draft_pending/)
+  await assert.rejects(execute('start', { ...input, prompt: 'changed text' }, options), /conflicting_retry/)
+  await assert.rejects(execute('draft', { ...input, smoke: true }, options), /invalid_input/)
+  await assert.rejects(execute('start', { ...input, smoke: true }, options))
+  await assert.rejects(execute('draft', { ...input, workspaceId: 'another' }, options))
+  await assert.rejects(execute('draft', { ...input, prompt: ' ' }, options), /invalid_prompt/)
+  await assert.rejects(execute('get', { id: draft.id, key: input.key }, options), /not_found/)
+  host.enabled.codex = false
+  publish()
+  await assert.rejects(execute('draft', input, options), /disabled/)
+  assert.equal(readFileSync(path, 'utf8'), raw)
+  assert.deepEqual(readdirSync(root).filter(k => /^(jobs|rows|private.json|agent-slots.json)$/.test(k)), [])
+})
+
+test('discard and expiry keep only an opaque receipt and cannot authorize a later retry', async t => {
+  const { home, root } = sandbox(t)
+  const { AgentDraftSlot } = await import('../src/agent-draft.ts')
+  const slot = new AgentDraftSlot(home)
+  const options = { home, session, run: fakeOrca, providers: {} }
+  const file = join(root, 'draft.json')
+  for (const action of ['expire', 'discard']) {
+    const input = { provider: 'claude', prompt: 'private text', key: (action === 'expire' ? 'e' : 'd').repeat(32) }
+    await execute('draft', input, options)
+    const { id, createdAt } = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(slot.finish('f'.repeat(32)), false)
+    assert.equal(slot.peek().prompt, input.prompt)
+    if (action === 'expire') assert.equal(slot.peek(createdAt + 86400000), undefined)
+    else assert.equal(slot.finish(id), true)
+    assert.equal(slot.peek(), undefined)
+    assert.ok(!readdirSync(root).includes('draft.json'))
+    assert.equal(readFileSync(join(root, 'handled-' + id)).length, 0)
+    await assert.rejects(execute('draft', input, options), /draft_closed/)
+    await assert.rejects(execute('start', { ...input, item: 7, event: 'e3' }, options), /conflicting_retry/)
+  }
+  assert.ok(!readdirSync(root).includes('private.json'))
+})

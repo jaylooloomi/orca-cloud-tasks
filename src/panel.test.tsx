@@ -273,3 +273,62 @@ test('failed text only returns to the composer by choice and never overwrites th
   assert.equal(panel.valueOf(pick), 'claude')
   assert.equal(panel.host.callsOf('plugin.request').length, 2)
 })
+
+test('an incoming suggestion respects the text being typed, including changes during a refresh', async () => {
+  const id = 'cd'.repeat(16)
+  const hint = { id, prompt: 'agent proposal', provider: 'codex' as const }
+  let incoming = false
+  let reads = 0
+  let sent: unknown
+  panel = await mount(panelModule, { locale: 'zh-TW', host: mockHost({ requests: {
+    'tasks.list': () => ({ ...state([]), ...(incoming ? { draftId: id } : {}) }),
+    'tasks.agentDraft': () => { reads++; return { draft: hint } },
+    'tasks.dispatch': input => { sent = input; incoming = false; return { ok: true, id: 'new' } }
+  } }) })
+  await panel.type(field, 'my text')
+  await panel.select(pick, 'claude')
+  incoming = true
+  await panel.post('tasks.changed', { live: 0 })
+  assert.equal(panel.valueOf(field), 'my text')
+  assert.equal(panel.valueOf(pick), 'claude')
+  assert.equal(reads, 0)
+  await panel.type(field, '', { replace: true })
+  await panel.press(button('載入草稿'))
+  assert.equal(panel.valueOf(field), hint.prompt)
+  assert.equal(panel.valueOf(pick), 'codex')
+  await panel.type(field, 'my edited version', { replace: true })
+  await panel.select(pick, 'claude')
+  await panel.post('tasks.changed', { live: 0 })
+  assert.equal(reads, 1)
+  assert.equal(sent, undefined)
+  assert.equal(panel.valueOf(field), 'my edited version')
+  await panel.press(send)
+  assert.deepEqual(sent, { provider: 'claude', prompt: 'my edited version', key: 'agent-' + id })
+  assert.ok(!JSON.stringify(panel.persisted).includes('edited version'))
+})
+
+test('a suggestion waits during a follow-up and cannot send once discarded elsewhere', async () => {
+  const id = 'ac'.repeat(16)
+  const answer = answered()
+  let incoming = false
+  let reads = 0
+  panel = await mount(panelModule, { locale: 'zh-TW', host: mockHost({ requests: {
+    'tasks.list': () => ({ ...state([plain(rowOf(answer))]), ...(incoming ? { draftId: id } : {}) }),
+    'tasks.get': { task: plain(detailOf(answer, undefined)) },
+    'tasks.agentDraft': () => { reads++; return { draft: { id, provider: 'claude' as const, prompt: 'local only' } } }
+  } }) })
+  await panel.press(row)
+  await panel.press(button('續問這筆'))
+  await panel.type({ label: '續問內容' }, 'keep this follow-up')
+  incoming = true
+  await panel.post('tasks.changed', { live: 0 })
+  assert.equal(reads, 0)
+  assert.ok(JSON.stringify(panel.tree()).includes('keep this follow-up'))
+  await panel.press(button('取消續問'))
+  assert.equal(panel.valueOf(field), 'local only')
+  incoming = false
+  await panel.post('tasks.changed', { live: 0 })
+  assert.equal(panel.valueOf(field), '')
+  assert.equal(panel.find(send)?.disabled, true)
+  assert.ok(!JSON.stringify(panel.persisted).includes('local only'))
+})

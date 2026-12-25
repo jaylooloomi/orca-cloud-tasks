@@ -14,6 +14,8 @@ const detail = atom<TaskDetail | null | undefined>(undefined)
 const service = atom<ProviderId | null>(null)
 // Private drafts live only in this panel, never in named (persisted) atoms.
 const draft = atom('')
+const suggestion = atom<string | null>(null)
+const available = atom<string | null>(null)
 // Persist only an opaque receipt. A reload or edit after a lost response is not a fresh dispatch.
 const requestKey = atom('pending-dispatch-key', '', { persist: 'plugin' })
 const follow = atom<{ id: string; after: number } | null>(null)
@@ -42,6 +44,32 @@ function canAsk(row: TaskRow) {
   return row.panel && row.provider === 'codex' && row.status === 'done' && row.turns > 0 && row.answeredTurn === row.turns
 }
 
+function emptyComposer(selected: ProviderId | null = null) {
+  return !read(busy) && !read(follow) && !read(requestKey) && !read(suggestion) &&
+    !read(draft) && read(service) === selected && !read(failed)
+}
+
+async function loadSuggestion(id: string, request: number, selected: ProviderId | null = null) {
+  if (!emptyComposer(selected) || read(available) !== id) return
+  try {
+    const result = await plugin.request('tasks.agentDraft', { id })
+    // Typing, choosing a service, or a newer list wins over an in-flight read.
+    if (request !== revision || !emptyComposer(selected) || read(available) !== id) return
+    if (!result.draft || result.draft.id !== id) { set(notice, ui(langOf(env.locale), 'noDraft')); return }
+    set(suggestion, id)
+    set(service, result.draft.provider)
+    set(draft, result.draft.prompt)
+  } catch {
+    if (request === revision) set(notice, ui(langOf(env.locale), 'unavailable'))
+  }
+}
+
+function clearSuggestion() {
+  set(suggestion, null)
+  set(draft, '')
+  set(service, null)
+}
+
 async function refresh() {
   const request = ++revision
   try {
@@ -52,6 +80,15 @@ async function refresh() {
     set(tasks, [...next.tasks, ...stale])
     set(enabled, next.settingsRead ? next.enabled : null)
     set(failed, next.unreadable > 0)
+    const incoming = next.settingsRead && !next.unreadable ? next.draftId ?? null : null
+    set(available, incoming)
+    if (read(suggestion) && !read(busy) && !next.unreadable && next.settingsRead && read(suggestion) !== incoming) {
+      clearSuggestion()
+      set(notice, ui(langOf(env.locale), 'noDraft'))
+    } else if (incoming && emptyComposer()) {
+      await loadSuggestion(incoming, request)
+      if (request !== revision) return
+    }
     const key = read(requestKey)
     if (key && !read(busy) && !next.unreadable) {
       const receipt = await plugin.request('tasks.receipt', { key })
@@ -112,10 +149,13 @@ function compose(lang: Lang) {
   const settings = read(enabled)
   const target = read(follow)
   const provider = target ? 'codex' : read(service)
+  const source = target ? null : read(suggestion)
+  const waiting = read(available)
   const slot = target ? target.id + ':' + target.after : ''
   const value = target ? read(replies)[slot] ?? '' : read(draft)
   const locked = read(busy)
-  const ready = !!(settings && provider && settings[provider] && !read(failed) && value.trim())
+  const ready = !!(settings && provider && settings[provider] && !read(failed) && value.trim() &&
+    (!source || source === waiting) && !(read(requestKey).startsWith('agent-') && !source && !target))
   const send = () => act(lang, async () => {
     if (!ready || !provider || target !== read(follow)) return t('changed')
     if (target) {
@@ -126,17 +166,18 @@ function compose(lang: Lang) {
       set(follow, null)
       return t('continued')
     }
-    if (provider !== read(service) || value !== read(draft)) return t('changed')
-    const key = read(requestKey) || globalThis.crypto.randomUUID()
+    if (provider !== read(service) || value !== read(draft) || source !== read(suggestion) ||
+        (source && source !== read(available))) return t('changed')
+    const key = read(requestKey) || (source ? 'agent-' + source : globalThis.crypto.randomUUID())
     set(requestKey, key)
     const result = await plugin.request('tasks.dispatch', { provider, prompt: value, key })
     if (!result.ok) {
       if (['prompt_size', 'prompt_characters', 'prompt_is_session', 'prompt_is_command', 'no_workspace', 'unknown_service', 'service_disabled'].includes(result.code)) set(requestKey, '')
       return error(lang, result)
     }
-    set(draft, '')
+    clearSuggestion()
+    if (source) set(available, null)
     set(requestKey, '')
-    set(service, null)
     return t('submitted')
   })
   return (
@@ -145,8 +186,27 @@ function compose(lang: Lang) {
         <Heading level={2}>{t('title')}</Heading>
         <Text muted size="sm">{target ? 'Codex #' + target.id.slice(0, 8) : t('textOnly')}</Text>
       </Box>
+      {source ? (
+        <Box direction="row" align="center" wrap gap="xs">
+          <Text tone="warning" size="sm">{t('suggested')}</Text>
+          <Button size="sm" variant="ghost" disabled={locked || !!read(requestKey)} onPress={() => act(lang, async () => {
+            if (source !== read(suggestion) || read(requestKey)) return t('changed')
+            const result = await plugin.request('tasks.discardDraft', { id: source })
+            if (!result.ok) return error(lang, result)
+            clearSuggestion()
+            set(available, null)
+            return t('draftCleared')
+          })}>{t('discardDraft')}</Button>
+        </Box>
+      ) : waiting && !target ? (
+        <Box direction="row" align="center" wrap gap="xs">
+          {emptyComposer(provider)
+            ? <Button size="sm" onPress={() => loadSuggestion(waiting, revision, provider)}>{t('loadDraft')}</Button>
+            : <Text muted size="sm">{t('waitingDraft')}</Text>}
+        </Box>
+      ) : null}
       <Textarea label={target ? t('followLabel') : t('task')} labelHidden
-        placeholder={target ? t('followLabel') : t('prompt')} value={value} rows={2}
+        placeholder={target ? t('followLabel') : t('prompt')} value={value} rows={source ? 5 : 2}
         maxLength={MAX_PROMPT_CHARS} disabled={locked}
         onChange={text => {
           if (read(busy) || target !== read(follow)) return
@@ -156,7 +216,10 @@ function compose(lang: Lang) {
         }} />
       <Box direction="row" gap="sm" align="center" justify="between">
         {target
-          ? <Button size="sm" variant="ghost" disabled={locked} onPress={() => set(follow, null)}>{t('cancel')}</Button>
+          ? <Button size="sm" variant="ghost" disabled={locked} onPress={async () => {
+              set(follow, null)
+              if (waiting && emptyComposer()) await loadSuggestion(waiting, revision)
+            }}>{t('cancel')}</Button>
           : <Box grow minWidth={0}>
               <Select label={t('pick')} labelHidden placeholder={t('pick')} value={provider ?? ''}
                 options={PROVIDERS.map(p => ({ value: p, label: SERVICE_NAMES[p], disabled: !settings?.[p] }))}
@@ -238,7 +301,7 @@ function details(row: TaskRow, lang: Lang) {
               void showDetail()
             }}>{t('follow')}</Button> : null}
         {d.canRestore ? <Button size="sm" disabled={locked} onPress={() => {
-          if (read(draft).trim() || read(follow) || read(requestKey)) { set(notice, t('keep')); return }
+          if (read(draft).trim() || read(follow) || read(requestKey) || read(suggestion)) { set(notice, t('keep')); return }
           set(draft, d.prompt)
           set(service, d.provider)
           set(requestKey, '')
