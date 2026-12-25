@@ -39,7 +39,9 @@ You also stay in Orca. Without Cloud Tasks, every cloud agent has its own comman
 | **Answers wait for you** | Since 1.1.0, each reply to a direct request is saved locally until the original chat confirms it. If you miss one, collect it later without sending the task again. |
 | **You decide what leaves your computer** | Only the text you send goes to the service. Your project is not attached. Ask for a draft when you want to check it first. |
 
-**A good fit** for questions that make sense on their own: test ideas, a second opinion, a comparison or a plan. **Not a fit** for work that needs your repository, because Cloud Tasks does not upload it. Antigravity answers stay in its own terminal.
+**A good fit** for questions that make sense on their own: test ideas, a second opinion, a comparison or a plan. **Not a fit** for work on local files that are not pushed, because Cloud Tasks does not upload them. Antigravity answers stay in its own terminal.
+
+**Working on a GitHub repository.** Paste the repository link into the task text and say what to do with it, for example “Review the code at https://github.com/owner/repo and list the risks.” The cloud agent downloads the repository itself, so it sees only what is pushed to the remote. No local folder is used. A live test of reading a repository from only a link, and of pushing a branch, is still pending. Claude may ask once per Claude account to trust the plugin’s empty folder; the owner answers that prompt in the terminal.
 
 ## Where do I type?
 

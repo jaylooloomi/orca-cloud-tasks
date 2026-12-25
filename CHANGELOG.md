@@ -5,9 +5,10 @@
 - Follow up on a stopped Antigravity task. The new turn goes to the same conversation. The button appears only after the Antigravity terminal is closed and Antigravity printed its conversation id there. While the terminal is open, the card says to close it first and nothing is sent. A conversation that ends with another id is refused. One synthetic live test: the second turn appeared in the same conversation, and the id printed at its end matched the first.
 - Stop a running or waiting Antigravity task from the sidebar. **Stop** asks first, then presses Esc once in that task's own terminal, and only when the terminal shows that turn's text as its newest input line. A stopped task shows **Stopped, answer available** and its last answer. The label does not claim that the turn finished. The remote side of an Antigravity stop is not confirmed. Stop applies to sidebar tasks only.
 - Withdraw a queued task that was not sent. Nothing is sent.
+- Paste a GitHub repository link into the task text; the cloud agent downloads it and sees only pushed code. A live test of reading from only a link and of pushing a branch is pending. Claude may ask once per account to trust the empty folder; answer that in the terminal.
 - Claude: stop and follow-up happen on its session page. Follow-up is not offered from the sidebar, because Claude refused to attach to an existing session for this account.
 - Codex cannot be stopped from here. Its follow-up code has no live test in 1.2.0.
-- `cloud_continue` accepts a stopped Antigravity task under the same rules. Agents and MCP tools still have no stop and no way to send a project.
+- `cloud_continue` accepts a stopped Antigravity task under the same rules. Agents and MCP tools still have no stop; they send text only.
 
 ## 1.1.1 (2026-12-26)
 
