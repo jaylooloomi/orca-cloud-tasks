@@ -170,6 +170,7 @@ const UI = {
   loadDraft: ['Load draft', '載入草稿'],
   discardDraft: ['Discard draft', '捨棄草稿'],
   noDraft: ['This draft is no longer available. Nothing was sent here.', '這份草稿已失效，本次未送出。'],
+  staleDraft: ['Draft unavailable. Your edits are here. Check the task list before sending a new copy.', '原草稿已失效，已保留你的修改。請先核對清單，避免重複送出。'],
   draftCleared: ['Draft discarded. Nothing was sent.', '已捨棄草稿，未送出。'],
   pendingReceipt: ['Retry uses the previous request. Check the list first.', '重試會沿用上次送出編號，請先核對清單。'],
   separate: ['Start a separate draft', '改為另一筆草稿'],

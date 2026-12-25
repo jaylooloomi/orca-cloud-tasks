@@ -15,6 +15,7 @@ const service = atom<ProviderId | null>(null)
 // Private drafts live only in this panel, never in named (persisted) atoms.
 const draft = atom('')
 const suggestion = atom<string | null>(null)
+const edited = atom(false)
 const available = atom<string | null>(null)
 // Persist only an opaque receipt. A reload or edit after a lost response is not a fresh dispatch.
 const requestKey = atom('pending-dispatch-key', '', { persist: 'plugin' })
@@ -57,6 +58,7 @@ async function loadSuggestion(id: string, request: number, selected: ProviderId 
     if (request !== revision || !emptyComposer(selected) || read(available) !== id) return
     if (!result.draft || result.draft.id !== id) { set(notice, ui(langOf(env.locale), 'noDraft')); return }
     set(suggestion, id)
+    set(edited, false)
     set(service, result.draft.provider)
     set(draft, result.draft.prompt)
   } catch {
@@ -66,6 +68,7 @@ async function loadSuggestion(id: string, request: number, selected: ProviderId 
 
 function clearSuggestion() {
   set(suggestion, null)
+  set(edited, false)
   set(draft, '')
   set(service, null)
 }
@@ -83,8 +86,10 @@ async function refresh() {
     const incoming = next.settingsRead && !next.unreadable ? next.draftId ?? null : null
     set(available, incoming)
     if (read(suggestion) && !read(busy) && !next.unreadable && next.settingsRead && read(suggestion) !== incoming) {
-      clearSuggestion()
-      set(notice, ui(langOf(env.locale), 'noDraft'))
+      if (!read(edited)) {
+        clearSuggestion()
+        set(notice, ui(langOf(env.locale), 'noDraft'))
+      }
     } else if (incoming && emptyComposer()) {
       await loadSuggestion(incoming, request)
       if (request !== revision) return
@@ -151,6 +156,7 @@ function compose(lang: Lang) {
   const provider = target ? 'codex' : read(service)
   const source = target ? null : read(suggestion)
   const waiting = read(available)
+  const stale = !!source && source !== waiting && !!settings && !read(failed)
   const slot = target ? target.id + ':' + target.after : ''
   const value = target ? read(replies)[slot] ?? '' : read(draft)
   const locked = read(busy)
@@ -186,7 +192,18 @@ function compose(lang: Lang) {
         <Heading level={2}>{t('title')}</Heading>
         <Text muted size="sm">{target ? 'Codex #' + target.id.slice(0, 8) : t('textOnly')}</Text>
       </Box>
-      {source ? (
+      {stale ? (
+        <Box direction="row" align="center" wrap gap="xs">
+          <Text tone="warning" size="sm">{t('staleDraft')}</Text>
+          <Button size="sm" variant="outline" disabled={locked} onPress={() => {
+            if (read(busy) || source !== read(suggestion) || source === read(available)) return
+            set(suggestion, null)
+            set(edited, false)
+            set(requestKey, '')
+            set(notice, '')
+          }}>{t('separate')}</Button>
+        </Box>
+      ) : source ? (
         <Box direction="row" align="center" wrap gap="xs">
           <Text tone="warning" size="sm">{t('suggested')}</Text>
           <Button size="sm" variant="ghost" disabled={locked || !!read(requestKey)} onPress={() => act(lang, async () => {
@@ -211,7 +228,10 @@ function compose(lang: Lang) {
         onChange={text => {
           if (read(busy) || target !== read(follow)) return
           if (target) set(replies, { ...read(replies), [slot]: text })
-          else set(draft, text)
+          else {
+            if (read(suggestion) && text !== read(draft)) set(edited, true)
+            set(draft, text)
+          }
           set(notice, '')
         }} />
       <Box direction="row" gap="sm" align="center" justify="between">
@@ -225,6 +245,7 @@ function compose(lang: Lang) {
                 options={PROVIDERS.map(p => ({ value: p, label: SERVICE_NAMES[p], disabled: !settings?.[p] }))}
                 disabled={locked || !settings} onChange={v => {
                   if (!read(busy) && v !== read(service) && PROVIDERS.some(p => p === v)) {
+                    if (read(suggestion)) set(edited, true)
                     set(service, v as ProviderId)
                     set(notice, '')
                   }
@@ -236,7 +257,7 @@ function compose(lang: Lang) {
           </Button>
         </Box>
       </Box>
-      {!locked && read(requestKey) && !target ? (
+      {!locked && read(requestKey) && !target && !stale ? (
         <Box direction="row" align="center" wrap gap="xs">
           <Text tone="warning" size="sm">{t('pendingReceipt')}</Text>
           <Button size="sm" variant="outline" onPress={() => {

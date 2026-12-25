@@ -332,3 +332,30 @@ test('a suggestion waits during a follow-up and cannot send once discarded elsew
   assert.equal(panel.find(send)?.disabled, true)
   assert.ok(!JSON.stringify(panel.persisted).includes('local only'))
 })
+
+for (const edit of ['text', 'service']) test('keeps ' + edit + ' edits when a different panel handles the draft', async () => {
+  const id = 'a3'.repeat(16)
+  let visible = true
+  const inputs: { provider: string; prompt: string; key: string }[] = []
+  panel = await mount(panelModule, { locale: 'zh-TW', host: mockHost({ requests: {
+    'tasks.list': () => ({ ...state([]), ...(visible ? { draftId: id } : {}) }),
+    'tasks.agentDraft': { draft: { id, provider: 'codex', prompt: 'original suggestion' } },
+    'tasks.dispatch': input => { inputs.push(input); return { ok: true, id: 'another' } }
+  } }) })
+  if (edit === 'text') await panel.type(field, 'my private edits', { replace: true })
+  else await panel.select(pick, 'claude')
+  visible = false
+  await panel.post('tasks.changed', { live: 0 })
+  const text = edit === 'text' ? 'my private edits' : 'original suggestion'
+  assert.equal(panel.valueOf(field), text)
+  assert.equal(panel.valueOf(pick), edit === 'service' ? 'claude' : 'codex')
+  assert.equal(panel.find(send)?.disabled, true)
+  assert.ok(!JSON.stringify(panel.persisted).includes(text))
+  await panel.press(button('改為另一筆草稿'))
+  assert.equal(panel.valueOf(field), text)
+  assert.deepEqual(inputs, [])
+  await panel.press(send)
+  assert.equal(inputs.length, 1)
+  assert.notEqual(inputs[0]!.key, 'agent-' + id)
+  assert.equal(inputs[0]!.prompt, text)
+})
