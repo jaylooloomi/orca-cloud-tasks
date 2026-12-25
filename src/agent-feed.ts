@@ -1,7 +1,7 @@
 // The agent owns the work. These files are display data, never TaskStore records.
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PROVIDERS, STATUSES, type ProviderId } from './core/types'
 import type { TaskRow } from './core/view'
@@ -16,9 +16,13 @@ export interface Policy {
 
 const ENTRY = fileURLToPath(new URL('../scripts/agent.mjs', import.meta.url))
 
-/** The plugin host starts in Orca's executable directory. Never search the caller's project or PATH. */
+/** Resolve from the desktop or its bundled Bun host, never a project directory or PATH. */
 function bundledCli(): string | undefined {
-  const resource = process.platform === 'darwin' ? join(process.cwd(), '..', 'Resources') : join(process.cwd(), 'resources')
+  const bin = dirname(process.execPath)
+  const runtime = basename(bin) === 'bun-aot' && basename(dirname(bin)) === 'runtime'
+  const resource = runtime ? dirname(dirname(bin))
+    : process.platform === 'darwin' ? join(bin, '..', 'Resources') : join(bin, 'resources')
+  if (basename(resource).toLowerCase() !== 'resources') return undefined
   const file = process.platform === 'win32' ? 'orca.exe' : process.platform === 'darwin' ? 'orca' : 'orca-ide'
   const cli = join(resource, 'bin', file)
   return lstatSync(cli, { throwIfNoEntry: false })?.isFile() ? cli : undefined
