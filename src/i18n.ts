@@ -142,6 +142,10 @@ const REASON: Record<ReasonCode, Both> = {
     'The terminal no longer shows this conversation. The remote agent may still be working.',
     '終端機已不再顯示這段對話，遠端 agent 可能仍在執行。'
   ],
+  agy_other_conversation: [
+    'Antigravity ended in another conversation than the one that was continued. Open its terminal to see which one.',
+    'Antigravity 結束時顯示的是另一個對話，不是續問的那個。請開啟終端機查看。'
+  ],
   agy_not_reopened: [
     'The conversation could not be opened again. Its new terminal shows why. What was sent before is not affected.',
     '無法重新開啟這段對話，原因請看新的終端機。先前送出的內容不受影響。'
@@ -188,6 +192,8 @@ const UI = {
   follow: ['Follow up', '續問這筆'],
   followLabel: ['Follow-up', '續問內容'],
   followSend: ['Ask Codex again', '續問 Codex'],
+  followSendAgy: ['Send to Antigravity again', '再次續問 Antigravity'],
+  claudeNoFollowUp: ['Claude cannot take a follow-up here. Continue in its session:', 'Claude 無法在此續問，請到該工作階段繼續：'],
   same: ['Same cloud task', '沿用原任務'],
   cancel: ['Cancel follow-up', '取消續問'],
   inspect: ['Open original terminal', '開啟原終端機'],

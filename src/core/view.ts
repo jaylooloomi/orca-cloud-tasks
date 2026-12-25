@@ -1,5 +1,6 @@
 // What the panel gets to see of a task. Long texts stay out of the list, because Orca draws at most
 // 512 KiB in one panel; the details of one task have them in full.
+import { canContinue } from './followup'
 import { clip, type Evidence, type ProviderId, type TaskRecord, type TaskStatus } from './types'
 import { scrub } from './private'
 
@@ -94,7 +95,7 @@ export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): 
     nextCheckAt: t.checks?.nextAt,
     can: {
       check: t.status !== 'pending' && t.runDir !== undefined,
-      followUp: t.provider === 'codex' && t.status === 'done' && t.cloudId !== undefined,
+      followUp: canContinue(t),
       open: t.terminalId !== undefined || (t.provider === 'antigravity' && t.cloudId !== undefined)
     }
   }

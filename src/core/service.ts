@@ -1,5 +1,6 @@
 // TaskService: the rules for creating, confirming, starting, observing and removing tasks.
 // It has no Orca or Node imports, so every rule here is tested with fake providers.
+import { canContinue } from './followup'
 import { promptProblem, type PromptProblem } from './prompt'
 import { taskLabel } from './view'
 import { LaunchError, type Observation, type OpenResult, type Provider } from './provider'
@@ -108,7 +109,13 @@ export const NOT_SENT: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
 ])
 
 /** The finished turn before it stays as it was. */
-const unsentFollowUp = ({ code, detail }: Reason): Observation => ({ status: 'done', code: 'follow_up_not_sent', because: code, detail })
+// Codex: the finished turn before it stays as it was. Antigravity: the stopped one does, and it stays unknown.
+const unsentFollowUp = (t: TaskRecord, { code, detail }: Reason): Observation => ({
+  status: t.provider === 'antigravity' ? 'unknown' : 'done',
+  code: 'follow_up_not_sent',
+  because: code,
+  detail
+})
 
 export class TaskService {
   private readonly now: () => number
@@ -236,7 +243,7 @@ export class TaskService {
       if (!this.deps.providers[t.provider].supportsFollowUp) throw new ServiceError('not_supported')
       if (isThere(t)) return undefined
       if (t.turns !== after) throw new ServiceError('turn_changed')
-      if (t.status !== 'done' || !t.cloudId) throw new ServiceError('not_done')
+      if (!canContinue(t)) throw new ServiceError('not_done')
       if (t.panel && (t.replyTurn !== t.turns || !t.lastReply?.trim())) throw new ServiceError('not_done')
       if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
       if (liveCount(this.list()) >= options.maxLive) throw new ServiceError('busy')
@@ -292,7 +299,7 @@ export class TaskService {
       return undefined
     })
     if (!found) return undefined
-    const seen = before.turns > 1 && found.status === 'failed' && NOT_SENT.has(found.code) ? unsentFollowUp(found) : found
+    const seen = before.turns > 1 && found.status === 'failed' && NOT_SENT.has(found.code) ? unsentFollowUp(before, found) : found
     const stored = await this.deps.store.mutate(() => {
       const cur = current()
       if (!cur) return undefined
@@ -438,7 +445,7 @@ export class TaskService {
         if (t.status !== 'starting') continue
         const unsent = this.deps.providers[t.provider].withdraw(t)
         const found: Observation =
-          unsent && t.turns > 1 ? unsentFollowUp({ code: 'restart_unsent' }) : { status: 'unknown', code: unsent ? 'restart_unsent' : 'restart_unconfirmed' }
+          unsent && t.turns > 1 ? unsentFollowUp(t, { code: 'restart_unsent' }) : { status: 'unknown', code: unsent ? 'restart_unsent' : 'restart_unconfirmed' }
         this.deps.store.put(transition(t, found.status, found, this.now()))
       }
     })
@@ -526,7 +533,7 @@ export class TaskService {
         err instanceof LaunchError ? err.reason : { code: 'launch_failed', detail: String((err as Error)?.message ?? err) }
       unsent = provider.withdraw(task) || (err instanceof LaunchError && err.nothingStarted)
       if (!unsent) ended = { status: 'unknown', code: 'launch_unclear', detail: reason.detail }
-      else ended = task.turns > 1 ? unsentFollowUp(reason) : { status: 'failed', ...reason }
+      else ended = task.turns > 1 ? unsentFollowUp(task, reason) : { status: 'failed', ...reason }
     }
     const save = async (): Promise<void> => {
       const next = await this.deps.store.mutate(() => {
