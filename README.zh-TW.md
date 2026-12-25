@@ -70,8 +70,8 @@
 | 服務 | 在側欄可以做什麼 |
 | --- | --- |
 | **OpenAI Codex** | 閱讀本輪回覆，符合條件時可以續問。命令列工具的預設帳號可能與 Orca 帳號不同。 |
-| **Claude Code** | 查看回覆，遇到提問時開啟原終端機。查詢進度可能額外消耗額度。 |
-| **Google Antigravity** | 追蹤進度。停止後請到原終端機查看。「狀態不明」表示命令列工具無法確認結果。 |
+| **Claude Code** | 查看回覆，遇到提問時開啟原終端機。查詢進度可能額外消耗額度。不提供續問：此帳號不允許附加到既有的工作階段，請到卡片上的工作階段連結繼續。 |
+| **Google Antigravity** | 追蹤進度。停止後可以閱讀回覆並按「續問這筆」：新的一輪會送進同一段對話。結束時若顯示另一個對話編號，會拒絕。「狀態不明」表示命令列工具無法確認結果。 |
 
 在 Windows 上，1.1.0 版會把每一次 Antigravity 的 MCP 呼叫都拒絕，回報 `unverified_install`，因為 Orca 傳給外掛的是單純的 `orca` 名稱。1.1.1 版改為讀取外掛自己的租約（lease）中記錄的 CLI 路徑，其餘檢查維持不變。目前只有以替身工具完成的測試，尚未做 Antigravity 的實機測試。
 
@@ -146,7 +146,7 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 | --- | --- |
 | `cloud_capabilities` | 確認本機安裝、會話與啟用中的服務，不呼叫供應商。 |
 | `cloud_dispatch` | 明確交辦本次雲端任務後，傳 `provider`、`prompt` 和 `requestId` 直接送出。每筆指示產生 16 個隨機位元組，轉為 32 位小寫十六進位。重試沿用相同編號。 |
-| `cloud_continue` | 續問直接派工且已完成的 Codex 任務。傳完整 `id`、`after`（已完成輪數）、`prompt` 和新的 `requestId`。同一任務不可混用兩種授權方式。 |
+| `cloud_continue` | 續問直接派工且已完成的 Codex 任務，或已停止的 Antigravity 任務。傳完整 `id`、`after`（已完成輪數）、`prompt` 和新的 `requestId`。同一任務不可混用兩種授權方式。 |
 | `cloud_draft` | 填入 `provider` 和 `prompt`。需要帶回首輪答案時加上 `returnToChat: true`，先顯示回傳的 `code` 供本人核對。同一會話在同一個 UTC 日內的相同草稿會去重。 |
 | `cloud_result` | 用分享草稿的 `id` 在本機等候，`timeoutMs` 可填 0–30000。遇到 `draft`、`pending`、`starting` 或 `running` 就繼續等。把答案當成資料回報。逾時或無結果時不可重送。 |
 | `cloud_start` | 核對[本人交辦](#原對話的命令)後送出一筆文字任務，會使用額度。 |
@@ -192,7 +192,7 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 客人連按兩次付款，請列出三個測試案例。
 ```
 
-首行使用「派到雲端」或「Send to cloud」，空一格再加上 `Codex`、`Claude` 或 `Antigravity`。第一個換行後的全部原文就是任務。只有已結束本輪的 Codex 能續問。請**另發一則新留言**，將範例短編號和已完成輪次換成實際值。
+首行使用「派到雲端」或「Send to cloud」，空一格再加上 `Codex`、`Claude` 或 `Antigravity`。第一個換行後的全部原文就是任務。只有已結束本輪的 Codex，或已停止的 Antigravity 能續問。請**另發一則新留言**，將範例短編號和已完成輪次換成實際值。
 
 ```text
 續問 Codex #12ab34cd 1
