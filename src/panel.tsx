@@ -336,7 +336,7 @@ function details(row: TaskRow, lang: Lang) {
     const match = (read(tasks) ?? []).filter(r => r.provider === row.provider && r.id.startsWith(short))
     return (
       <Stack gap="xs">
-        {row.pendingDelivery ? <Text size="sm">{statusText(lang, row.status, row.queued)} · {t('delivering')} × {row.pendingDelivery}</Text> : null}
+        {row.pendingDelivery ? <Text size="sm">{statusText(lang, row.status, row.queued, row.stoppedAnswer)} · {t('delivering')} × {row.pendingDelivery}</Text> : null}
         <Text muted size="sm">{row.pendingDelivery ? t('recover') : t('agent')}</Text>
         {match.length === 1 && /^[a-f0-9]{32}$/.test(row.id)
           ? <Text size="sm">{[t('query'), SERVICE_NAMES[row.provider] + ' #' + short, t('notAgain')].join(' ').trim()}</Text>
@@ -392,7 +392,7 @@ function priority(t: TaskRow): number {
 
 function status(t: TaskRow, lang: Lang) {
   if (t.pendingDelivery) return <Badge tone="warning">{ui(lang, 'delivering')}</Badge>
-  const text = statusText(lang, t.status, t.queued)
+  const text = statusText(lang, t.status, t.queued, t.stoppedAnswer)
   switch (t.status) {
     case 'needs_input': return <Badge tone="warning">{ui(lang, 'waiting')}</Badge>
     case 'starting':
@@ -406,7 +406,7 @@ function status(t: TaskRow, lang: Lang) {
           : <Text muted size="xs">{ui(lang, 'ended')}</Text>
       }
   }
-  return <Text muted size="xs">{statusText(lang, 'unknown')}</Text>
+  return <Text muted size="xs">{statusText(lang, 'unknown', false, t.stoppedAnswer)}</Text>
 }
 
 function defaultName(task: TaskRow) {
