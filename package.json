@@ -1,0 +1,22 @@
+{
+  "name": "orca-plugin-cloud-tasks",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Unofficial Orca plugin: send tasks to Claude, Codex and Antigravity cloud agents and follow them in one panel.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "verify": "node scripts/verify.mjs",
+    "verify:repeat": "node scripts/repeat-verify.mjs",
+    "smoke": "node --import tsx scripts/smoke.mjs",
+    "test": "node --import tsx --test --test-timeout=60000 --test-force-exit --test-reporter=spec src/core/*.test.ts src/providers/*.test.ts scripts/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}

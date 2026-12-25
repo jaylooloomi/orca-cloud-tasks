@@ -1,0 +1,507 @@
+# 驗證紀錄
+
+每次 L2 以上的驗證都寫在這裡。不記錄權杖、電子郵件、私人路徑或私人專案名稱。雲端任務編號只記前 8 碼。
+
+較早的結論後來被更正時，原文保留，更正寫在它的下方（「已更正」）。最新的狀況見[第 2 輪](#第-2-輪2026-12-23-至-24)。
+
+## 2026-12-23 · 階段 0 補充實測（Windows 10，Orca 1.4.320，codex-cli 0.179.0）
+
+### 事實 A：Codex 可以從 stdin 讀取任務文字
+- 指令：`codex exec --cloud --json --skip-git-repo-check -`，任務文字經 stdin 傳入（不經 shell、不經命令列）。
+- 任務內容含雙引號、反引號、`$(...)`、`%PATH%`、中文、換行。
+- 結果：exit 0；`thread.started` 的 thread_id 前 8 碼 `6b2bdf8a`；最後回覆（`phase: final_answer`）含 `Linux`、本次隨機碼、以及原樣的特殊字元，沒有被展開。
+- 花費：Codex 雲端 1 次（開發額度上限 3，已用 1）。
+- 結論：Codex 送出採用「stdin 傳入任務文字」，不把任務文字放進命令列。
+
+### 事實 B：Orca 終端機預設是 Windows PowerShell 5.1
+- 證據：`orca terminal create --command 'echo $PSVersionTable.PSEdition'` 的輸出為 `Desktop`，`%COMSPEC%` 不被展開。
+- 結論：`terminal.create` 的 `command` 會被輸入到 PowerShell 5.1。
+
+### 事實 C：PowerShell 5.1 會破壞帶引號的任務文字
+- 測試：`node script (Get-Content -Raw -LiteralPath '...prompt.txt') x`，提示含 `"`、反引號、`$(date)`、換行、中文。
+- 結果：子程序收到的參數被拆開、引號遺失、還混入環境變數內容。
+- 結論：**任務文字絕不放進終端機命令列。**
+
+### 事實 D：啟動器模式可以原樣傳遞參數，且子程序仍有終端機（TTY）
+- 做法：命令列只包含常數與路徑；啟動器（Node 腳本）從檔案讀取任務文字，用 `spawn(執行檔, [固定參數, 任務文字], { stdio: 'inherit' })` 啟動 CLI。
+- 結果：子程序收到的參數與原文逐字元相同（含引號、反引號、`$()`、`%PATH%`、換行、中文）；`process.stdout.isTTY` 為 `true`。
+- 結論：Claude（`claude --cloud`）與 Antigravity（`agy --remote-agent -i`）採用此啟動器模式。
+
+> **已更正（第 2 輪）**：啟動器模式不變，但內容改以單一參數 `--cloud=<文字>`、`-i=<文字>` 傳入。獨立的參數若以 `-` 開頭，會被 CLI 當成選項。
+
+### 事實 E：Codex 的 stdio 在 detached 子程序下會遺失（Windows）
+- 測試（不會開雲端任務）：`codex exec --cloud --json --skip-git-repo-check -s workspace-write -`，此參數組合會被拒絕。
+- 結果：`detached: true` 時 stderr 為空、約 300 ms 結束；`detached: false` 時 stderr 有真正錯誤訊息。
+- 結論：Windows 上不使用 detached。
+
+> **已更正（第 2 輪，事實 J）**：現在也使用 detached，但由啟動器自己開檔案，所以輸出不會遺失。一般子程序會隨 worker 一起結束。
+
+### 事實 F：Claude 與 Antigravity 的終端機畫面（啟動器模式，各 1 次實機）
+- Claude：新空資料夾第一次執行會顯示 `Trust this folder?`（已在該空資料夾接受）。之後印出 `Created cloud session: …`、`View: https://claude.ai/code/session_…`、`Resume with: claude --teleport session_…`，CLI 隨即結束回到 shell 提示。**雲端任務的結果不會出現在終端機**。
+- Antigravity：印出 `remote workspace`，執行中顯示 `Running command…`，完成後畫面出現命令輸出與隨機碼；但隨機碼也出現在使用者輸入的提示中，因此**無法只靠文字判定完成**。帳號名稱也顯示在畫面上（未記錄）。未印出對話 ID（只在 `/exit` 時印出）。
+- 結論：
+  - Claude：完成狀態不可見，維持 `unknown` 並附連結。
+  - Antigravity：沒有可靠的完成訊號，維持 `unknown`（有終端機結束訊號時）或 `running`（CLI 仍在執行、尚無連結時）。兩者都不會是 `done`。
+  - 偵測到信任提示時標為 `needs_input`，不代答（信任提示只在我建立的空資料夾中被接受）。
+
+> **已更正（第 2 輪，事實 G、I）**：Claude 的工作階段紀錄中有明確的一輪結束，因此可以是 `done`。Antigravity 會提供狀態資料，但從不說明是否完成：停下來是 `unknown`，永遠不會是 `done`。信任提示的部分仍然成立。
+
+## 實機花費（開發額度上限：每家 3 個小任務）
+| 服務 | 次數 | 結果 |
+|---|---|---|
+| Codex | 3 | 探測 1 次（成功）；smoke 第一次因事實 E 掛住（無法確定是否已建立雲端任務，保守計為已用）；smoke 第二次 PASS |
+| Claude | 1 | 連結已建立；完成不可見（事實 F） |
+| Antigravity | 1 | 回覆可見但完成不可判定（事實 F） |
+
+Codex 已用盡開發額度，之後不再進行 Codex 實機測試；續問（`codex exec resume --cloud … -`，stdin 形式）尚未實機驗證。
+
+> **已更正（第 2 輪）**：協調者增加了額度，續問已在 `8a36e53` 上實機通過，見第 2 輪的「L2 實機測試」。
+
+## 2026-12-23 · L2 Codex（`npm run smoke -- --provider codex`，提供者層級，未經 Orca）
+- 結果：**PASS**。狀態 `done`，雲端編號前綴 `6b2be4b2…`，回覆含本次隨機碼與 `Linux`。
+- 範圍限制：此為提供者層級的實機測試，沒有經過 Orca 面板，所以不是 L3。
+- 版本：Orca 1.4.320、codex-cli 0.179.0。
+
+> **補充（第 2 輪）**：當時的隨機碼就寫在任務文字裡，所以只重複任務文字的回覆也可能通過，這項證據較弱。第 2 輪起要求計算 SHA-256，答案不在任務文字中。
+
+---
+
+# 第 2 輪（2026-12-23 至 24）
+
+環境同上：Windows 10，Orca 1.4.320，codex-cli 0.179.0，Claude Code 2.1.357，agy 1.6.3，Node 24.13.0。時間以 UTC 表示。
+
+## 對先前結論的更正
+
+| 先前的說法 | 更正 |
+|---|---|
+| 事實 E：Windows 上不使用 detached | 原因是交給 detached 子程序的檔案沒有輸出。改由 detached 啟動器自己開檔案就正常。而且一般子程序會隨 worker 一起結束，所以必須這樣做（事實 J） |
+| 事實 F：Claude 的完成狀態不可見 | 終端機畫面上看不到，但工作階段的紀錄裡有（事實 G） |
+| 事實 F：Antigravity 維持 `unknown` 或 `running` | CLI 會提供狀態資料，所以能分辨執行中、等待回答和停下來。但它從不說明一輪是否完成，因此仍然沒有 `done`（事實 I） |
+| 第 2 輪前半（到 `170966c` 為止）：Antigravity 閒置滿 6 秒就是完成 | **不成立**。提問、錯誤、取消之後也是閒置。`991956e` 起，Antigravity 任務永遠不會是 `done` |
+| Claude 與 Antigravity 的啟動方式已實測 | 當時實測的是手動輸入的指令。外掛自己產生的指令從未實機執行，而且在 PowerShell 5.1 中會失敗（以測試重現並修正） |
+| 階段 1–5 已完成 | 缺少 PLAN 要求的項目：狀態列、Codex 環境 ID、啟用哪些服務的設定、選擇工作區、開啟終端機、確認前顯示工作區、移除時的警告。均已補上 |
+| CI 通過 | 另有一次執行（push 事件，`51369891248`）失敗，當時沒有回報。原因是 GitHub 在 15 分鐘內沒有可用的 macOS 機器，工作沒有開始 |
+| 第一次 smoke 印出 `exit=0` | 那是 `tail` 的結束碼。該次執行其實是當掉的；當時沒有記為通過 |
+| Codex 從哪個資料夾啟動都沒有差別（程式註解，到 `fd7b9f7` 為止） | 無法確定。它的程式裡有一段文字說，預設環境會使用目前的 GitHub 專案（事實 U）。`b4b738b` 起從外掛自己的空資料夾啟動 |
+| 連續兩次讀到相同的設定，就是使用者的設定（`9a15f82` 到 `3b6d793`） | **不成立**。設定檔被鎖住超過 2 秒時，兩次都是預設值。`ae9b6b6` 起以外掛自己的記號判斷（事實 S） |
+| 先執行 `Set-Location` 就離開了專案（`b4b738b` 到 `ae9b6b6`） | **不完整**。PATH 有相對項目時，PowerShell 會先執行專案裡的 `Set-Location.cmd`。`6065e60` 修正（事實 R） |
+| 紀錄中的 `stopped` 表示 Codex 已結束（`b4b738b` 到 `6065e60`） | **不成立**。當時在執行 `taskkill` 之前就記錄，也不看結果。`04558de` 起要真的結束才記錄（事實 J） |
+| 外掛只在自己的資料夾寫入（`f3f16e2` 到 `04558de`） | **不完整**。當時只比較路徑的文字，所以 `runs` 後面接 `..`，或資料夾被換成連結時，仍會寫到別處。`5b8e193` 修正 |
+
+## 事實 G：Claude Code 可以讀取雲端工作階段的紀錄
+- 內建工具 `mcp__claude-code-remote__list_events`，輸入 `{session_id, limit}`，回傳純文字紀錄。
+- 該工具會將內容的每一行縮排兩格，只有它自己的列從第一欄開始：`[message to Claude …]`、`[Claude …]`、`[Claude calls <工具> …]`、`[tool output …]`、`[turn ended …]`，最後一列為 `[no more pages · first … · last …]`。
+- 一輪結束：最新一列是 `[turn ended …]`。以提問結束且使用提問工具時，最新一列是 `[Claude calls AskUserQuestion …]`，因此可以區分，顯示為「需要你處理」。只用文字提問的情況無法區分，所以介面寫的是「本輪已結束」，並顯示最後的文字。
+- `[the turn was stopped or failed]` 存在於 CLI 的程式中，但**沒有在實機看過**；程式支援它，屬於未驗證。
+- 假標記：以測試確認內容中的 `[turn ended …]` 不會被採信，包括緊接在 `\n`、`\r`、U+2028、U+2029、U+0085 之後。
+- 太長的列會被截短。工具的說明寫著：一頁有固定的大小，截短的列標示為 `start only`；最新一列若不是一輪的結束，表示仍在執行或提早停止。程式中的標籤是 `Claude or its tool call …, start only`。這種列**沒有在實機看過**，只有緊接著一輪的結束時才當成回答：如果是工具呼叫，中間會有它的輸出。
+
+## 事實 H：檢查 Claude 時的鎖定方式（22 次探測，約 0.03 美元）
+- 可用：`--safe-mode`、`--setting-sources ''`、`--no-session-persistence`、`--disable-slash-commands`、`--no-chrome`、`--permission-mode dontAsk`、`--max-budget-usd`、`--allowedTools` 只列一個工具、`--disallowedTools` 逐一列出其他工具。CLI 回報的工具清單只剩這一個。
+- 不可用：`--strict-mcp-config`、任何 `--tools`、`--restricted` 都會連同這個工具一起移除；`--max-turns 1` 會在工具回傳前結束。
+- 每次約 3.6–5.5 秒，0.0005–0.0008 美元。
+- 程式在取得工具的原始結果後立刻結束 CLI，不看模型的回答。工具清單多出任何一項、呼叫次數或輸入不符，都視為讀不到。
+- 既有工作階段無法續問：`--cloud=<編號>` 回答 `Attaching to an existing cloud session is not enabled for your account`。
+
+## 事實 I：Antigravity 在 `--remote-agent` 中提供狀態資料，但不說明是否完成
+- 1.6.2 的更新紀錄修正了 Windows 上含有引號的狀態列指令，外掛使用這種指令，所以需要 1.6.2 以上。
+- 以 `--settings` 傳入只限本次的狀態列指令，會收到 JSON，其中有 `agent_state`、`conversation_id`、`tool_confirmation_pending`，也有電子郵件與資料夾。外掛只記錄這三項。
+- 實錄順序：`authenticating` → `idle`（沒有對話）→ `working`（對話 C）→ … → `idle`（同一個 C）。提問時為 `tool_use`。步驟之間出現過 0.3 秒的 `idle`，所以要連續兩次看到（間隔約 5 秒）才算停下來。
+- **`idle` 不是完成**：提問框還開著、發生錯誤、被取消之後也會變成 `idle`。官方更新紀錄 1.5.25 也寫著，它自己曾在用量用完時誤發「Agent finished」通知。
+- 狀態資料中的對話 ID 只是本機編號，不能用來續接。可續接的編號只在離開時印出。
+- 使用者已儲存的設定檔，執行前後逐位元組相同：在 `3a8ee06` 的實機測試前後比對，SHA-256 相同（開頭 `98567c1c2d4acd02`）。前提是在本次設定中信任起始資料夾，否則 agy 會自行把它加進已儲存的設定（見失誤 2）。
+- 啟動時，agy 會向終端機詢問它是否支援某項通知（OSC 7501）。回答若分段到達，其中一部分會留在輸入框（實機看到 `501;?:states=…`）。因此啟動時設定 `AGY_CLI_OSC7501=off`，這是更新紀錄 1.4.0 提供的開關。
+
+## 事實 J：worker 結束後，一般子程序也會結束（Windows）
+- 以測試重現：強制結束 worker 程序後，一般子程序沒有完成；detached 啟動器完成了，新的 worker 也讀到結果。
+- 結束啟動器本身時，只有它直接啟動的程式會一起結束；經由 `cmd.exe` 等程式啟動的不會。所以啟動器要結束 CLI 時，在 Windows 使用 `taskkill /t /f`，在其他系統結束整個程序群組。
+- `taskkill` 透過 Windows 的 WMI 服務尋找程序（它的程式檔中有 `root\cimv2` 與 `Win32_Process`）。實測單獨執行約 0.5 秒，整個測試集執行時最多 1.1 秒；但電腦重新開機後的第一次完整執行中，有一次停頓了 4 秒以上，原因無法重現。原本只等 5 秒的一項測試因此失敗，現在改用和其他測試相同的 15 秒。外掛沒有承諾結束的時間，所以這不是放寬要求。
+- `taskkill` 的回答不能證明程式已結束：它可能逾時，也可能只結束了 `cmd.exe`。所以啟動器不看它的結束碼，而是確認 CLI 已結束，並且沒有任何程式還開著輸出檔（`04558de`）。經由 `cmd.exe` 啟動時，真正的 Codex 仍在執行的情況，就是靠後者發現的。
+- Windows 不允許啟動 `taskkill.exe` 時，Node 的 `spawn` 會直接丟出 `EPERM`，不以 `error` 事件回報。這曾使啟動器中斷，而 Codex 繼續執行（第六次審查發現，`1233c27` 修正）。
+
+## 事實 K：Windows 上的改名不是獨占操作
+- 起因：`npm run verify` 有一次失敗，同時執行四個啟動器時，有兩個都取得了任務內容。這不是測試不穩定，而是真正的錯誤。
+- 實測：4 個執行緒同時取用同一個檔案，各 3000 次。改名：2999 次不只一方成功；改成兩個不同的名稱（啟動器與外掛的情況）：3000 次都不只一方成功；獨占建立檔案：3000 次都剛好一方成功。
+- 影響：同一個指令同時執行兩次時，任務可能送出兩次；外掛收回內容的同時啟動器正好取用，則可能在已送出時顯示「沒有送出」。第 2 輪前半的 `run.cjs` 有這個問題；第 1 輪的 `launch.cjs` 只是讀取後刪除，完全沒有獨占機制。
+- 修正：以獨占方式建立檔案 `taken`。新的測試讓兩個啟動器和外掛同時取用 200 份內容；在舊程式上會失敗。
+- 修改了一項既有測試的預期：第二次收回時，原本預期回答「否」，現在是「是」，因為已收回的內容不會再被送出，當機後重新詢問時應該得到相同的答案。
+
+## 事實 L：Orca 的上限
+- 每個外掛的資料存在一個檔案：每個值最多 256 KiB，總共最多 5 MiB、1024 個鍵。值中有 `undefined` 欄位時會被拒絕。
+- 面板最多 5000 個節點、約 512 KiB。最長的中文任務：100 個時約 401 KiB，正常顯示；第 2 輪前半保留 200 個任務，在 150 個時面板就完全無法顯示。
+- 面板的要求在 30 秒後逾時。Orca 的程式此時只送出取消訊號，不會結束 worker，所以檢查會繼續，結果也會出現在清單。
+
+## 事實 M：Volta 的 `node` 是轉接程式
+- 它透過 `cmd.exe` 啟動真正的 Node。參數中沒有空格時不會加上引號，所以路徑中的 `&`、`^`、`%名稱%` 會被解讀；括號、撇號、中文和 `100%` 沒有問題。因此三家服務啟動前都檢查路徑，含有這類字元就拒絕。任務內容從不經過 `node` 的命令列。
+- 即使以完整路徑呼叫它，專案裡的 `node.bat` 仍會被執行。
+- 它會把自己的資料夾放到 PATH 最前面，而那裡有真正的 `codex.cmd`。所以由它啟動的程序，不論 PATH 原本怎麼設定，都會先找到真正的 Codex（見失誤 1）。
+
+## 事實 N：以 detached 啟動轉接程式，會出現一個主控台視窗
+- 起因：在 `c4e9998` 上的實機續問已送出（收到 `turn.started`），10 秒後程式卻中斷，回答遺失。啟動器的紀錄是 `SIGHUP`，Codex 的結束碼是 3221225786（0xC000013A，主控台被關閉）。視窗存在 8.9 秒；是誰關閉的無法確定，當時有人在使用電腦。
+- 原因：worker 以 detached 啟動 PATH 上的 `node`。它如果是 Volta 的轉接程式，其中的 `cmd.exe` 會開啟一個看得見的視窗，直到任務結束。關閉視窗就會中斷任務。
+- 重現：用模擬的 CLI 故意關閉視窗，得到完全相同的紀錄。
+- 修正：worker 先以一般方式啟動 `run.cjs detach`，再由它以真正的 Node 重新啟動自己。修正後使用 Volta 的轉接程式：673 次取樣沒有新視窗；實機續問期間 3047 次取樣，沒有主控台視窗。
+- 同時修正：被強制結束的 Codex 原本顯示為 `failed`，現在是 `unknown`，因為任務可能仍在雲端執行。
+- 更正：先前「Volta 的 `node` 不會出現新視窗」的結論是錯的。那次探測本身就由 Volta 的 Node 啟動，PATH 最前面已經是真正的 Node，根本沒有用到轉接程式。
+
+## 事實 O：續問也需要 `--skip-git-repo-check`
+- 在 `fb1d072` 上，實機續問被本機的 Codex 拒絕：`Not inside a trusted directory and --skip-git-repo-check was not specified.`，沒有送出。假 CLI 原本不檢查這個參數，所以測試沒有發現；現在會檢查。
+
+## 事實 P：專案資料夾裡的同名程式可能被執行
+- `cmd.exe` 會先在目前資料夾尋找指令。經過殼層啟動 Codex 時，專案裡的 `codex.cmd` 會被執行。測試沒有發現，因為開發用的 agent 環境設定了 `NoDefaultCurrentDirectoryInExePath`；一般環境沒有。
+- 修正：使用完整路徑，並在啟動時設定上述變數。測試環境也不再帶有這個變數，在舊程式上會失敗。
+- Node 也一樣，見事實 R。
+
+## 事實 Q：Orca 交給 worker 的環境
+- 依 Orca 1.4.320 的程式，worker 只拿到一份固定清單中的環境變數。不包括代理伺服器設定、`CODEX_HOME`、`CLAUDE_CONFIG_DIR` 和 `VOLTA_HOME`。smoke 從 `d76cbff` 起使用同一份清單；更早的實機測試使用終端機的完整環境。
+- 在 macOS 與 Linux，Orca 啟動外掛時不會等待登入殼層的 PATH（上限 10 秒），所以外掛找不到 Node 時，終端機仍可能找得到。
+- Orca 可能改用 Bun 執行 worker（設定或逐步推出時）。在 Node 24.13.0 與 Bun 1.5.0 上，以上述清單和模擬的 CLI 執行同一個 worker：三家服務、續問、找不到 CLI、移除任務，結果相同（結束碼 0）。Orca 內附的 Bun 沒有命令列，所以用的是公開的同版本，**不是 Orca 內附的那一個**。
+
+## 事實 R：在終端機啟動 Node 而不執行專案裡的檔案
+- PowerShell 5.1 把哪些字元當成引號：以它自己的剖析器逐一測試所有 BMP 字元。雙引號字串內有特殊意義的是 U+0022、U+0024、U+0060、U+201C、U+201D、U+201E；單引號字串內是 U+0027、U+2018、U+2019、U+201A、U+201B；沒有其他字元。
+- 舊的寫法 `node "<路徑>"`：在 cmd.exe 中會執行專案裡的 `node.cmd`、`node.bat` 等檔案。改用完整路徑沒有幫助（Volta，事實 M）。
+- 新的寫法先到啟動器自己的資料夾，再啟動 Node（PLAN §10.3）。在 PowerShell 5.1、cmd.exe、Git Bash 測試，各自再加上類似 Volta 的轉接程式：都執行真正的 Node，仍有終端機（TTY），Ctrl+C 會傳到 Node。在真正的 Orca 終端機中，啟動約 1.7–1.95 秒。
+- `Set-Location` 不會改變 PowerShell **程序本身**的目前資料夾。PATH 中沒有以 `.\` 開頭的相對項目（例如 `node_modules\.bin`、`sub`、`a/b`）會從那裡尋找，所以專案裡的 `node.exe` 會被執行，`node.cmd` 會使啟動失敗。同時設定 `[Environment]::CurrentDirectory` 後就不會。沒有任何審查者指出這一點，是擴充測試時發現的。
+- **PowerShell 先在 PATH 尋找程式，才載入自己的 `Set-Location`**（第五次審查發現，已重現）。PATH 有相對項目時，專案裡的 `Set-Location.cmd` 會先執行，接著 `node.cmd` 也會。審查者建議寫成 `Microsoft.PowerShell.Management\Set-Location`，實測同樣有問題：專案裡可以有同名的資料夾。現在先以完整路徑執行 `Import-Module`，這個指令一定已經載入（`6065e60`）。從 PowerShell 5.1、cmd.exe 和 Git Bash 啟動都測試過。
+- 審查者另外確認，執行原則為 Restricted 或 AllSigned、路徑為 UNC、`PSModulePath` 空白或為 PowerShell 7 的值時，這一行都能執行。
+- **受限語言模式**：`[Environment]::CurrentDirectory = …` 會被拒絕，後面的指令照常執行。PATH 有 `node_modules\.bin`（前面沒有 `.\`）時，專案裡的 `node.exe` 會執行（審查者重現；沒有測試真正的 AppLocker 或 WDAC 政策）。依協調者決定，只寫入 README。
+- macOS 與 Linux：PATH 含有 `./node_modules/.bin` 或空白項目時，舊的寫法會執行專案裡的 `node`，新的寫法不會。但 npm 安裝的 CLI 以 `#!/usr/bin/env node` 開頭，會用同一個 PATH 再找一次，仍會找到（`b4b738b` 的 CI 發現）。所以啟動器只把絕對路徑交給 CLI（`f3f16e2`）。
+- 沒有測試 PowerShell 7、zsh 和 fish：這台電腦沒有安裝。預設終端機為 WSL 殼層時，應該找不到這個 `powershell.exe` 路徑，所以不會送出任何內容；這是推論，沒有測試。
+
+## 事實 S：Orca 讀不到檔案時的回答
+外掛的設定檔和儲存檔放在同一個資料夾，由 Orca 的同一段程式讀寫。每一點都註明依據：
+- **讀程式**：Orca 1.4.320 的程式。
+- **實測**：把這段程式取出來，對一個由 PowerShell 獨占開啟的檔案執行。
+- **Orca 實測**：協調者在真正的 Orca 1.4.320 中載入 `ae9b6b6`（12-24 02:07 至 02:10 UTC，Windows 10，沒有送出任務）。
+
+儲存檔：
+- 讀不到時，`storage.keys()` 回答空清單，`get()` 回答 null，`delete()` 什麼都不做，三者都不報錯；只有 `set()` 會拒絕（讀程式）。因此外掛先確認自己的 `format` 鍵寫得進去也讀得回來，才相信「沒有任務」。
+- 鎖住儲存檔 14 秒並重啟 worker：面板收到的是錯誤（`storage file exists but could not be read`），不是空清單；解除後任務仍在（Orca 實測）。
+- 檔案不是有效的 JSON、是空的，或只有 NUL 位元組時，會被當成空的，下一次寫入就取代它（實測）。外掛無法避免，寫在 README 的已知限制。
+
+設定檔：
+- 讀不到時，`settings.get()` 回答清單檔中的預設值，也不報錯，鎖住多久就錯多久。`settings.set()` 會拒絕：`storage file exists but could not be read; refusing to overwrite it`（實測）。
+- **因此外掛在設定檔中放一個清單檔沒有宣告的鍵 `format` 當作記號。** 協調者要求附上的依據：
+  - Orca 接受未宣告的鍵，`get` 也會回傳它：全新啟動後，設定檔的內容是 `format: 1`，儲存檔有 `settings: true`，讀得回來，log 沒有錯誤（Orca 實測）。
+  - 全新安裝時沒有檔案，所以沒有記號。外掛寫入記號並讀回來，再於儲存檔記下「已寫過」。之後若看不到記號，就是讀不到或檔案遺失。
+  - 設定頁只顯示有宣告的設定。變更一項設定時，只把那個鍵寫進既有的檔案；還原一項設定時，只刪除那個鍵。所以記號會留下（讀程式。**沒有在設定頁實測**）。
+  - 設定檔遺失後，使用者變更任一項設定，就會有新的檔案和一次變更事件，外掛從此相信新的內容。任何和預設不同的值，也證明檔案讀得到。
+  - Orca 的文件沒有提到未宣告的鍵。如果日後的版本拒絕它，外掛會一直說讀不到設定，並且不送出任何任務。
+- 不以「記住變更事件」代替記號：還原設定時一律送出事件，即使檔案被鎖住、其實沒有改變；worker 停止時則收不到事件（讀程式）。
+- 把設定改為同時執行 4 個、停用 Codex、停用自動檢查、保留 90 天、停用通知，再由另一個程式獨占設定檔 14 秒：同一個 worker 一直維持這些值。鎖定期間重啟 worker，清理工作拒絕執行（`clean-up failed: Orca cannot read the settings of this plugin, or has lost them`）；面板當時收到的是預設值，解除後恢復正確（Orca 實測。設定是直接改檔案，不是從設定頁修改）。
+- 解除安裝時，Orca 會刪除外掛的資料夾和它的儲存資料，不會刪除 `~/.orca-cloud-tasks`（讀程式）。
+
+## 事實 T：Node 24.13.0 的 `rmSync` 在 Windows 上的錯誤
+- 路徑含有 `王`、`‟` 或表情符號時，整個程序以 0xC0000409 結束；含有 `é` 時沒有刪除，也不報錯。系統字碼頁為 950。`fs/promises` 的 `rm` 和逐一刪除檔案都正常，所以外掛改用後者（`170966c`）。
+
+## 事實 U：任務會取得哪些程式碼（確認畫面與 README 的依據）
+- **Claude**：[官方說明](https://code.claude.com/docs/en/claude-code-on-the-web)寫著，雲端會從 GitHub 複製目前的分支，所以要先推送；沒有 GitHub 可用時會上傳，內容包含所有分支的歷史，以及已追蹤檔案的未提交變更，在 Windows 上不論檔名為何。不接受 API 金鑰或 Console 登入。實機看到的是：`This folder is not a git repository, so the cloud session starts empty: nothing from this folder is copied into it.`。上傳前的詢問見事實 X；協調者在 Orca 裡從 Git 儲存庫送出的任務，回答詢問後取得正確的結果。
+- **Codex**：[官方說明](https://learn.chatgpt.com/docs/environments/cloud-environments)寫著，每個任務在自己的工作區執行，環境決定儲存庫與工具。`codex exec --help` 沒有任何傳送本機檔案的選項。0.179.0 的程式裡有 `Use the default environment with the current GitHub project, if available` 這段文字，但它出現在互動畫面的文字之間；`exec` 選項的說明在別處，沒有提到專案。所以**沒有證據**顯示 `codex exec` 會使用目前的專案。外掛仍從空資料夾啟動它，就不必依賴答案。家目錄本身是 Git 儲存庫時，這個空資料夾仍在其中，所以寫在 README 的已知限制。
+- **Codex 的帳號**：worker 拿不到 `CODEX_HOME`（事實 Q），所以使用 `~/.codex`。
+- **Antigravity**：從空資料夾啟動。實機的畫面顯示 `remote workspace`。
+
+## 事實 V：Antigravity 的權限（確認畫面的依據）
+- agy 的更新紀錄：1.5.26 起，遠端 agent 的權限只有 `proceed-in-sandbox` 和 `always-proceed (turbo)`，兩者都不會先詢問；1.5.14 加入 `plan` 模式，可在 `/config` 的 `Agent Mode` 設定。
+
+## 事實 W：Claude Code 自己的錯誤訊息
+- 一輪也可能因為用量上限、登入或 API 錯誤而結束，紀錄中看起來和一般的結束相同，只有最後訊息的文字不同。這些文字取自三個版本的程式：2.1.109 和 2.1.314 中交給這類訊息函式的所有文字，以及 2.1.357 中新的寫法（`e9d5673`）；沒有在實機遇過。第五次審查指出缺少兩種（負載過高、組織的額度用完），查程式時又找到兩種（連續 529、伺服器限流），由 `d0ef3ab` 補上。
+- 開頭相同的一般回答無法區分，所以顯示為「狀態不明」並附上文字。只看開頭，而且要求後面接的是句尾或標點，所以談論這些錯誤的回答不受影響。訊息本身表示不會再繼續時，顯示為「失敗」（`5da604f`）。外掛不認得的寫法無法和回答區分，會顯示為「本輪已結束」並附上文字。其他結束用語由 `1d6ab1a` 補上。
+
+## 事實 X：Claude Code 在上傳儲存庫之前會詢問
+- 起因：協調者在 Orca 裡以 `d0ef3ab` 從 Git 儲存庫送出任務，終端機停在下面的畫面。外掛顯示啟動中，90 秒後變成 `unknown`（`cli_waits`），沒有說明問題。
+
+  ```text
+  Upload this repository to Anthropic?
+  <資料夾>
+  This cloud session isn't starting from GitHub, so Claude Code would upload your local repository instead, including
+  unpushed commits and uncommitted changes to tracked files.
+  ❯ No, don't start the session
+    Yes, upload it and don't ask again for this repository
+  enter to confirm · esc to cancel
+  ```
+
+- 2.1.357 的程式中有這些文字。選「No」之後是 `Nothing was uploaded and no cloud session was started.`；在無法詢問的地方，同一句話後面接著原因。結束碼從程式中讀不出來，所以外掛只依據這句話，不依據結束碼。
+- 修正（`4e3c6ae`）：認得這個問題，並加上通用規則：終端機最後是選單時，一律表示正在等使用者（PLAN §5a 第 15、16 項）。協調者以 `7a30d56` 在 Orca 裡確認有效，結果見下方「在真正的 Orca 裡的測試」。
+
+## 事實 Y：檔案的錯誤代碼代表什麼（Windows，Node 24.13.0）
+- 以獨占方式開啟檔案（`O_RDWR | 0x10000000`）時，只要有程式開著它，就得到 `EBUSY`（實測）。libuv 把共用衝突和鎖定都對應到 `EBUSY`，把拒絕存取對應到 `EPERM`。所以啟動器只把 `EBUSY` 當成「還有程式在使用輸出檔」。
+- 網路磁碟沒有回應時，`lstat` 的代碼是 `UNKNOWN`；磁碟機代號不存在時是 `ENOENT`（實測）。所以 `ENOENT` 只有在看得到外掛的資料夾所在的位置時才算「不存在」（`3e0fc76`），其他都算「現在看不到」。
+
+## 程式碼審讀的 6 點：先以失敗的測試確認
+在第 1 輪的版本 `fbabdea` 上，9 項重現測試全部失敗：
+1. Codex 參數沒有 `--env`，設定只有兩項。
+2. 沒有狀態列項目；子程序隨 worker 一起結束。
+3. `--dangerously-skip-permissions` 成為 CLI 的獨立參數。
+4. `.cmd` 轉接檔：結束碼 127，`ENOENT`。
+5. 輸出超過 4 MB 時遺失編號。
+6. 續問在儲存後當機，重啟時顯示為已完成，其實沒有送出。
+
+另外發現，外掛產生的指令在 PowerShell 5.1 中無法執行。全部修正後，這些測試都保留在測試集中。
+
+## 八次獨立審查與一次驗收
+每一項發現、修正的 commit 和測試，都列在 [reviews.md](reviews.md)。驗收者對 `13cc7d7` 的結論是「不通過」（11 項發現），協調者逐項決定修正或說明理由。驗收者在自己的副本中執行：`npm ci` 與 `npm run verify` 結束碼 0，`npm test` 443 項、`orca plugin test` 504 項全部通過，並故意破壞 9 處，都有測試失敗。
+
+「先失敗」的證據：把新的測試放到修正前的程式上執行，再放到修正後的程式上執行。
+
+| 修正 | 修正前 | 內容 |
+|---|---|---|
+| `991956e` | 16 項中 14 項失敗 | Antigravity 不再有 `done` |
+| `a619353` | 新的測試在核心 24 項、provider 11 項、檢查 1 項失敗 | Claude 檢查的額度 |
+| `84dbafb` | 4 項失敗 | 確認的內容就是啟動的內容 |
+| `099ce26` | 8、7、5、2 項失敗（儲存、啟動、設定、排隊） | 讀不到不等於沒有 |
+| `61d6aaf` | 8、5、1 項失敗（啟動、面板、移除） | 說明啟動的結果 |
+| `586ed67` | 5、4、3 項失敗（provider、啟動器、核心） | 睡眠與時鐘 |
+| `6b22226` | 5、2 項失敗 | 狀態列、缺少 Node |
+| `12a6ca8`、`a976fac` | 6、1 項失敗 | 驗證工具本身 |
+| `e61f1bb` | 7、5 項失敗 | smoke |
+| `b4b738b`、`f3f16e2` | 27、8、2、1 項失敗（啟動器、provider、Codex 資料夾、畫面） | 第三次審查，A 組 |
+| `9a15f82` | 8、2 項失敗 | B 組：儲存與設定 |
+| `cda4059` | 19、5、3 項失敗 | C 組：重新開啟的對話 |
+| `b228a4e` | 39、5 項失敗 | D 組：Claude 一輪的結束 |
+| `be1a229` | 1 項失敗 | E 組：續問的文字 |
+| `ae9b6b6` | 4 項失敗 | 讀不到設定時不使用預設值 |
+| `6065e60` | 8 項中 7 項失敗 | 專案裡的 `Set-Location.cmd` |
+| `04558de` | 3、1 項失敗（移除、啟動前） | 真的結束後才記錄「已停止」 |
+| `5b8e193` | 4、3 項失敗 | 只使用自己的資料夾 |
+| `c6a71cc` | 2 項失敗 | 沒有讀到設定就不發通知 |
+| `55faa1c` | 6 項中 5 項失敗 | 無法建立執行資料夾，就是沒有送出 |
+| `c269739` | 3 項全部失敗 | 結束後的手動檢查不重新開始自動檢查 |
+| `a30f982` | 5 項全部失敗 | 舊回答不是詢問 |
+| `952e50f` | 1、2 項失敗（核心、面板與 worker） | 「捨棄」只移除草稿 |
+| `56348e5`、`0e883ad` | 各 1 項失敗 | 被拒絕的續問文字；工作區清單的「讀取中」 |
+| `d0ef3ab` | 6 項失敗 | 四種錯誤訊息 |
+| `4e3c6ae` | 5、6、1 項失敗（畫面、provider、核心） | 選單與是否上傳的詢問 |
+| `1233c27` | 2 項失敗 | 無法啟動 `taskkill` |
+| `11d376e` | 5、1 項失敗（provider、啟動器） | 家目錄暫時沒有回應 |
+| `5213ca6` | 5 項失敗 | 已結束的一輪保留原因 |
+| `b80bdf6` | 2 項失敗 | 沒有送出時不說「無法確定」 |
+| `f6a0b16` | 3、3 項失敗（設定、worker 與面板） | 設定檔遺失之後，以及設定變更後的通知 |
+| `7a30d56` | 沒有失敗：原本就正常，只補上測試 | 外掛的資料夾本身是連結 |
+
+另以「故意破壞」的方式檢查測試：在 `fb1d072` 的副本中逐一破壞 29 條安全規則，全部都有測試失敗。之後每一組修正也都這樣做，共超過 90 條；第一次沒有被發現的 13 條，都補上了測試。`3b6d793` 之後的修正也這樣檢查，共 102 處；第一次沒有被發現的 5 處，都補上了測試。
+
+## 自我審查找到的其他問題（均已修正並有測試）
+- 真正的 Orca 會拒絕含有 `undefined` 的紀錄，所以每次確認送出都會失敗。原本的測試用儲存區太寬鬆，現在與 Orca 一樣嚴格。
+- 清理功能原本會刪除「沒有任務使用的資料夾」，因此開發版或 `orca plugin check` 會誤刪另一份外掛的資料。
+- 狀態被拒絕時，連同編號也一起遺失。
+- worker 結束時中斷的 Claude 檢查，被計為一次失敗。
+- 只能經過殼層啟動的 Codex（例如 Volta 的轉接檔）從未被認出，任務停在「啟動中」，之後變成 `unknown`。
+- 檢查超過 30 秒時，面板顯示「外掛發生錯誤」，其實檢查仍在進行。
+- 在 Linux 上，測試的假終端機沒有結束其中的程式，導致測試程序不結束。只影響測試。
+
+審查期間自己發現的問題列在 [reviews.md](reviews.md) 最後一節。
+
+## 真正的 CLI 只有 smoke 能啟動
+依協調者要求，不能只靠 PATH 的順序。程式要求說明 CLI 可以來自哪個資料夾，其他位置的程式在啟動前就被拒絕；沒有說明就報錯；測試程序不能指定「已安裝的 CLI」。只有外掛本身和 `npm run smoke -- --live` 可以。說明見 [VERIFICATION.md](VERIFICATION.md)。
+
+## 試跑：真正的 Orca 終端機，模擬的 CLI（不是 L2）
+
+| 時間 | commit | 結果 |
+|---|---|---|
+| 12-23 21:30 | `a976fac` 加上尚未提交的修改 | 三家都通過，結束碼 0 |
+| 12-23 23:08 | `1d7cbe4`，沒有改動 | 三家都通過，結束碼 0。Codex 4 秒（含續問）；Antigravity 34 秒，狀態依序為 `pending`、`starting`、`running`、`unknown`；Claude 69 秒，自動檢查 1 次，並使用指定的設定檔 |
+
+Antigravity 的模擬程式會重現輸入框中的殘留文字，smoke 兩次都只送出 `/exit`。
+
+## L2 實機測試
+
+全部透過外掛真正的 TaskService 與 provider，**沒有經過 Orca 面板，所以不是 L3**。除另有說明外，指令為 `npm run smoke -- --live --provider <名稱>`（較早的版本還沒有 `--live`），在已推送且沒有改動的 commit 上執行，結束碼直接來自該程序。「驗證碼」是由任務中的隨機值算出的 SHA-256 前 12 個字元，不在任務文字中。
+
+| 時間 | commit | 內容 | 結果 | 結束碼 | 證據 |
+|---|---|---|---|---|---|
+| 12-23 17:35 | `fb1d072` | Codex 新任務 | 通過 | — | `6b2c0686…`，`Linux`，驗證碼 `53faf5c559e7`，55 秒 |
+| 12-23 17:35 | `fb1d072` | 同一次執行的續問 | **失敗** | 1 | 本機的 Codex 拒絕，沒有送出（事實 O） |
+| 12-23 17:47 | `c4e9998` | Codex 續問（一次性腳本） | **失敗** | 1 | 已送出，回答遺失，狀態 `unknown`（事實 N） |
+| 12-23 18:13 | `8a36e53` | Codex 續問，接在 `6b2c0686…` 上（經協調者同意） | 通過 | 0 | 同一個雲端任務，新驗證碼 `ae1a80a6c128`，並重複第一輪的 `53faf5c559e7`，16 秒 |
+| 12-23 17:35 | `fb1d072` | Claude 新任務 | 通過 | 0 | `session_01Xx…`，`Linux`，驗證碼 `6622018c1071`，自動檢查 1 次，77 秒。之後程式有改動，不作為發版依據 |
+| 12-23 18:38 | `3a8ee06` | Claude 新任務 | **沒有送出** | — | 設定檔停在 Claude 的首次設定畫面。沒有操作該畫面，由我中止 |
+| 12-23 18:38 | `3a8ee06` | Antigravity 新任務 | **未通過** | — | 第 1 輪在 53 秒取回 `Linux` 與驗證碼 `86117125b92a`；接著多送出一輪（失誤 4），由我中止。當時仍顯示 `done`，現在不會 |
+
+上表之後，程式又有許多修正，而且沒有再以 smoke 送出任務。依協調者的決定，發布所依據的實機測試改為在 Orca 裡進行，見下一節。
+
+開發中途的實機探測（不是 L2）：Claude 1 次，驗證碼 `8b5e45d21648` 相符，並以提問結束；Antigravity 1 次，驗證碼 `d63ef75afc75` 相符，同一段對話再加 1 輪提問。兩者都用來取得上述的實錄。
+
+## 在真正的 Orca 裡的測試（L3，由協調者進行）
+
+協調者把外掛載入 Orca 1.4.320（Windows 10），日期是 12 月 24 日，時間為 UTC。這是外掛本身在 Orca 裡的執行，不是 smoke。任務要求回報 `uname -s`，以及一個隨機值的 SHA-256 前 12 個字元。以下依協調者的回報整理；雲端編號沒有提供，所以沒有記錄。
+
+| 時間 | commit | 內容 | 結果 |
+|---|---|---|---|
+| — | `3b6d793` | 載入、面板、狀態列、三家的草稿、確認畫面、捨棄、重啟 worker（沒有送出任務） | 正常，log 沒有錯誤。工作區清單還在讀取時，選單是空的，看起來像故障（`0e883ad` 修正） |
+| 02:07–02:10 | `ae9b6b6` | 鎖住設定檔與儲存檔（沒有送出任務） | 通過，見事實 S |
+| 04:49–04:58 | `d0ef3ab` | Codex 新任務與續問 | 通過。`running`、`done`，答案正確；續問是第 2 輪，並重複第一輪的答案。連按兩次確認只送出一次。確認時的環境與設定不同時，拒絕送出（`settings_changed`） |
+| 04:49–04:58 | `d0ef3ab` | Antigravity 新任務 | 通過。`running`、`unknown`（`agy_stopped`），答案正確，全程沒有 `done`。「開啟終端機」會切到它的終端機 |
+| 04:49–04:58 | `d0ef3ab` | Claude 新任務，從 Git 儲存庫送出 | 答案正確，由自動檢查發現 `done`。過程是 `starting`、`unknown`（等待是否上傳的詢問）、`running`、`done`。**詢問沒有顯示為「需要你處理」**（事實 X，`4e3c6ae` 修正） |
+| 04:57–05:00 | `d0ef3ab` | 以 `/exit` 離開 Antigravity，再按「開啟終端機」 | 通過。在新的終端機回到同一段對話，狀態維持 `unknown` |
+| 04:57–05:00 | `d0ef3ab` | 重啟 worker，移除任務 | 通過。三個任務的狀態都保留。`unknown` 的任務沒有先顯示警告時，拒絕移除（`task_changed`）。三個都移除後，`runs` 資料夾是空的，儲存檔只剩設定 |
+| 04:52–04:58 | `d0ef3ab` | 系統通知 | Codex 2 則（04:52:11、04:52:21）與 Claude 2 則（04:55:36、04:57:40）都在 Windows 的通知紀錄中。**Antigravity 的那一則不在紀錄中，原因未證實** |
+| 05:10:53 | `d0ef3ab` | 三個範例任務同時觸發通知 | 三家各一則，都到達 Windows |
+| 05:12:11 | `d0ef3ab` | 沒有任務在等待時，按下狀態列項目 | 顯示摘要通知 |
+| 05:46–05:48 | `7a30d56` | Claude 是否上傳的詢問，回答「No」（沒有送出任務，不使用額度） | 通過。按下確認後 5 秒顯示 `needs_input` 與問題，Windows 收到通知。狀態列顯示「雲端 1 · 1 個需要你」，按下後直接切到那個終端機。回答「No」後是 `failed`（`claude_not_started`），並顯示 `Nothing was uploaded and no cloud session was started.`。移除後 `runs` 是空的，log 沒有錯誤 |
+
+`d0ef3ab` 之後的程式修正，除了是否上傳的詢問，都只以模擬的 CLI 測試。沒有在 Orca 裡測試的項目，列在 README 的「測試情況」。
+
+`images/panel.png` 是協調者以範例任務在 Orca 中製作的畫面，不是上述測試的證據。
+
+## 實機花費
+
+| 服務 | 協調者允許 | 使用 | 說明 |
+|---|---|---|---|
+| Codex | 2，後來加 1 次續問 | 3 | 新任務 1、續問 2（被本機拒絕的那次沒有送出）。**另有 4 個超額任務，以及 1 個不確定是否送出的任務**，見失誤 1 |
+| Claude | 4 | 2 | 探測 1、L2 1。另有約 25 次進度檢查，共約 0.03 美元 |
+| Antigravity | 4，後來加 1 個新任務 | 5 | 探測 1、提問 1、失誤造成 2（失誤 3、4）、L2 1。後來加的 1 個沒有使用 |
+
+這張表只有我送出的任務。協調者在 Orca 裡送出的任務不在其中。
+
+## CI
+
+三個系統全部通過：`fbabdea`（`51369910761`）、`b1312aa`（`51408024209`）、`3a8ee06`（`51408900872`）、`170966c`（`51421824179`）、`991956e`（`51424959613`）、`b7ad896`（`51430079977`）、`099ce26`（`51432320185`）、`61d6aaf`（`51435005805`）、`586ed67`（`51436576760`）、`6b22226`（`51437683957`）、`a976fac`（`51440831975`）、`e61f1bb`（`51443232119`）、`fd7b9f7`（`51444437072`）、`f3f16e2`（`51452901438`）、`9a15f82`（`51455723188`）、`cda4059`（`51457927624`）、`be1a229`（`51459213936`）、`1d7cbe4`（`51460317257`）、`3b6d793`（`51484082112`）、`ae9b6b6`（`51488197716`）、`6065e60`（`51489961949`）、`04558de`（`51491305475`）、`5b8e193`（`51492023131`）、`c6a71cc`（`51492365684`）、`c269739`（`51510635294`）、`a30f982`（`51510966952`）、`952e50f`（`51511331317`）、`0e883ad`（`51511808947`）、`e5e6e18`（`51512267544`）、`13cc7d7`（`51513274733`）、`7a30d56`（`51519949634`）、`9d11c89`（`51530906051`）、`3e0fc76`（`51531966787`）、`dabfa68`（`51536291678`）。
+
+沒有全部通過：
+
+| commit | 執行 | Windows | Linux | macOS |
+|---|---|---|---|---|
+| `35a45ad` | `51391487969`、`51391474916` | 通過 | **失敗**：測試的假終端機沒有結束其中的程式（已修正） | 取消 |
+| `fb1d072` | `51394043569` | 通過 | 通過 | 15 分鐘內沒有機器 |
+| `c4e9998` | `51398412221` | **失敗**：假 CLI 在寫完設定檔之前就記錄自己已啟動（已修正） | 通過 | 通過 |
+| `8a36e53` | `51403912853` | 通過 | 通過 | 15 分鐘內沒有機器 |
+| `a619353` | `51426977493` | 通過 | 通過 | **失敗**：測試依賴電腦的速度（`b7ad896` 修正） |
+| `84dbafb` | `51427876505` | 通過 | 通過 | **失敗**：同上 |
+| `b4b738b` | `51452246856` | 通過 | **失敗**：真正的錯誤，npm 安裝的 CLI 仍找到專案裡的 `node`（事實 R，`f3f16e2` 修正） | **失敗**：同左 |
+| `b228a4e` | `51458771310` | 通過 | **失敗**：模擬的 agy 太快結束，沒有看到執行中（`1d7cbe4` 修正測試） | 通過 |
+| `e4a84d0` | `51522971209` | 通過 | **失敗**：模擬的 agy 太快結束，測試沒有看到執行中（`fb78244` 修正測試） | 通過 |
+
+`c5fe460`、`96b0aeb`、`d76cbff`、`12a6ca8`、`55faa1c` 和 `d0ef3ab` 的執行因為下一次推送而取消。沒有機器時，GitHub 的說明是「The job was not acquired by Runner of type hosted even after multiple attempts」，原因為 macOS arm64 機器不足；`b1312aa` 起改用 Intel 機器。CI 上沒有 Orca，所以 8 項檢查中的 4 項顯示 `SKIPPED`，最後一行是 `NOT FULLY VERIFIED`。
+
+## `npm run verify:repeat`
+
+| commit | 結果 |
+|---|---|
+| `3b6d793` | 3 次都通過，結束碼都是 0，各 47、46、42 秒 |
+| `dabfa68` | 2026-12-24，3 次各 8 項全過，結束碼皆為 0，各 61、61、69 秒，期間無變更 |
+| `5ae729a` | 2026-12-24，Windows 連續 3 次各 8 項全過，結束碼皆為 0，各 71、77、76 秒，期間無變更 |
+| `c67cfd6` | 2026-12-24，Windows 連續 3 次各 8 項全過，結束碼皆為 0，各 59、58、59 秒，期間無變更 |
+
+`c67cfd6` 另跑 `npm test`（610/610）與 `orca plugin test`（674/674），都沒有略過，結束碼皆為 0。[首次 CI](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51542931585/attempts/1) 的 Windows、Ubuntu 通過，macOS 在模擬 CLI 的 `taskkill: fails` 案例讀取呼叫紀錄時發生 `Unexpected end of JSON input`。[只重跑 macOS 後通過](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51542931585/attempts/2)。三個系統各略過 4 項需要 Orca 的檢查，另略過的測試分別是 Windows 0 項、Ubuntu 14 項、macOS 15 項。
+
+`5ae729a` 另跑 `npm test`（609/609）與 `orca plugin test`（673/673），都沒有略過，結束碼皆為 0。兩組測試有重疊，不能相加。
+
+[CI 51540066154](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51540066154/attempts/2) 的 Windows、Ubuntu 首次通過。[macOS 首次執行](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51540066154/job/159286578879) 的核心與供應商測試耗時 120.1 秒，達到 120 秒上限而失敗，只重跑該工作後通過（106.9 秒）。三個系統各略過 4 項需要 Orca 的檢查，另略過的測試分別是 Windows 0 項、Ubuntu 13 項、macOS 14 項。
+
+只列出已推送且工作區乾淨的實測版本。後續提交需重新驗證，不沿用上表的結果。
+
+## 第 2 輪的失誤
+1. **誤啟動真正的 Codex，超出額度。** 調查視窗問題時，探測程式啟動了 4 個真正的 Codex 雲端任務，內容都是 `hello`；4 個都印出了編號。第 5 次在 3 秒後中斷，**不確定是否送出**。記錄到的編號：`6b2c0b5c…`（17:56:44）、`6b2c0ba3…`（17:57:55），另外兩個沒有記錄。前兩個任務執行了 35 和 38 秒，另外兩個在 40 秒時仍在執行。沒有設定環境，所以是唯讀；內容不含任何私人資料。原因：我只檢查了自己設定的 PATH，但 Volta 把真正的 Codex 放到最前面（事實 M）。當下已向協調者回報、刪除該探測程式，並加入上述的限制機制。
+2. 早期探測時，agy 自行把兩個暫存資料夾加進使用者已儲存設定的 `trustedWorkspaces`。沒有手動修改該檔案；擁有者可以刪除這兩項。
+3. Git Bash 把 `/exit` 轉換成路徑，因此多執行了一輪 Antigravity（已計入花費）。
+4. **smoke 又多送出一輪 Antigravity。** 終端機的回答有一部分留在輸入框（事實 I），接著輸入 `/exit` 並按 Enter，整段文字就成為新的一輪。因此總共用了 5 輪，超過允許的 4 輪。現在輸入框裡必須正好只有 `/exit` 才會按 Enter。
+5. **又一次直接啟動真正的 `codex`**（約 20:08）：手動執行 `codex --version` 和 `codex exec --help` 來閱讀說明。沒有送出任何內容，也沒有使用額度，但違反「只有 smoke 能啟動真正的 CLI」。之後的說明文字都直接從程式檔讀取。
+6. 測試曾經三次啟動一個真正的舊版 Claude CLI，因為它和 `node.exe` 在同一個資料夾。它因為不認得選項而直接結束，沒有送出任何內容。當時改成只使用獨立的 PATH，但失誤 1 證明這樣不夠；現在由程式本身拒絕。
+7. 修改收回機制時，一項測試中不存在的路徑被真的建立出來，在 C 槽留下一個小資料夾（已刪除）。因此加上「只在自己的資料夾寫入」的規則（`f3f16e2`）。
+8. **先前的修正帶來新的錯誤**，由第三次審查發現：以儲存的程序編號結束程式（`61d6aaf`）、檢查 Node 時拒絕其實可以執行的任務（`6b22226`）、截短的最後回答永遠不算結束（`a619353`）、被拒絕的續問文字被刪除（`61d6aaf`）。之後的審查又找到幾項，例如 `files_unusable` 蓋掉「這一輪已結束」，並重新開始使用額度的檢查（`5b8e193`，由 `5213ca6` 修正）。都已修正。
+9. 測試依賴電腦的速度，使 CI 失敗（見 CI 表）。
+10. Antigravity 的新規則（`991956e`）是和測試一起寫的，事後才在舊程式上確認測試會失敗。其他修正都是先寫測試。
+11. 曾經誤認狀態資料中的對話 ID 可以續接，實測後更改設計。
+12. 視窗檢查的第一次結論是錯的（事實 N 的更正）。第一次比較各種殼層時，使用的轉接程式也不像 Volta，因此漏掉事實 M 的第二點，後來重測。
+13. 測試在暫存資料夾留下 719 個資料夾（均為測試自己建立，已刪除）。現在結束時會重試清理，執行 `npm run verify` 後為 0 個。
+14. 我沒有面板的截圖：`orca plugin shot` 需要 Orca 視窗在背景，當時視窗正在使用，因此被拒絕，沒有再試。後來由協調者製作。
+15. **看到問題卻沒有修**：我自己先注意到 `stopped` 記錄得太早，當時判斷不值得修改。協調者隨後把它列為必修（P2），判斷是對的：Codex 可能仍在執行，而任務和檔案已被刪除。
+16. 處理設定變更的第一版會無止境地重複：讀取設定時會寫入記號，Orca 為此送出變更事件，外掛又再讀一次。worker 的測試因此停住，在提交前就發現並修正。
+17. 我為 Claude 是否上傳的詢問寫規則之前，從未在 Git 儲存庫中測試過 Claude，所以沒有發現這個最常見的情況。它是由協調者在 Orca 裡發現的。
+
+### 上架圖片重拍準備（2026-12-24）
+
+Orca 1.4.320 在視窗可見時拒絕 `shot --scenario`，這次沒有更換 `images/panel.png`。以下情境透過模擬的 `tasks.list` 回應提供範例卡片，不將任務放入 worker 儲存區。`orca plugin check . --json` 的元件樹顯示 Claude 等待回答、Antigravity 狀態不明，兩者都有 Check now。Claude 已檢查 7 次，上次在 2 分鐘前，依排程下次在 8 分鐘後。
+
+在 Orca 視窗已隱藏或最小化時，從專案根目錄執行以下指令。取三張圖的完整卡片並排，輸出 1440 × 900。仍須逐張確認實際顯示時間、文字、按鈕和裁切。範例圖不能充當實機驗收證據。
+
+```sh
+orca plugin shot . --scenario listingDraft --theme dark --width 456 --out .orca/shots/draft.png --json
+orca plugin shot . --scenario listingProgress --theme dark --width 456 --out .orca/shots/progress.png --json
+orca plugin shot . --scenario listingFinished --theme dark --width 456 --out .orca/shots/finished.png --json
+```
+
+## Windows 事件檔鎖定與清理重試（2026-12-24）
+
+- 在 `c1eba28`（供應商程式與 `5ae729a` 相同）加入離線測試，以目前測試程序的 PID 模擬啟動器，寫入 `events.jsonl` 和 `stop`。正常時清理回傳 false。以 Windows PowerShell 的 `FileShare.Delete` 開啟事件檔，允許刪除但阻止讀取。此時 `unread=true`、`alive=false`，舊版回傳 true，資料夾、停止要求和事件檔全部消失。新增測試 1 項失敗。
+- `0030a03` 遇到無法讀取的紀錄就回傳 false，讓後續清理重試。解鎖後啟動器仍活著時保留檔案，寫入 `stopped` 後才刪除。再清理已刪除的資料夾仍成功。原有的未建立目錄、磁碟暫時離線和正常刪除判斷不變。
+- `node --import tsx --test --test-reporter=spec --test-name-pattern="unread launcher|counts as deleted|are deleted whatever|are kept while their launcher runs" src/providers/scripts.test.ts` 通過 4 項，略過 0 項。
+- 已證實的是本機檔案消失。若在 Codex 取得編號前移除任務，啟動器可能來不及讀取停止要求而繼續執行。這是風險推論，未啟動真正的 Codex 或送出雲端任務。
+
+## 模擬 CLI 呼叫紀錄（2026-12-24）
+
+`fake-cli.cjs` 以 `appendFileSync` 建立或開啟檔案後才寫入一行。測試在另一程序輪詢，可能先看到空檔或尚未寫完的最後一行。CI 的錯誤堆疊無法區分這兩種時序。在 `c67cfd6` 分別建立這兩種狀態，新增的兩項測試都失敗。修正後只讀取已寫入換行的紀錄，完整但損壞的行仍會拋出錯誤，即使使用名稱篩選也一樣。`node --import tsx --test --test-reporter=spec --test-name-pattern="fake call log|is not recorded as stopped" src/providers/providers.test.ts` 在 Windows 通過 4 項，沒有略過。只有測試工具讀取這個檔案，未改正式程式或逾時上限。
+
+## 上架範例圖重拍結果（2026-12-24）
+
+協調者在 `c67cfd6` 使用最小化的 Orca 1.4.320，依上列 `plugin shot --scenario` 指令以深色、寬 456 像素重拍。即使已最小化，擷取結果仍可能是先前的影格。每張都必須目視核對情境、按鈕、時間與隱私，不能只看指令是否成功。
+
+只使用核對過的 `listingDraft-2.png`、`listingProgress-2.png`、`listingFinished-4.png`。取各圖從 TASKS 開始的完整卡片，保持原像素並排，另加標題，輸出 `images/panel.png`（1440 × 900）。成品可見兩個 Check now，Claude 下次檢查顯示 7 分鐘後，Antigravity 顯示 Unknown。文字與按鈕未裁切，未見私人資料。這是範例畫面，不計入實機驗收。
+
+
+## 手動版候選驗收及改版分界（2026-12-24 至 25，Windows）
+
+候選版 1.0.0，`c8b2e5f84dec3f1b00d6f9935ac4e66828c8f4d0`。Orca 1.4.320 起測、1.4.322 收尾。以下證據屬於手動派工版。2026-12-25 暫緩發布，後續 [Agent 派工提案](AGENT-DISPATCH.md) 尚未實作。
+
+- **離線。** `npm run verify:repeat` 三輪各 8 項通過，結束碼均 0，54、55、54 秒。核心 612 與 Orca 676 項測試均未略過，兩組有重疊。[三平台 CI](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51546066406) 首次通過，各略過 4 項需要 Orca 的檢查。Windows、Ubuntu、macOS 分別另略過 0、14、15 個測試。
+- **安裝。** `orca plugin install jaylooloomi/orca-cloud-tasks@c8b2e5f84dec3f1b00d6f9935ac4e66828c8f4d0` 核對權限和當次指紋後安裝。解析版本一致且已啟動。移除後才用 `orca plugin dev load .` 載入同一版。未從社群目錄安裝。
+- **三家。** 用 `orca plugin dev request .` 呼叫 `tasks.create`、`tasks.confirm`、`tasks.get`、`tasks.followUp`、`tasks.open`。在空白非 Git 工作區各送一題，未另跑 smoke。四筆回覆都含 Linux，並逐筆重算驗證碼吻合。Codex 0.179.0 兩輪同編號，續問答對兩題。Claude 2.1.357 等待信任後原程序建好工作階段，自動查詢一次判定本輪結束。Antigravity 1.6.4 從執行中轉狀態不明，重開原對話仍為狀態不明。未將可核對的答案視作 CLI 確認已完成。
+- **介面。** `orca plugin shot` 取得實機深淺色、窄寬、空清單和等待狀態，按狀態列切到正確的終端機。鎖住設定、儲存檔後各自重啟 worker，解鎖恢復原草稿。兩張舊畫面不採計。改為先鎖住空的測試儲存檔再載入，首次擷取回報 invalid_argument，第二次實際顯示「無法載入任務」與「重試」。解鎖後恢復。Windows 通知中心有 5 筆符合合成題目的通知，無法證明有人看見橫幅。
+- **另外測試 Claude 上傳詢問。** 在原已信任的空白目錄內建立無遠端、單一合成檔的 Git 儲存庫。透過同一版的 `tasks.create` 與 `tasks.confirm` 啟動一次，`orca terminal read --screen` 確認上傳選單預選 No。外掛顯示 `needs_input` 並送達 Windows 通知。使用者回報選 No。程序以 1 結束，終端機已退出且可讀輸出為零，`tasks.get` 回報 `unknown / cli_no_session`。一次啟動、無雲端編號、未重送。符合無明確輸出時的保守判定。未取得 CLI 明確拒絕字樣，不能獨立證明未上傳或未建立工作階段。6 項隔離測試均通過，不當作本次實機拒絕證明。
+- **清理與證據。** 使用 `tasks.forget`、`orca plugin dev unload .`，核對原設定和儲存檔雜湊相同。合成專案已從 Orca 移除，原目錄還原空白。只在本機留存驗收資料，包含 `proof.json`、`notification-evidence.json`、`installed-redacted.png`、`wait-redacted.png`、`light-370-redacted.png`、`light-490-redacted.png`、`l3-9adf743f-blocked2.png`、`e918/final.json`。沒有公開使用者畫面或完整編號。
+
+## 2026-12-25　唯讀清單和 Agent 派工離線原型
+
+Windows，Orca 1.4.322，Node 24.13.0。驗證版本 `aecf4cf3ecf46a80d5ad478641ee05f04b9e12d8`，含清單 `10104b5` 與隱私修正 `f38207b`。
+
+- 用 `10104b5` 的乾淨匯出加上三個回歸案例執行 `orca plugin test .`，654 項中 3 項失敗。重現指令被截短後當成標題、清單列夾帶詳細資料及通知引用指令。修正後由完整驗證重跑。
+- `node --import tsx --test scripts/dispatch-lab.test.mjs` 通過 14 項，未略過。測試含同時派工、重啟、已刪除的事件、撤回授權、讀取隔離及舊回覆。加上撤權時清單不得殘留草稿的斷言後先失敗，修正後通過。三家均用模擬供應商，事件來源與意圖由測試給定。
+- `node scripts/verify.mjs` 結束碼 0，8 項全過，無略過。核心與供應商測試 52.3 秒，Orca 測試 53.6 秒。空白目錄限制供應商 CLI。沒有載入、安裝、發送或推送。清單情境由檢查工具驗證，尚未在 320 像素的實機面板量測。
+- 目前沒有正式版原對話直接派工、閒置後喚回、跨工作區可見性或市集安裝的證據。測試層次和待辦見[改版規劃](AGENT-DISPATCH.md)。
+
+## 2026-12-25　方案 A 開發版，尚未完成發版驗收
+
+版本 `831ab7aed5f9a8da8b9f38380a0ddb2eceba9d8d`。以下本機結果由項目 49 的驗收紀錄提供，附件留在該項目。
+
+- Windows 執行 `node scripts/verify.mjs`（等同 `npm run verify`）八項全過。面板隔離測試 15/15 通過。未據此計為同一提交連續三輪。
+- 實際開發版核准原七項權限，清單見[安裝說明](../README.zh-TW.md#安裝)。Orca 深色 320、455 px 空清單零錯誤。尚不能證明有資料時的版面、淺色、真實派工或安裝版行為。
+- 唯讀核對 [CI 51770729290 第一次執行](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51770729290/attempts/1) 的完整提交相符。Windows、Ubuntu 成功，macOS 26 Intel 的核心與供應商測試失敗（87.8 秒）。失敗案例涵蓋本機呼叫與會話隔離、競爭程序在回應遺失後只保留一次。整體失敗，原因待查。
+- 新版兩入口尚未實際送出雲端任務，未上架。三家實測、同筆續問、完整 L3、獨立審查、三平台全綠、三輪 L1、GitHub 重裝及收錄後市集安裝仍依[發版條件](VERIFICATION.md#發版條件全部必要)執行。
+
+## 2026-12-25　修正 macOS 測試路徑與派工限制
+
+- macOS 暫存位置的 /var 可能是連結。只將測試目錄改為實體路徑，供應商啟動前仍拒絕連結。提交 `06cc95a9ba1f6becf6321ca4a7f36aef315254c9` 的 [CI 51771867083](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51771867083) 三平台首次通過。CI 沒有桌面 Orca。
+- Windows、Orca 1.4.322，先核對沒有進行中或失讀的任務，再以 `orca plugin dev load` 載入 `9d53c99ce4229b8655ae1ca7e8da8cc7199cfaf6`。核對七項權限未變，租約指向同版入口及 Orca 隨附的命令列工具。僅依工作目錄查找的前版沒有取得命令列路徑。沒有派工。
+- Windows 隔離空目錄，`node --test scripts/agent-command.test.mjs` 四項通過。啟動、續問、留言及來源以假服務測試。轉傳、問答、內容不符、跨對話、過期及送出前變更都不能派工，重試同一事件不多送。只證實模擬結果。
+- `095e5be54f7f43be5d772981ba0d0ac4009f4cf1` 的程式在 Windows 執行 `node scripts/verify.mjs`，八項全過。先重現滿載時關閉再開啟服務會送出舊排隊項目、完成項目淘汰後舊請求可再送。修正後含重啟的測試通過。新測試曾將 true 推斷成 boolean，使兩項型別檢查失敗，已修正。此輪非發版三連驗證，沒有動用雲端額度。
+
+## 2026-12-25　Windows 桌面側欄與獨立留言
+
+`402a8d4b366d5d8b877eaea8cbb2247723e91260` 在 Windows、Orca 1.4.322 以空白 `CLOUD_TASKS_CLIS_WITHIN` 目錄隔離，執行 `node scripts/repeat-verify.mjs`，三輪各八項全過，54、54、55 秒，開始及結束均為同一已推送版本，工作樹乾淨。[CI 51773990807](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51773990807) 三平台首跑成功。
+
+`orca plugin shot local.cloud-tasks --width 320` 與 455 的深色空白側欄均載入完成、沒有錯誤。初次載入後立刻拍攝曾因面板尚未就緒失敗。視窗可見，指定淺色仍回報深色，未計為淺色通過。開發版以合成的唯讀 Agent 狀態列在 420、1280 px 各拍一次供文件與市集展示，未使用雲端，原始 PNG 直接保存，拍攝後清單與範例檔案皆為零。兩張圖展示不同數量的範例。
+
+獨立複驗通過滿載撤權、舊收據及重啟測試，但桌面會為獨立留言附上 `plain: true`。加上該欄後在隔離副本重現拒絕。修正只放行布林 true，字串、附件、問答與轉傳仍拒絕。修正後 `node --test scripts/agent-command.test.mjs` 四組全過，須重新執行發版驗證。
+
+## 2026-12-25　GitHub 安裝與 Agent 草稿
+
+- `1eeca1d3eadf71577c81baf55fc060f3f45a62c7` 在 Windows 以 Node.js 24.13.0、Orca 1.4.322 執行 `node scripts/repeat-verify.mjs`。乾淨工作樹連續三次各 8 項通過，53、53、52 秒。[CI 51774764402](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51774764402) 三平台首跑通過。獨立複驗確認布林 plain 相容，字串、附件、問答及代發拒絕。
+- 依完整版本執行 `orca plugin install jaylooloomi/orca-cloud-tasks@<SHA>`，核對指紋、七項權限及 99 份檔案的內容雜湊與本機匯出相符，再執行核准命令。確認為 Git 來源、running、非開發版，320 px 深色側欄已載入。不存在的紀錄查詢回 not_found，隔離空白 CLI 的 Bot 代寫事件回 owner_instruction_required，未產生工作或使用雲端額度。
+- `323f5a61ca1293a9b2df0a9ef5bf895c916f2db6` 新增本機草稿。舊版測試無法自動帶入。修正後 `node scripts/verify.mjs` 8 項全過，使用隔離目錄和假服務。獨立複驗發現草稿失效會清空使用者改稿，兩個回歸案例在修正前都取得空字串。
+- `51390a1857187b4517742ee8588d5286600edc50` 在隔離副本只載入 panel.test.tsx 及 agent-draft-integration.test.tsx 後執行 `orca plugin test`，22/22 通過。已修改的文字或服務都會保留，檢查前不可用舊草稿送出。此結果限模擬主機及假 CLI，未計入 L2 或本人按鈕實測。
+
+## 2026-12-25　正式安裝版代填與 Codex 回覆
+
+Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a83cf93e85fcf0c82028c90`。原七項權限不變，安裝結果為 kept。安裝內容雜湊與本機匯出 102 份檔案相符。[CI 51779648560](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51779648560) 三平台通過。
+
+- 以正式安裝入口 `node scripts/agent.mjs draft` 送入本機合成文字，並以相同 key 測試不含事件的 `start`。兩次都回傳 draft、submitted false，檔案內容相同。於 `orca plugin shot jaylooloomi.cloud-tasks --width 320` 與 455 檢查，實機深色面板自動選好 Codex 和文字，來源未驗證提示、捨棄與送出按鈕都可見，無載入錯誤。當時 runs 為空，也沒有 Agent 私有任務。
+- 19:45:17 面板確認，19:45:43 執行中，19:45:48 已回覆（台北時間）。核對面板任務的防重記號、原合成文字、唯一執行目錄、雲端編號存在及當輪回覆。回覆以簡單加法示範單元測試，面板顯示已回覆。驗收腳本未代按送出或重送，沒有紀錄可證明操作者身分。原始截圖留在本機，沒有把任務識別碼或私密 key 寫入本紀錄。這筆計入本輪 Codex 一筆新任務，不能充當 Linux 隨機挑戰或原對話直接派工的證據。
+- 本機 `node scripts/repeat-verify.mjs` 前兩輪的完整型別檢查失敗。測試對可變陣列斷言等同空陣列，使 TypeScript 將元素縮窄成 never。改為核對長度後第三輪通過，因過程有變更，整組失敗，須重跑。此次修正只影響測試與文件。
+
+### 2026-12-25　服務選擇與任務回覆
+
+- Windows、Orca 1.4.322、Node 24.13.0。上一版 6779fa67f5122a1e02f2ba4ea4404fdf5d8ed957 的乾淨工作樹連跑三輪 L1，每輪八項全過（56、58、56 秒）。[CI 51780231942](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51780231942) 三平台通過，CI 不含桌面 Orca 測試。GitHub 安裝版核對原七項權限、內容雜湊、設定與面板原任務後通過。
+- 本次在上述版本上改用 Orca 的 Toolbar、Button、Badge 和 ListItem 圖示。原生元件測試以 mockHost 掛載面板，另用假的終端機和 CLI 測派工。隔離複本跑 panel、composer-integration、agent-draft-integration 三組共 28 項通過，另有九個純展示情境。舊選單測試改用真按鈕，補測服務停用、未選取、勾號唯一、展開及收合、避免重複提示與回覆中的行內程式碼。可用 orca plugin check . 驗七個情境，含 suggestion，再用 orca plugin test . 跑完整測試。
+- 視窗可見時 Orca 拒絕 shot --scenario。以 Orca 原始碼 d3459086193 的 PluginDeclarativeView 及安裝版樣式在本機 Chromium 離線重繪測試元件樹，禁止外部請求。320、455、700 px 各跑深淺色，含回覆、兩種已選服務、停用選項、草稿、任務清單、英文與空清單。48 個版面未見橫向溢位。左右鍵、Home、End 在停用 Claude 時正確移至 Antigravity 或 Codex。這是離線版面證據，不列為 L3 桌面操作。
+- images/sidebar.png 為 420 px 寬的離線預覽，images/panel.png 為 660 px 寬的展開狀態，均以兩倍像素輸出。第一次清單圖寬度未達 1280 px，已重繪並通過 orca plugin validate .。兩張都只使用範例資料。此次未向雲端送出任務。完整提交、三輪 L1 與安裝結果續記於 [PR #1](https://github.com/jaylooloomi/orca-cloud-tasks/pull/1)。
+- f560a222368d4798da153f8c4722b7ffc6a62021 的 [CI 51782663515](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51782663515) 三平台全過。Windows 完整 L1 三輪都在 orca plugin test 的 agent-feed.test.tsx 失敗（58、59、58 秒）。服務名與短編號改成兩個文字元件後，串列化的元件樹不再含完整名稱字串。改驗同一列顯示的完整服務名、短編號與 Running。隔離重跑四組共 32 項及九個展示情境全過。此修正不改執行邏輯。正式 GitHub 安裝 f560a22 時核對內容雜湊與七項權限，第一張 320 px 為載入中，重拍 320 及 498 px 可見新工具列和原任務的已回覆狀態。視窗可見時 shot --act 拒絕操作，沒有用模擬操作冒充桌面驗收。

@@ -1,0 +1,35 @@
+name: ci
+
+# One run per change: macOS runners are scarce, and a second run would wait for them too.
+# Intel, because the arm64 ones of macos-latest never came for 3 of the first 5 runs. The plugin has no
+# code for one kind of processor.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-26-intel, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      # Orca is not installed on CI runners: the Orca checks print SKIPPED, which is not a pass.
+      - run: npm run verify
