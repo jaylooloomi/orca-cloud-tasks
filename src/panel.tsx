@@ -1,4 +1,4 @@
-import { atom, Badge, Box, Button, Code, env, Heading, Image, List, ListItem, plugin, read, Separator, set, Skeleton, Stack, Text, Textarea, Toolbar, type PanelContext } from 'orca'
+import { atom, Badge, Box, Button, Code, env, Heading, Image, List, ListItem, plugin, read, Separator, set, shell, Skeleton, Stack, Text, Textarea, Toolbar, type PanelContext } from 'orca'
 import { MAX_PROMPT_CHARS, PROVIDERS, type ProviderId } from './core/types'
 import { displayName, type TaskDetail, type TaskRow } from './core/view'
 import { langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang } from './i18n'
@@ -10,6 +10,8 @@ const enabled = atom<PanelState['enabled'] | null>(null)
 const failed = atom(false)
 const busy = atom(false)
 const notice = atom('')
+/** The stop that the person has been asked to confirm, for the expanded task. Nothing is sent before the second press. */
+const asking = atom<'stop' | 'withdraw' | null>(null)
 const expanded = atom<string | null>(null)
 const detail = atom<TaskDetail | null | undefined>(undefined)
 const service = atom<ProviderId | null>(null)
@@ -316,6 +318,7 @@ async function toggle(task: TaskRow) {
   const active = read(expanded) === task.id ? undefined : task
   set(expanded, active?.id ?? null)
   set(notice, '')
+  set(asking, null)
   await showDetail(active)
 }
 
@@ -376,6 +379,47 @@ function details(row: TaskRow, lang: Lang) {
           set(requestKey, '')
           set(notice, t('restored'))
         }}>{t('restore')}</Button> : null}
+      </Box>
+      {stopPanel(lang, d, locked)}
+    </Stack>
+  )
+}
+
+/**
+ * Only what the service allows. A stop is never shown as done here: the status says so when the CLI reports it, and
+ * a page is opened for the owner, who stops it there. A queued task that was not sent is only withdrawn.
+ */
+function stopPanel(lang: Lang, d: TaskDetail, locked: boolean) {
+  const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
+  if (d.stop === undefined) return null
+  if (d.stop === 'owner') return <Text muted size="sm">{t('stopOwner')}</Text>
+  if (d.stop === 'page') {
+    const link = d.link
+    return (
+      <Stack gap="xs">
+        <Text size="sm">{t('stopPage')}</Text>
+        {link ? <Button size="sm" variant="outline" disabled={locked} onPress={() => void shell?.openExternal(link)}>{t('stopOpen')}</Button> : null}
+      </Stack>
+    )
+  }
+  const mode = d.stop === 'withdraw' ? 'withdraw' : 'stop'
+  if (read(asking) !== mode) {
+    return <Button size="sm" variant="outline" disabled={locked} onPress={() => set(asking, mode)}>{t(mode)}</Button>
+  }
+  return (
+    <Stack gap="xs">
+      <Text size="sm">{t(mode === 'withdraw' ? 'withdrawAsk' : 'stopAsk')}</Text>
+      <Box direction="row" wrap gap="xs">
+        <Button size="sm" disabled={locked} onPress={() => {
+          set(asking, null)
+          void act(lang, async () => {
+            if (mode === 'withdraw') return error(lang, await plugin.request('tasks.forget', { id: d.id })) || ''
+            const result = await plugin.request('tasks.stop', { id: d.id, after: d.turns })
+            if (!result.ok) return error(lang, result)
+            return result.sent ? t('stopRequested') : t('stopNotSent')
+          })
+        }}>{t(mode === 'withdraw' ? 'withdrawConfirm' : 'stopConfirm')}</Button>
+        <Button size="sm" variant="ghost" disabled={locked} onPress={() => set(asking, null)}>{t('keepRunning')}</Button>
       </Box>
     </Stack>
   )

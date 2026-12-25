@@ -2,6 +2,7 @@
 // 512 KiB in one panel; the details of one task have them in full.
 import { clip, type Evidence, type ProviderId, type TaskRecord, type TaskStatus } from './types'
 import { scrub } from './private'
+import { stopWay, type StopWay } from './stop'
 
 const TITLE_CHARS = 160
 const REASON_CHARS = 200
@@ -30,6 +31,8 @@ export interface TaskSummary {
   checkedAt?: number
   nextCheckAt?: number
   can: { check: boolean; followUp: boolean; open: boolean }
+  /** How this task can be stopped, if at all. Never a claim that it stopped. */
+  stop?: StopWay
 }
 
 export interface TaskDetail extends TaskSummary {
@@ -82,6 +85,7 @@ export function rowOf(t: TaskRecord): TaskRow {
 export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): TaskSummary {
   const environment = t.status === 'pending' && !t.queued ? draftEnvironment : t.environment
   const last = t.evidence.at(-1)
+  const stop = stopWay(t)
   return {
     ...rowOf(t),
     title: clip(t.prompt.replace(/\s+/g, ' ').trim(), TITLE_CHARS),
@@ -91,6 +95,7 @@ export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): 
     reason: last?.detail === undefined ? last : { ...last, detail: clip(last.detail, REASON_CHARS) },
     ...(t.provider === 'codex' && environment ? { environment } : {}),
     checkedAt: t.checks?.lastAt,
+    ...(stop ? { stop } : {}),
     nextCheckAt: t.checks?.nextAt,
     can: {
       check: t.status !== 'pending' && t.runDir !== undefined,

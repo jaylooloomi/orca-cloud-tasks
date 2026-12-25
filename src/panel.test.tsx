@@ -468,3 +468,41 @@ for (const edit of ['text', 'service']) test('keeps ' + edit + ' edits when a di
   assert.notEqual(inputs[0]!.key, 'agent-' + id)
   assert.equal(inputs[0]!.prompt, text)
 })
+
+test('stopping asks first, sends one Esc request for a running Antigravity turn, and only says it was requested', async () => {
+  const t = record({ id: 'stop-task', provider: 'antigravity', panel: true, status: 'running', turns: 1, terminalId: 'term-1', cloudId: 'conv-1', prompt: 'Count from 1 to 40, one number per line.' })
+  const stops: unknown[] = []
+  panel = await mount(panelModule, { locale: 'en', host: mockHost({ requests: {
+    'tasks.list': () => state([plain(rowOf(t))]),
+    'tasks.get': () => ({ task: plain(detailOf(t, undefined)) }),
+    'tasks.stop': input => { stops.push(input); return { ok: true, sent: true } }
+  } }) })
+  await panel.press(row)
+  await panel.press(button('Stop'))
+  assert.ok(JSON.stringify(panel.tree()).includes('Stop this turn?'))
+  await panel.press(button('Keep running'))
+  assert.deepEqual(stops, [])
+  await panel.press(button('Stop'))
+  await panel.press(button('Confirm stop'))
+  assert.deepEqual(stops, [{ id: 'stop-task', after: 1 }])
+  const text = JSON.stringify(panel.tree())
+  assert.ok(text.includes('Stop requested.'))
+  assert.ok(!text.includes('Stopped'))
+})
+
+test('Claude and Codex never get a stop request from the plugin: Claude names its page and the owner stops there', async () => {
+  const claude = record({ id: 'claude-task', provider: 'claude', panel: true, status: 'running', turns: 1, cloudId: 'session-1', link: 'https://claude.ai/code/session_1', prompt: 'long task', shortTitle: 'Claude job' })
+  const codex = record({ id: 'codex-task', provider: 'codex', panel: true, status: 'running', turns: 1, cloudId: 'thread-1', prompt: 'long task', shortTitle: 'Codex job' })
+  const stops: unknown[] = []
+  panel = await mount(panelModule, { locale: 'en', host: mockHost({ requests: {
+    'tasks.list': () => state([plain(rowOf(claude)), plain(rowOf(codex))]),
+    'tasks.get': input => ({ task: plain(detailOf(input?.id === 'claude-task' ? claude : codex, undefined)) }),
+    'tasks.stop': input => { stops.push(input); return { ok: true, sent: false } }
+  } }) })
+  await panel.press({ type: 'ListItem', text: 'Claude job' })
+  assert.ok(JSON.stringify(panel.tree()).includes('Only the owner can stop it there'))
+  assert.equal(panel.find(button('Stop')), null)
+  await panel.press({ type: 'ListItem', text: 'Codex job' })
+  assert.ok(JSON.stringify(panel.tree()).includes('This plugin cannot stop this service'))
+  assert.deepEqual(stops, [])
+})
