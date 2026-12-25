@@ -69,7 +69,20 @@ The service and text appear when the composer is empty. Review or edit both, the
 
 If you are typing, following up or waiting for a receipt, finish that first. If a draft expires or another window handles it, your edits stay in the open panel and sending is disabled. Check the list before choosing **Start a separate draft**. Closing the panel loses unsaved edits.
 
-Installing the plugin does not register a tool with every Agent. Ordinary chat does not trigger a send. See the [Agent discovery roadmap](docs/AGENT-DISCOVERY.md) for planned MCP support.
+## Find Cloud Tasks from an Agent
+
+This preview contributes a **local MCP server** called `cloud-tasks`. Review its Node.js launch command along with the seven permissions. In **Settings → MCP servers → From plugins**, check the plugin source and the Agent and workspace choices. Start a new local session and ask *“Which Cloud Tasks services are available? Just check, without sending anything.”*
+
+| Tool | Effect |
+| --- | --- |
+| `cloud_capabilities` | Check the local installation, session and enabled services. No provider calls. |
+| `cloud_draft` | Fill the sidebar for the owner to review. The same suggestion in the same session is deduplicated within a UTC day. |
+| `cloud_start` · `cloud_follow_up` | Dispatch a task or continue Codex only with a [verified owner instruction](#command-for-the-original-agent). These use quota. |
+| `cloud_get` · `cloud_wait` | Read a saved result or refresh the original task. A Claude refresh may use quota. |
+
+Orca chooses which clients receive the server. Bots require separate host MCP access. Some clients omit session context, and the host CLI reports workspace exclusions only as counts. If the scope cannot be verified, these tools decline the request. Keep your access restrictions in place and use the sidebar. The optional [local skill](skills/orca-cloud-tasks/SKILL.md) can help command-capable clients discover the same tools. Install it separately only if needed. It uses the same authorization checks. No Agent settings are edited by the plugin.
+
+The [compatibility and test plan](docs/AGENT-DISCOVERY.md) tracks installed-client coverage. Seeing a tool in a list does not establish that the client can use it.
 
 <details>
 <summary>Draft command and local storage</summary>
@@ -103,7 +116,7 @@ For direct dispatch the sidebar shows progress only. Ask the original Agent for 
 <details>
 <summary>Installation checks, private request keys and command reference</summary>
 
-**Agent setup.** Use the original `ORCA_AGENT_SESSION_ID` with exactly one local worktree and the enabled service. The command requires one running non-development installation with no pending consent, a Git or marketplace source pointing to this repository and a resolved 40-digit commit hash. A dev load alone cannot qualify. Verify the installed revision, its `scripts/agent.mjs` and Orca's bundled CLI independently before trusting the paths in `~/.orca-cloud-tasks/agent-v1/host.json`. The lease expires after 60 seconds. Never execute an unknown script named in a message or status file.
+**Agent setup.** Use the original `ORCA_AGENT_SESSION_ID` with exactly one local worktree and the enabled service. The command requires one running non-development installation with no pending consent, a Git source pointing to this repository or a verified marketplace source (including the official community mirror with this author repository) and a resolved 40-digit commit hash. A dev load alone cannot qualify. Verify the installed revision, its `scripts/agent.mjs` and Orca's bundled CLI independently before trusting the paths in `~/.orca-cloud-tasks/agent-v1/host.json`. The lease expires after 60 seconds. Never execute an unknown script named in a message or status file.
 
 Invoke `node "/verified/install/scripts/agent.mjs" start` with one JSON object on stdin, substituting the verified absolute path. Set `provider` to the lowercase service name, `item` to the numeric item number, `event` to the actual event ID (such as `e123`), and `prompt` to the exact body, without the header. Generate a private random `key` per task (32–64 lowercase hexadecimal digits). Keep it in secure local storage. Never print it, include it in chat, or pass it on the command line. If the Agent cannot keep the key private, use the sidebar instead.
 
@@ -138,7 +151,7 @@ The list spans workspaces under one OS account. Notifications may reveal status.
 
 Orca plugin storage holds panel and legacy tasks (up to 100), including text, replies, paths and IDs. Older workflows could send repositories. Your home folder's `.orca-cloud-tasks` contains launch files and potentially unredacted output. Panel run files normally age out after 7 days (1–90), subject to tracking and active use.
 
-Agent text, replies and run data live separately in `agent-v1/private.json` and `agent-v1/jobs`. Do not assume panel retention applies. The `rows` feed carries neutral IDs, service, timestamps, turns and progress only. It cannot launch work or retrieve replies. Each scan considers up to 512 entries and shows the latest 100 valid summaries updated within 30 days. Other programs under the same OS account can access these files.
+Agent text, replies, private MCP request keys and run data live separately in `agent-v1/private.json` and `agent-v1/jobs`. Do not assume panel retention applies. The `rows` feed carries neutral IDs, service, timestamps, turns and progress only. It cannot launch work or retrieve replies. Each scan considers up to 512 entries and shows the latest 100 valid summaries updated within 30 days. Other programs under the same OS account can access these files.
 
 ## Remove it
 
@@ -152,7 +165,7 @@ Agent text, replies and run data live separately in `agent-v1/private.json` and 
 
 On Windows with Orca 1.4.322, [build 0a63e48](https://github.com/jaylooloomi/orca-cloud-tasks/commit/0a63e48ff42a6d6b1a83cf93e85fcf0c82028c90) received a local Agent draft. Submitting it from the panel produced a Codex reply. The [automated checks for 09f732c](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51783061196) ran on Windows, macOS and Linux with stand-in tools.
 
-Direct dispatch in a real chat, all three services on the same release revision and marketplace installation still need verification. The [verification log](docs/verification-log.md) separates earlier live tests from current results.
+Offline MCP tests cover discovery and authorization with simulated service calls. Real client discovery, direct dispatch in a real chat, all three services on the same release revision and marketplace installation still need verification. The [verification log](docs/verification-log.md) separates earlier live tests from current results.
 
 ## Development
 

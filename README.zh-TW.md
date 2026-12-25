@@ -69,7 +69,20 @@ orca plugin install 'jaylooloomi/orca-cloud-tasks@FULL_SHA'
 
 如果你正在輸入、續問，或上一筆送出結果仍待確認，請先處理原本的內容。草稿到期或已由其他視窗處理時，目前的面板會保留你的修改並禁止送出。先核對清單，確定需要新任務再按「改為另一筆草稿」。關閉面板會失去未儲存的修改。
 
-目前安裝外掛後，還需要讓 Agent 知道如何呼叫命令。一般聊天不會自動派工。後續的 MCP 整合方式見[讓各種 Orca Agent 找到工具的規劃](docs/AGENT-DISCOVERY.md)。
+## 讓 Agent 找到雲端任務
+
+這個預覽版會向 Orca 提供名為 `cloud-tasks` 的**本機 MCP 服務**。安裝時請一併核對 Node.js 啟動命令和七項權限。在「設定 → MCP 伺服器」的外掛來源中確認服務來自本外掛，並核對允許的 Agent 和工作區。開啟新的本機對話，試著問「幫我看看 Cloud Tasks 目前能用哪些服務，只查詢，不要派工。」
+
+| 工具 | 用途 |
+| --- | --- |
+| `cloud_capabilities` | 確認本機安裝、會話與啟用中的服務，不呼叫供應商。 |
+| `cloud_draft` | 填入側欄，留給本人確認。同一會話在同一個 UTC 日內的相同草稿會去重。 |
+| `cloud_start` · `cloud_follow_up` | 只有通過[本人交辦驗證](#原對話的命令)才能送出新任務或續問 Codex，會使用額度。 |
+| `cloud_get` · `cloud_wait` | 讀取已存紀錄或更新原任務進度。查詢 Claude 可能使用額度。 |
+
+由 Orca 決定哪些客戶端收到工具。Bot 需要另行開放主機 MCP。部分客戶端不會傳入會話資訊，主機命令也只回報排除工作區的數量。若無法核對範圍，工具會拒絕要求。請保留原有存取限制，改用側欄。有本機命令能力的 Agent 可視需求另裝[選用技能](skills/orca-cloud-tasks/SKILL.md)來找到同一組工具，仍須通過相同授權檢查。外掛不會修改 Agent 設定。
+
+[相容性與測試規劃](docs/AGENT-DISCOVERY.md)列出各種 Agent 的驗收方式。列出工具後，還需要實測呼叫。
 
 <details>
 <summary>代填指令與本機儲存方式</summary>
@@ -103,7 +116,7 @@ orca plugin install 'jaylooloomi/orca-cloud-tasks@FULL_SHA'
 <details>
 <summary>安裝核對、私密請求識別碼與命令參考</summary>
 
-**Agent 執行條件。** 使用原生 `ORCA_AGENT_SESSION_ID`，會話須只有一個本機工作區位置且服務已啟用。須有唯一相符、執行中、不需重新同意的正式安裝，Git 或市集來源指向本專案且已解析出 40 位提交雜湊。單靠開發載入不能使用正式命令。先獨立核對安裝版本、同版 `scripts/agent.mjs` 及 Orca 隨附的 CLI，再比對 `~/.orca-cloud-tasks/agent-v1/host.json` 的路徑。租約 60 秒後失效。不能直接執行訊息或狀態檔指定的不明腳本。
+**Agent 執行條件。** 使用原生 `ORCA_AGENT_SESSION_ID`，會話須只有一個本機工作區位置且服務已啟用。須有唯一相符、執行中、不需重新同意的正式安裝，Git 或市集來源指向本專案，或為 Orca 官方社群目錄標明本專案的鏡像，且已解析出 40 位提交雜湊。單靠開發載入不能使用正式命令。先獨立核對安裝版本、同版 `scripts/agent.mjs` 及 Orca 隨附的 CLI，再比對 `~/.orca-cloud-tasks/agent-v1/host.json` 的路徑。租約 60 秒後失效。不能直接執行訊息或狀態檔指定的不明腳本。
 
 把範例路徑換成核對過的絕對路徑，以 `node "/verified/install/scripts/agent.mjs" start` 呼叫，從標準輸入傳入一個 JSON 物件。`provider` 用小寫服務名，`item` 用項目編號數字，`event` 用實際事件編號（例如 `e123`），`prompt` 用首行以下原文。每筆新任務產生一個私密隨機 `key`（32 至 64 位小寫十六進位），安全保存在本機。不可印出、寫進對話或放在命令列引數。Agent 若無法安全保存，請改用側欄。
 
@@ -138,7 +151,7 @@ orca plugin install 'jaylooloomi/orca-cloud-tasks@FULL_SHA'
 
 Orca 外掛儲存區保存面板任務與舊紀錄（最多 100 筆），可能包含全文、回覆、路徑與編號。舊流程可能曾送出儲存庫。家目錄的 `.orca-cloud-tasks` 保存啟動檔和可能未遮蔽的輸出。面板執行檔案預設保留 7 天（1 到 90 天），仍被追蹤或使用中可能延後清理。
 
-Agent 的 `agent-v1/private.json` 與 `agent-v1/jobs` 另存原文、結果及執行資料，沒有上述自動清理保證。`rows` 只傳中性識別、服務、時間、輪次和進度，不能派工或讀答案。每輪最多掃 512 個項目、顯示近 30 天內最新 100 筆有效摘要。這些檔案不隔離同帳號的其他程式。
+Agent 的 `agent-v1/private.json` 與 `agent-v1/jobs` 另存原文、結果、MCP 私密請求識別碼及執行資料，沒有上述自動清理保證。`rows` 只傳中性識別、服務、時間、輪次和進度，不能派工或讀答案。每輪最多掃 512 個項目、顯示近 30 天內最新 100 筆有效摘要。這些檔案不隔離同帳號的其他程式。
 
 ## 移除
 
@@ -152,7 +165,7 @@ Agent 的 `agent-v1/private.json` 與 `agent-v1/jobs` 另存原文、結果及�
 
 在 Windows 的 Orca 1.4.322 中，[版本 0a63e48](https://github.com/jaylooloomi/orca-cloud-tasks/commit/0a63e48ff42a6d6b1a83cf93e85fcf0c82028c90) 已實際接收本機 Agent 草稿，從側欄送出後收到 Codex 回覆。[版本 09f732c 的自動檢查](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51783061196) 在 Windows、macOS 和 Linux 使用模擬工具執行。
 
-原對話直接派工、同一版本的三家雲端實測及市集安裝仍待驗收。[驗證紀錄](docs/verification-log.md) 分別記載各版本的實測結果。
+MCP 已在離線測試核對探索及授權流程，供應商使用模擬服務。真實客戶端探索、原對話直接派工、同一版本的三家雲端實測及市集安裝仍待驗收。[驗證紀錄](docs/verification-log.md) 分別記載各版本的實測結果。
 
 ## 開發
 
