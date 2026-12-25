@@ -1,5 +1,6 @@
 // What the panel gets to see of a task. Long texts stay out of the list, because Orca draws at most
 // 512 KiB in one panel; the details of one task have them in full.
+import { stoppedWithAnswer } from './agy-answer'
 import { clip, type Evidence, type ProviderId, type TaskRecord, type TaskStatus } from './types'
 import { scrub } from './private'
 
@@ -61,7 +62,11 @@ export function taskLabel(value: unknown, prompt: string): string | undefined {
   return label
 }
 
-export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'panel' | 'shortTitle' | 'answeredTurn' | 'status' | 'queued' | 'createdAt' | 'updatedAt' | 'turns'> & { pendingDelivery?: number }
+export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'panel' | 'shortTitle' | 'answeredTurn' | 'status' | 'queued' | 'createdAt' | 'updatedAt' | 'turns'> & {
+  pendingDelivery?: number
+  /** A stopped Antigravity agent whose answer was read. Only this flag goes to the list, never the text. */
+  stoppedAnswer?: true
+}
 
 /** Explicit allowlist for tasks.list. A new detail field must never reach the panel by default. */
 export function rowOf(t: TaskRecord): TaskRow {
@@ -75,7 +80,8 @@ export function rowOf(t: TaskRecord): TaskRow {
     queued: t.queued,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
-    turns: t.turns
+    turns: t.turns,
+    ...(stoppedWithAnswer({ provider: t.provider, status: t.status, reason: t.evidence.at(-1), reply: t.lastReply, replyTurn: t.replyTurn, turns: t.turns }) ? { stoppedAnswer: true as const } : {})
   }
 }
 

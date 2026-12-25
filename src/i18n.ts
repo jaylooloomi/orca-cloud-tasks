@@ -1,6 +1,7 @@
 // All texts the plugin shows, in English and Traditional Chinese. The panel follows Orca's language
 // (zh* is Traditional Chinese) and tells the worker, which cannot read it. Text from a vendor is
 // shown as received. The types make sure that no code lacks a text in either language.
+import { stoppedWithAnswer } from './core/agy-answer'
 import type { ProviderId, ReasonCode, TaskRecord, TaskStatus } from './core/types'
 
 export type Lang = 'en' | 'zh-TW'
@@ -26,7 +27,9 @@ const STATUS: Record<TaskStatus | 'queued', Both> = {
   unknown: ['Unknown', '狀態不明']
 }
 
-export function statusText(lang: Lang, status: TaskStatus, queued = false): string {
+export function statusText(lang: Lang, status: TaskStatus, queued = false, stoppedAnswer = false): string {
+  // Only an Antigravity stop with its answer (core/agy-answer.ts). The stored status stays unknown.
+  if (status === 'unknown' && stoppedAnswer) return pick(lang, ['Stopped, answer available', '已停止，有答案'])
   return pick(lang, STATUS[status === 'pending' && queued ? 'queued' : status] ?? STATUS.unknown)
 }
 
@@ -211,6 +214,10 @@ const UI = {
   check: ['Check now', '立即檢查'],
   unavailableDetail: ['Details unavailable. Reopen to retry.', '無法讀取詳情，請收合再展開。'],
   waitingReply: ['Reading details…', '讀取詳情中…'],
+  agyStoppedAnswer: [
+    'Antigravity has stopped. The answer below is the last one seen; the terminal does not confirm that the turn is finished.',
+    'Antigravity 已停下來。下方是最後看到的回答；終端機無法確認這一輪是否已完成。'
+  ],
   title: ['Cloud Tasks', '雲端任務'],
   loading: ['Loading tasks', '正在載入任務'],
   historyTasks: ['Tasks', '任務'],
@@ -270,13 +277,18 @@ export const worker = {
       `${live} running (${waiting} waiting for you), ${queued} queued. The list is in the Cloud Tasks panel.`,
       `執行中 ${live} 個（其中 ${waiting} 個需要你處理），排隊 ${queued} 個。清單在「Cloud Tasks」面板。`
     ]),
-  notice: (lang: Lang, { provider, status, evidence }: TaskRecord): { title: string; body: string } => {
+  notice: (lang: Lang, record: TaskRecord): { title: string; body: string } => {
+    const { provider, status, evidence } = record
     const name = `Cloud Tasks · ${SERVICE_NAMES[provider]}`
     const task = pick(lang, ['See the Cloud Tasks panel.', '請在「雲端任務」查看進度。'])
     const { code, because } = evidence.at(-1)!
     // The status alone would not say what to do, or would tell of the turn before.
     if (status === 'unknown' || code === 'follow_up_not_sent') {
-      return { title: name, body: [reasonText(lang, code, because), adviceText(lang, code, true), task].filter(Boolean).join('\n') }
+      const answered = stoppedWithAnswer({ provider, status, reason: evidence.at(-1), reply: record.lastReply, replyTurn: record.replyTurn, turns: record.turns })
+      return {
+        title: answered ? `${name}: ${statusText(lang, 'unknown', false, true)}` : name,
+        body: [reasonText(lang, code, because), adviceText(lang, code, true), task].filter(Boolean).join('\n')
+      }
     }
     return { title: `${name}: ${statusText(lang, status)}`, body: task }
   }

@@ -140,7 +140,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const first = updates[0]
       if (first) background('agent notice', orca.host.call('notifications.show', {
         title: 'Cloud Tasks', body: updates.length === 1
-          ? first.shortTitle + ' · ' + statusText(lang, first.status)
+          ? first.shortTitle + ' · ' + statusText(lang, first.status, false, first.stoppedAnswer)
           : counts().summary
       }))
     }
