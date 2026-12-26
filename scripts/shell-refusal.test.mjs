@@ -146,9 +146,10 @@ test('cloud_ack gets a command whose receipt reaches only the chat, never the pl
 test('a wait longer than the shell allows is shortened in the command', async t => {
   const root = install(t)
   withEnv(t, { ORCA_AGENT_SESSION_ID: undefined, ORCA_CLI_COMMAND: undefined })
-  const args = { id: 'c'.repeat(32), timeoutMs: 25000 }
-  const body = decode(await callTool('cloud_wait', args, installedCaller(root)))
-  assert.equal(payloadOf(body.command).timeoutMs, 8000)
+  for (const [name, timeoutMs] of [['cloud_wait', 25000], ['cloud_wait', 60000], ['cloud_result', 60000]]) {
+    const body = decode(await callTool(name, { id: 'c'.repeat(32), timeoutMs }, installedCaller(root)))
+    assert.equal(payloadOf(body.command).timeoutMs, 8000)
+  }
 })
 
 test('no command is offered for a root, runner, tool or length that cannot be checked', t => {
