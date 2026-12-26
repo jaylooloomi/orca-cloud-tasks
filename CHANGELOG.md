@@ -6,6 +6,10 @@
 - A plain re-check that changes nothing does not bring an archived task back. New progress or a follow-up does.
 - An unknown task says what is known instead of a bare **Unknown**: terminal closed, no activity for a while, result not readable, not sure it was sent, or restarted before sending. Each comes with its next step in the expanded view. Tasks started by an agent get this too; their reason is a single enumerated code in a file of its own, and rows written by 1.3.0 are refreshed by the helper. The refresh itself calls no service; the helper may also run a check that was already due, as it did before.
 - **Needs attention** no longer counts an Antigravity task that stopped with its answer already in the chat. One with an undelivered result still counts. Its label and follow-up are unchanged.
+- **Suggest cloud is on by default.** After this update, agents may ask in new chats, at most once per piece of work, and nothing is sent without your yes. Turn it off in the panel or in the plugin's settings; off means agents never ask. An off you set before the update stays off. A setting that was never stored counts as on.
+- Settings that Orca cannot read or has lost, and a missing or stale agent lease, still count as off, for agents and in the panel.
+- Antigravity normally sees only tool names, not the rule text, so **Antigravity may not ask on its own**. Asking it directly for cloud work is not changed by this release. Codex is not tested for the suggestion.
+- Claude's MCP text is unchanged from 1.3.0, so the 1.3.0 test result applies: six suitable prompts were offered before local work in 18 of 18 runs, and eight unsuitable and three unattended prompts were never offered. Tested with a stand-in host that cannot send, not with the installed plugin.
 
 ## 1.3.0 (2026-12-26)
 

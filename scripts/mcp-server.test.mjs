@@ -584,3 +584,9 @@ test('the same lease, fresh and for this installation, turns the suggestion on f
 function FIRST_SENTENCE() {
   return instructionsFor(true).slice(0, instructionsFor(true).indexOf(INSTRUCTIONS_1_2_0))
 }
+
+test('the MCP server reports the version of the package it ships in', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  const source = readFileSync(new URL('./mcp-server.mjs', import.meta.url), 'utf8')
+  assert.deepEqual(source.match(/serverInfo: \{ name: 'cloud-tasks', version: '([^']+)' \}/).slice(1), [pkg.version])
+})

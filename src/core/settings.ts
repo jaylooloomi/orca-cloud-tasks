@@ -19,7 +19,7 @@ export const DEFAULTS: Values = {
   claudeEnabled: true,
   claudeAutoCheck: true,
   antigravityEnabled: true,
-  suggestCloud: false,
+  suggestCloud: true,
   notifications: true,
   retentionDays: 7
 }
