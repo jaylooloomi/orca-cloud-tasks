@@ -269,12 +269,44 @@
 
 | 編號 | 程度 | 問題 | 修正 | 測試（名稱照原文）或說明 |
 |---|---|---|---|---|
-| N1 | 中 | 手動檢查後 Claude 任務仍是「狀態不明」：保留「仍在執行」或「等待回答」的原因，前者顯示裸的「狀態不明」，後者可被封存 | `7007f2a`，狀態邏輯不變，只改顯示與封存；延伸見下方 `b32a5da` | 「says that a manual check found the Claude task still working, and that it can be archived」；「does not archive a Claude task that a manual check found waiting for the answer, and brings it back from the archive」；「a Claude row that a manual check left unknown says that it is still working, or waits for the answer」；「never archives a task that waits for an answer, and brings an archived one back when a check finds it waiting」 |
+| N1 | 中 | 手動檢查後 Claude 任務仍是「狀態不明」：保留「仍在執行」或「等待回答」的原因，前者顯示裸的「狀態不明」，後者可被封存 | `7007f2a`，狀態邏輯不變，只改顯示與封存；延伸見下方（本提交） | 「says that a manual check found the Claude task still working, and that it can be archived」；「does not archive a Claude task that a manual check found waiting for the answer, and brings it back from the archive」；「a Claude row that a manual check left unknown says that it is still working, or waits for the answer」；「never archives a task that waits for an answer, and brings an archived one back when a check finds it waiting」 |
 | N2 | 低 | 每次 `pump` 在命令鎖下讀取全部列檔，3000 筆約 652 毫秒；前景指令等鎖最多 10 秒 | 不修，已知限制 | 無程式變更。列不會被修剪，數量增加時耗時會增加 |
 | N3 | 低 | 每列原因最多請求三次、相隔至少一分鐘；忙碌鎖持續超過約兩分鐘時，直到列變更或外掛重新載入前，仍顯示裸的「狀態不明」 | 不修，已知限制 | TASK-HISTORY 寫明「每列最多要求三次」，與程式相符 |
 | N5 | nit | `docs/SUGGEST-CLOUD.md` 標題仍寫 1.3.0；CHANGELOG 未列 `stopped_no_answer`、`followup_unsent` | 同一份文件提交 | 標題改為 1.3.0 測試、1.3.1 起預設開啟；CHANGELOG 已列全部原因 |
 
 - 第二輪另列的 N4（第一輪的 L3，只改文字）不變。
 - 未設定過開關的舊使用者，更新後預設為開啟：這是擁有者的決定（見 CHANGELOG），不是缺陷。
-- N1 延伸（修正 `b32a5da`）：自動檢查關閉或用完、問題仍未回答時，顯示「正在等你回答」，不能封存。判斷只看紀錄，不改狀態：結束那一筆之前緊接的是 `claude_question`，且兩筆的文字相同。非問題的讀取（無法讀取的頁面、錯誤、已收到的回答）有自己的文字，不會被當成問題；測試見 `providers.test.ts` 的「a question that is still open when the checks end」。
-- 仍有兩個限制，未改，待擁有者決定是否接受：(a) 問題沒有文字時無法分辨，顯示為「沒有自動檢查」或「無法讀取結果」，仍可封存。(b) 同一輪第二個問題，是在檢查結束那一次才第一次被看到（中間沒有讀取），因文字與前一個不同，同樣顯示為「沒有自動檢查」或「無法讀取結果」，仍可封存。
+- N1 延伸（本提交）：自動檢查關閉或用完、問題仍未回答時，任務保持為「正在等你回答」，不能封存，也不再顯示為「沒有自動檢查」或「無法讀取結果」。做法是讓結束的那一筆保留 `claude_question` 與它的文字（`claude_checks_off` / `claude_checks_over` 不再蓋過問題），在 `src/providers/claude.ts` 的 `notLookedAtAgain` 與最後一次檢查中處理。狀態、已存的紀錄與狀態機不變；先前的 `shownReason`（`b32a5da`）已移除，它靠文字比對，仍有兩個漏洞：沒有文字的問題，以及檢查結束那一次才第一次看到的第二個問題。
+- 通知：問題在 `needs_input` 時已通知一次；檢查結束時，若是同一個問題，不再通知；若是檢查結束那一次才第一次看到的問題，或是不同的第二個問題，仍會通知。
+- 測試期望的改變：`does not need the person for ever when nobody would see the answer, and keeps the question` 與 `does not need the person for ever either when the automatic checks are turned off` 原本期望 `claude_checks_over` / `claude_checks_off`，現在期望 `claude_question`。原因：問題仍是該回答的事，把它標成「沒有自動檢查」是不真實的顯示。通知期望由 `['claude_question', 'claude_checks_over']` 改為 `['claude_question']`，因為同一問題只通知一次。
+- 無法讀取的頁面在問題之後：顯示為「無法讀取結果」，測試 `says that the result was not readable after a question, when the next page cannot be read`。這是真的：外掛無法得知問題是否仍在，因此不宣稱它在等。
+- 第一次看到的問題、第二個問題、沒有文字的問題、檢查關閉、檢查用完、無法讀取的頁面、Agent 列：見 `providers.test.ts` 的「is still waiting for the answer when checks end」、「shows and tells a question that the last automatic check is the first to see」、「shows and tells a second question of the same turn」、「says that the result was not readable after a question」，以及 `agent-command.test.mjs` 的「the reason file of a Claude row gives the code the task ends with」。
+- N1 不再有已知限制。N2、N3 仍是上表所列的已知限制。
+
+## 1.3.1 Windows CI: 「is what the launcher gets」失敗（`c7ca6cb`、`e6c251c`）
+
+結論：失敗來自 Windows 上第一次啟動 PowerShell 的等待。測試的 10 秒等待（`patience`）在並行執行的 `npm run verify` 中接近上限；cleanup hook 的 60 秒逾時是同一次失敗的後果：失敗的測試沒有關閉它的 shell，hook 等待那個 shell 仍佔用的資料夾。同一個 commit（`e6c251c`）在 CI 失敗一次、在探測中通過一次，因此不是某個 commit 的決定性結果。
+
+測量（全部在 Windows CI，`probe` 分支於測完後刪除）：
+
+| 執行 | 內容 | 結果與數字 |
+|---|---|---|
+| CI `51939915248`（`c7ca6cb`） | 原樣 | 失敗：等待 10 秒後 `nothing was started`；`kit.ts` 的 after hook 60 秒逾時 |
+| CI `51941368549`（`e6c251c`） | 原樣 | 失敗，同上 |
+| CI `51938403164`（`487a0b0`）、`51937900441`（`0c1b602`） | 原樣 | 通過 |
+| 探測 1（`e6c251c`，先以 PowerShell 暖身） | 量測 | 第一次啟動 2434 毫秒，之後 131 至 144 毫秒；單獨執行該檔時 769 毫秒 |
+| 探測 2（`e6c251c`，無暖身） | 只加紀錄 | 通過（verify 68.5 秒）。紀錄寫在主控台，通過時不顯示，因此沒有數字 |
+| 探測 3（`e6c251c`，紀錄寫入檔案） | 量測 | 通過，但並行 verify 中等待 `PROFILE in use after 6934 ms` |
+| 探測 4（`e6c251c`，加暖身與「shell 留著不關」的測試） | 量測 | 暖身 `WARM 4175 ms`；暖身後同一測試 `PROFILE in use after 520 ms`。留著的 shell 使 after hook 持續 55 秒未結束（每 5 秒仍有 `ProcessWrap`），最後逾時 |
+
+對各項假設的檢查：
+- 冷啟動：是。第一次啟動慢（閒置 2.4 秒，並行時 4.2 至 6.9 秒），暖身後為 0.5 秒。
+- 同一 commit 兩種結果：是，`e6c251c` 在 CI 失敗、在探測 2 通過，因此原因是時間，不是程式碼。
+- 新測試造成：沒有證據。新增的測試都用假的檢查函式，不啟動任何程序；通過的執行結束後只剩 `conhost`，沒有殘留的 `powershell` 或 `node`。檔案分組與執行順序沒有改變，但我沒有測量它們對時間的影響。
+- 遺留程序：只在失敗路徑出現。測試在 `create()` 中拋錯，沒有呼叫 `closeAll()`，shell 因而繼續執行，並把工作目錄留在 `cts-` 根目錄下；`rm` 無法完成，after hook 逾時。這解釋了第二個症狀。
+- 環境或 PATH：沒有證據指向這些。
+- 負載：並行執行其他測試檔案；探測 3 中的 CPU 抽樣失敗，沒有資料，因此負載只能由等待時間推斷。
+
+修正（只改測試設定，不改 10 秒限制、斷言或 stand-in）：`scripts/orca-terminals.test.mjs` 在 Windows 測試前加入一次不計時的 PowerShell 啟動（`before`）。之後計時的等待測的是實際要測的啟動，在探測中為 0.5 秒。
+
+未修正，已知：失敗路徑仍會留下 shell，之後的清理 hook 會等到 60 秒逾時。這是測試失敗時的次要問題，修正需要改 `kit.ts` 的清理或測試的關閉方式，本次依指示未改。

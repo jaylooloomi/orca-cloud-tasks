@@ -1,9 +1,9 @@
 // The smoke test's way to Orca's terminals, with a stand-in for Orca's CLI.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { before, describe, it } from 'node:test'
 import { ENDED } from '../src/core/screen.ts'
 import { tempDir, until, WINDOWS } from '../src/providers/fixtures/kit.ts'
 import { terminalCommand } from '../src/providers/runs.ts'
@@ -99,6 +99,12 @@ describe('a Claude profile that was named', () => {
     return { run, typed }
   }
   const windows = { skip: !WINDOWS && 'Windows only' }
+  // The first start of Windows PowerShell in a job is cold: measured in CI at 2.4 s on an idle runner and 4.2 s to 6.9 s
+  // beside the other test files, which is most of the 10 s the wait below allows. This start is not timed; the wait
+  // then measures the start that matters, 0.5 s in the same run (docs/reviews.md, 1.3.1 Windows CI).
+  before(() => {
+    spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], { windowsHide: true, timeout: 120_000 })
+  }, windows)
 
   it('is what the launcher gets, whichever one is selected in Orca', windows, async () => {
     const dir = tempDir('profile-')

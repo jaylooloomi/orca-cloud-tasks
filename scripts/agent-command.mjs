@@ -7,7 +7,6 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promptProblem } from '../src/core/prompt.ts'
 import { REASONS } from '../src/core/types.ts'
 import { hasAnswer } from '../src/core/agy-answer.ts'
-import { shownReason } from '../src/core/unknown.ts'
 import { canContinue } from '../src/core/followup.ts'
 import { TaskService } from '../src/core/service.ts'
 import { TaskStore, isTaskRecord } from '../src/core/store.ts'
@@ -303,7 +302,7 @@ export function writeReason(reasons, task) {
     try { unlinkSync(file) } catch { /* Nothing to remove. */ }
     return
   }
-  const code = shownReason(task.evidence ?? [])
+  const code = task.evidence?.at(-1)?.code
   write(file, { version: 2, turns: task.turns, updatedAt: task.updatedAt, ...(REASONS.includes(code) ? { reason: code } : {}) }, 4096)
 }
 

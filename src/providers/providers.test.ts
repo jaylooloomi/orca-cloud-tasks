@@ -32,6 +32,8 @@ const UNANSWERED = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls Bash 
 const LIMITED = page(`[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n  Claude usage limit reached. Your limit will reset at 3pm\n`, `[turn ended ${at}]`)
 const CRASHED = page(`[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n  Claude stopped unexpectedly. Send a message to continue.\n`, `[turn ended ${at}]`)
 const ASKING = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls AskUserQuestion ${at}]\n  {"questions":[{"question":"red or blue?"}]}`)
+const ASKING_NO_TEXT = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls AskUserQuestion ${at}]\n  {}`)
+const ASKING_OTHER = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls AskUserQuestion ${at}]\n  {"questions":[{"question":"blue or green?"}]}`)
 const MINUTE = 60_000
 
 interface Setup {
@@ -819,9 +821,11 @@ describe('claude', () => {
     await goOn(s, id, 1)
     assert.deepEqual([s.task(id).status, s.task(next).queued], ['needs_input', true])
     await goOn(s, id, 40)
-    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_checks_over', 'red or blue?'])
-    assert.equal(s.task(next).queued, false)
-    assert.deepEqual(s.notices.slice(0, 2), ['claude_question', 'claude_checks_over'])
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_question', 'red or blue?'])
+    assert.equal(s.task(next).queued, false, 'the slot is released')
+    assert.equal(s.task(id).checks!.nextAt, undefined, 'no check is planned')
+    // Told once: the question was announced when it began, and it is the same question now.
+    assert.deepEqual(s.notices, ['claude_question'])
   })
 
   it('does not need the person for ever either when the automatic checks are turned off', async () => {
@@ -832,7 +836,7 @@ describe('claude', () => {
     await goOn(s, id, 1)
     s.auto.on = false
     await s.service.tick()
-    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_checks_off', 'red or blue?'])
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_question', 'red or blue?'])
     assert.equal(s.task(id).checks!.nextAt, undefined, 'no next check is shown')
     await s.service.check(id)
     assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_question', 'red or blue?'])
@@ -892,7 +896,7 @@ describe('claude', () => {
       s.auto.on = false
       await s.service.tick()
       const row = rowOf(s.task(id))
-      assert.deepEqual([row.status, last(s.task(id)).code, row.unknownKind], ['unknown', 'claude_checks_off', 'waiting_answer'])
+      assert.deepEqual([row.status, last(s.task(id)).code, row.unknownKind], ['unknown', 'claude_question', 'waiting_answer'])
       assert.equal(unknownOf(row), false)
       assert.equal(history([{ task: row }], [], false, 'all', null, PAGE).unknown.length, 0, 'not in the batch')
       assert.equal(attention(row), true, 'it counts as needing attention')
@@ -904,7 +908,7 @@ describe('claude', () => {
       await s.reach(id, 'running')
       await goOn(s, id, 40)
       const row = rowOf(s.task(id))
-      assert.deepEqual([row.status, last(s.task(id)).code, row.unknownKind], ['unknown', 'claude_checks_over', 'waiting_answer'])
+      assert.deepEqual([row.status, last(s.task(id)).code, row.unknownKind], ['unknown', 'claude_question', 'waiting_answer'])
       assert.equal(unknownOf(row), false)
     })
 
@@ -949,6 +953,51 @@ describe('claude', () => {
       assert.equal(found.unknownKind, 'waiting_answer')
       assert.equal(history([{ task: found }], marks, false, 'all', null, PAGE).visible.length, 1, 'back in the list')
     })
+
+  it('is still waiting for the answer when checks end, and the question has no text', async () => {
+    const s = await setup({ check: scripted(ASKING_NO_TEXT).check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await goOn(s, id, 1)
+    s.auto.on = false
+    await s.service.tick()
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, rowOf(s.task(id)).unknownKind], ['unknown', 'claude_question', 'waiting_answer'])
+    assert.equal(unknownOf(rowOf(s.task(id))), false)
+  })
+
+  it('shows and tells a question that the last automatic check is the first to see', async () => {
+    const { asked, check } = scripted(...[...Array<string>(MAX_CHECKS - 1).fill(WORKING), ASKING])
+    const s = await setup({ check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await goOn(s, id, 40)
+    assert.equal(asked.length, MAX_CHECKS, 'the question is the last check')
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_question', 'red or blue?'])
+    assert.equal(s.task(id).checks!.nextAt, undefined)
+    assert.deepEqual(s.notices, ['claude_question'], 'the person is told')
+  })
+
+  it('shows and tells a second question of the same turn, when the checks end on it', async () => {
+    const { asked, check } = scripted(ASKING, ...Array<string>(MAX_CHECKS - 2).fill(ASKING), ASKING_OTHER)
+    const s = await setup({ check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await goOn(s, id, 40)
+    assert.equal(asked.length, MAX_CHECKS)
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_question', 'blue or green?'])
+    assert.deepEqual(s.notices, ['claude_question', 'claude_question'], 'each question is told once')
+  })
+
+  it('says that the result was not readable after a question, when the next page cannot be read', async () => {
+    const s = await setup({ check: scripted(ASKING, 'broken').check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await goOn(s, id, 1)
+    assert.equal(s.task(id).status, 'needs_input')
+    await goOn(s, id, 1)
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, rowOf(s.task(id)).unknownKind], ['unknown', 'claude_unreadable', 'unreadable'])
+    assert.equal(unknownOf(rowOf(s.task(id))), true, 'it may be archived: nothing says that it waits')
+  })
 
   it('finds a session again that the person continued in the browser', async () => {
     const s = await setup({ check: scripted(FINISHED, WORKING, FINISHED).check })

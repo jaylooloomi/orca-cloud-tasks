@@ -5,7 +5,7 @@ import { offersFollowUp } from './followup'
 import { clip, type Evidence, type ProviderId, type TaskRecord, type TaskStatus } from './types'
 import { scrub } from './private'
 import { stopWay, type StopWay } from './stop'
-import { shownReason, unknownKind, type UnknownKind } from './unknown'
+import { unknownKind, type UnknownKind } from './unknown'
 
 const TITLE_CHARS = 160
 const REASON_CHARS = 200
@@ -81,7 +81,7 @@ export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'panel' | 'shortTitl
 
 /** Explicit allowlist for tasks.list. A new detail field must never reach the panel by default. */
 export function rowOf(t: TaskRecord): TaskRow {
-  const why = t.status === 'unknown' ? unknownKind(shownReason(t.evidence)) : undefined
+  const why = t.status === 'unknown' ? unknownKind(t.evidence.at(-1)?.code) : undefined
   return {
     id: t.id,
     ...(t.panel === true ? { panel: true as const } : {}),
@@ -102,7 +102,6 @@ export function rowOf(t: TaskRecord): TaskRow {
 export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): TaskSummary {
   const environment = t.status === 'pending' && !t.queued ? draftEnvironment : t.environment
   const last = t.evidence.at(-1)
-  const why = last && { ...last, code: shownReason(t.evidence) ?? last.code }
   const stop = stopWay(t)
   return {
     ...rowOf(t),
@@ -110,7 +109,7 @@ export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): 
     workspaceName: t.workspace.name,
     link: t.link,
     cloudId: t.cloudId,
-    reason: why?.detail === undefined ? why : { ...why, detail: clip(why.detail, REASON_CHARS) },
+    reason: last?.detail === undefined ? last : { ...last, detail: clip(last.detail, REASON_CHARS) },
     ...(t.provider === 'codex' && environment ? { environment } : {}),
     checkedAt: t.checks?.lastAt,
     ...(stop ? { stop } : {}),

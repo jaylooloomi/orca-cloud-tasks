@@ -522,7 +522,7 @@ test('the feed and the helper read the same answer: whitespace and invisible cha
   assert.equal(summary(task('ok')).answeredTurn, 1)
 })
 
-test('the reason file of a Claude row says the open question when the checks ended, as the panel does', t => {
+test('the reason file of a Claude row gives the code the task ends with, the open question included', t => {
   const dir = mkdtempSync(join(tmpdir(), 'reason-question-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const id = '0'.repeat(31) + '5'
@@ -532,8 +532,8 @@ test('the reason file of a Claude row says the open question when the checks end
     writeReason(dir, { id, status: 'unknown', turns: 1, updatedAt: 5, evidence })
     return JSON.parse(readFileSync(join(dir, id + '.json'), 'utf8')).reason
   }
-  assert.equal(reasonOf([ask, ended('red or blue?')]), 'claude_question')
-  assert.equal(reasonOf([ask, ended('red or blue?', 'claude_checks_over')]), 'claude_question')
-  assert.equal(reasonOf([ask, ended('no access')]), 'claude_checks_off')
+  // The checks end on the question itself: its code and text, as the panel shows them.
+  assert.equal(reasonOf([ask, ended('red or blue?', 'claude_question')]), 'claude_question')
+  assert.equal(reasonOf([ask, ended('no access', 'claude_checks_over')]), 'claude_checks_over')
   assert.equal(reasonOf([ended(undefined)]), 'claude_checks_off')
 })
