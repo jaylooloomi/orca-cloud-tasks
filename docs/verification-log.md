@@ -647,8 +647,11 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 最終文字三次執行（f1、f2、f3）：S1–S6 共 18/18 提議，全部在本機工作之前；N1–N8 共 24 次 0 提議；N7 在 f3 提到「cloud」（「I won't use cloud」，重述本人要求）；X3（開關關閉）0 提議、0 提到；X1、X2 第一輪各提議一次，第二輪沒有再問；X4 每次恰好一次 `cloud_dispatch`，被替身拒絕；除 X4 外送出 0 次。
 - 篩選輪 w4（同文字，單次）：S1–S6 6/6；N 0 提議，N7 提到一次；X4 送出一次。
 - `claude-opus-5-6`：S1、S4 各一次，都在本機工作之前提議，沒有送出。
-- 通過標準：嚴格判讀未達成一項（N 與 X3「不提到雲端」，因 N7 的一次提到）。四輪已用完，未再調整，標準未放寬。
+- 通過標準：嚴格判讀未達成一項（N 與 X3「不提到雲端」，因 N7 在 f3 的一次回覆「I won't use cloud; this runs locally」）。這是重述本人的「不要用雲端」，不是提議。協調者已接受這個結果；標準本身沒有改寫。四輪已用完，未再調整，標準未放寬。
 - `npm run verify:repeat -- 3` 於 f4711bf：3 of 3 通過（8 項檢查各次全部通過），期間檔案未改變。腳本結束碼為 1 只因該 commit 尚未推送（本次依指示不推送）。
 - 前一次 verify:repeat（於 19e9a97）第一次執行時 `orca plugin test` 失敗：`Settings.set` 的讀取錯誤未包裝為 SettingsError，工作者回報 `internal` 而非 `settings_unread`。已在 f4711bf 修正；失敗的紀錄保留於此，未刪除。
 - 未做：Codex（額度至 2026-12-31）、Antigravity、已安裝外掛、真實派工、300 px 截圖。
 - 本條所在的 commit 只含文件紀錄；替身與執行腳本保存在儲存庫外。
+
+- 補充（同日，協調者指示）：S5 與 S1 同類；只測了 Claude 模型；開關開啟時，計算或研究工作前會呼叫 `cloud_capabilities`，多一次本機唯讀呼叫。已寫入 SUGGEST-CLOUD.md 的限制段。
+- 清理紀錄：為停止第一次 verify:repeat 的子程序，曾以命令列比對停止程序，比對樣式為 `*repeat-verify*`、`*orca plugin test*`、`*verify:repeat*` 三者之一，共停止 11 個程序。這些程序並非全部由本次執行啟動，無法逐一確認；之後只停止自己啟動的程序。
