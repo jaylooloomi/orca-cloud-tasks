@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.2 (unreleased)
+
+- **No change to the MCP text or the tools in this version.** Antigravity's misses for plain-language cloud requests were diagnosed, and no change tried reached the bar, so none is shipped. Every miss was the same: before dispatching, Antigravity listed the folder with `Get-ChildItem`. In headless mode a denied command ends the run with no text, so those runs show as misses. When the same command is allowed, Antigravity sent exactly one task in 18 of 18 asking runs and sent nothing in 18 of 18 not-asking runs. The folder listing still happened first in 6 of the 18 asking runs, against the rule.
+- Tried without gain in headless mode: a shorter rule at the top of the instructions (12 of 18), a sentence saying that "this" means the message itself (1 of 6 on the failing prompts), a clearer tool name (0 of 6), a sentence forbidding a feasibility check (1 of 6), and hiding `cloud_start` from the list (2 of 6). A change that would make the headless run continue after a denied command, or that lets the owner's Antigravity allow read-only listing, is outside this plugin.
+
 ## 1.3.1 (unreleased)
 
 - Archive tasks whose status is unknown. Expanded, **Archive task** works for them, and **Archived** restores them. **Organize → Archive unknown · N** appears only when N > 0 and follows the same confirmation and filter rules as **Archive finished**. Running, starting, queued, waiting, draft and undelivered tasks cannot be archived. Archiving only moves rows: it never stops, deletes, checks or sends anything.

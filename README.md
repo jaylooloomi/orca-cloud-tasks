@@ -273,6 +273,8 @@ Agent text, replies, pending deliveries, private MCP request keys and run data l
 
 **Version 1.3.0**, Suggest cloud: real local Claude chats with their usual tools, connected to a stand-in host that cannot send. Six suitable prompts, three runs each: Claude asked first in 18 of 18 runs. Eight unsuitable prompts and three unattended ones, three runs each: it never asked. It sent only after an explicit yes, and the stand-in refused that send. Not tested: Codex, Antigravity, and the same chats with the installed plugin. No cloud task was sent for this version.
 
+**Version 1.3.2** (no change to the plugin's text): diagnosed the Antigravity misses. In headless mode a denied folder listing ends the run. With that command allowed, Antigravity asked-for-cloud prompts sent exactly one task in 18 of 18 runs, and not-asked prompts sent none in 18 of 18. Headless: still 13 of 18; five wording variants and one tool rename did not raise it. Limits: stand-in host, and the installed plugin and the owner's Antigravity settings were not changed.
+
 **Version 1.3.1**, Suggest cloud removed: asking in plain words was measured with a stand-in host that cannot send, real local Claude, Codex and Antigravity, usual tools on, three runs per prompt. Asking: Claude 18 of 18, Codex 18 of 18, Antigravity 13 of 18 (the bar was 17, 17 and 16). Not asking: no dispatch and no offer in any of the three. Not tested: the installed plugin, and other models.
 
 **Version 1.1.0**, on Windows with Orca 1.4.322:

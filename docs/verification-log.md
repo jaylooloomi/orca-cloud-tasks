@@ -703,3 +703,18 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 限制：替身主機而非安裝版外掛；伺服器名稱用 Orca 的格式但雜湊輸入不同；Codex 需要 `default_tools_approval_mode = "approve"` 才能在非互動模式呼叫 MCP 工具（只設在測試的伺服器），實際安裝版的核准行為未測；未測其他模型。
 - 結果：Claude 與 Codex 達標；Antigravity 未達標（13/18，標準為 16/18）。依約定不再調整。
 - 驗證：`npm test` 767/767；`tsc -p tsconfig.core.json` 通過；`npm run verify -- 300` 8/8 PASS（含 `orca plugin test`）。開發中曾因 `worker.test.ts` 的一個新測試未停止前一個 worker，使 `orca plugin test` 無法結束；已修正並重跑，不是以延長時限掩蓋。
+
+### 2026-12-26　1.3.2 Antigravity 一般語句請求的失敗診斷（替身主機，未發送，未改外掛文字）
+
+- 失敗型態：三輪中 13/18 的派工，五次未派工的每一次，Antigravity 的第一個非讀取動作都是 `run_command`（`Get-ChildItem`，有時也列出 MCP 快取資料夾）。它先讀 `instructions.md` 與工具說明檔（5 至 10 個），沒有差異：成功與失敗的讀取數與檔案相近。失敗前的規劃文字為「運算量大，需要分散到雲端」或「先確認本機是否可行（Python、速度）」，即先做本機可行性判斷。
+- 無人值守模式的拒絕：`agy: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied`，執行即結束、無文字。
+- 測量 (b)：允許 `command(*)`（工作資料夾為空），要求派工 6 題 ×3：派工 18/18，每次恰好一筆、正確服務；其中 6 次先列資料夾才派工。不要求派工 6 題 ×3：0 派工、0 提議（一次有「是否要先用基準情境示範」，屬本機提議，不計）。
+- 測試的改動（都只改替身主機或文字，失敗即還原）：
+  - 規則放在說明最前、縮短（749 字元）：要求派工 12/18（與基準 13/18 無差異，且 A5 增加一次失敗）。
+  - 「這個」與 "this" 指訊息本身，不指資料夾：A3、A5 共 6 次中 1 次通過。
+  - 工具名 `send_task_to_cloud_agent`（舊名仍可呼叫）：A3、A5 共 6 次 0 次通過。
+  - 禁止做可行性檢查：A3、A5 共 6 次中 1 次通過。
+  - 替身主機隱藏 `cloud_start`（診斷用）：A3、A5 共 6 次中 2 次通過。
+- 未測試：requestId（無失敗的執行呼叫指令產生它；成功的執行都由模型直接產生），`cloud_capabilities` 步數（失敗與成功都先呼叫或讀取它）。
+- 結論：外掛文字與工具名無法在無人值守模式下讓它不先列資料夾。需要的改變在 Antigravity：被拒絕的命令應回傳給模型，讓執行繼續；或由擁有者的設定允許唯讀列出。未改動擁有者的 Antigravity 設定。
+- 限制：替身主機；樣本數小（每個變體 3 次）；安裝版外掛未測。保留的 1.3.2 保留 1.3.1 的外掛文字，不發新版程式。
