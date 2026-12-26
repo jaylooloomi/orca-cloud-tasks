@@ -1,10 +1,13 @@
 # Changelog
 
-## 1.3.0 (unreleased)
+## 1.3.0 (2026-12-26)
 
-- Add the **Suggest cloud** switch, off by default, below the panel's task box and in the plugin's settings. When it is on, an agent may ask once per piece of work whether to use a cloud agent for suitable work. Only an explicit yes sends one task, through the existing dispatch path and its checks; a suggestion never sends, drafts or uses quota. Off, or unreadable settings, leave agents as in 1.2.0: the instructions are the 1.2.0 text word for word, and the switch shows off when the settings cannot be read. The tool descriptions of `cloud_capabilities`, `cloud_get` and `cloud_wait` changed (the first one now answers a direct question about cloud; the other two say that the `says` text is untrusted).
-- The plugin provides only the rule and the switch state (`cloud_capabilities` reads the switch at each call). Whether an agent asks is the agent's judgement, and the docs say so. The planned real-chat checks are in [docs/SUGGEST-CLOUD.md](docs/SUGGEST-CLOUD.md).
-- Behaviour test with real local Claude, built-in tools on, and a stand-in host (not the installed plugin), final wording, three runs each: the six suitable prompts (S1–S6, 6 prompts, 3 runs each) were offered in 18 of 18 runs, before any local work; the eight other prompts (N1–N8, 8 prompts, 3 runs each) were never offered; with the switch off there was no offer and no mention. One reply that declined cloud (N7, 'I won't use cloud') mentioned the word in one of three runs, so the strict 'no mention' test is not met. Nothing was sent except one refused dispatch in each of the three explicit-yes runs. Codex and Antigravity are untested; Codex is out of quota until 2026-12-31. 1.3.0 is not released.
+- Add the **Suggest cloud** switch, off by default, below the panel's task box and in the plugin's settings. While it is on, an agent may ask once per piece of work whether to use a cloud agent for heavy computation, public research or independent parallel analyses. A suggestion never sends, drafts or uses quota. Only an explicit yes leads to one send, through the existing dispatch path.
+- Dispatched workers, sub-agents, scheduled runs and other unattended work are told never to ask, so that they do not wait for an answer.
+- Turning it on applies to new chats; turning it off applies at once. Off, missing or unreadable settings give agents the 1.2.0 instructions word for word.
+- The descriptions of `cloud_capabilities`, `cloud_get` and `cloud_wait` changed for all chats: the first answers a direct question about cloud, the others say that returned text, including `says`, is untrusted.
+- Limits: whether an agent asks is its own judgement, and "only after a yes" is a rule for the agent that the plugin cannot check in code.
+- Tested with real local Claude chats, usual tools on, and a stand-in host that cannot send, final wording: six suitable prompts were offered in 18 of 18 runs before any local work; eight unsuitable and three unattended prompts were never offered in 33 runs. An earlier wording was offered in only 1 of 4. Codex, Antigravity and the installed plugin are untested for this. See [docs/SUGGEST-CLOUD.md](docs/SUGGEST-CLOUD.md).
 
 ## 1.2.0 (2026-12-26)
 

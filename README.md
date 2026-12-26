@@ -166,9 +166,9 @@ The optional skill requires separate installation and uses the same authorizatio
 
 ### Suggest cloud (optional)
 
-Off by default. Only you turn it on, with the **Suggest cloud** switch in the panel (also in the plugin's settings). When it is on, an agent may ask once per piece of work whether to use a cloud agent, for heavy computation or simulation, research or comparison of public information, or independent analyses that can run in parallel and make sense as text alone. It never suggests for quick tasks, work that needs local files or a sign-in, private data or secrets, or when you said not to use cloud. A suggestion sends nothing, drafts nothing and uses no quota. Only your explicit yes sends one task, through the normal dispatch path. A no, or no answer, means local work and no second question.
+Off by default. Only you turn it on, with the **Suggest cloud** switch in the panel (also in the plugin's settings). When it is on, an agent may ask once per piece of work whether to use a cloud agent, for heavy computation or simulation, research or comparison of public information, or independent analyses that can run in parallel and make sense as text alone. It is told not to suggest for a single short question, work that needs local files or a sign-in, private data or secrets, or when you said not to use cloud. A suggestion sends nothing, drafts nothing and uses no quota. Only your explicit yes sends one task, through the normal dispatch path. A no, or no answer, means local work and no second question. Dispatched workers, sub-agents and scheduled runs are told not to ask, so that they do not wait for you. Turning it on applies to new chats; turning it off applies at once.
 
-**Limits.** The plugin provides only the rule and the switch state. Whether an agent asks, and whether it judges the work suitable, is the agent's decision, and it can be wrong. `cloud_capabilities` reads the switch at each call; a missing or unreadable setting counts as off, and then the answer has no suggestion text. One short sentence about this is loaded into every chat's MCP instructions. Details and the planned real-chat checks are in [docs/SUGGEST-CLOUD.md](docs/SUGGEST-CLOUD.md).
+**Limits.** The plugin provides only the rule and the switch state. Whether an agent asks, and whether it judges the work suitable, is the agent's decision, and it can be wrong. `cloud_capabilities` reads the switch at each call; a missing or unreadable setting counts as off, and then the answer has no suggestion text. While it is on, one short paragraph is added to the MCP instructions of new chats; while it is off, nothing is added. Your yes is a rule for the agent: the plugin cannot check in code that you said it. Details and test results are in [docs/SUGGEST-CLOUD.md](docs/SUGGEST-CLOUD.md).
 
 <details>
 <summary>Draft command and local storage</summary>
@@ -264,7 +264,7 @@ Agent text, replies, pending deliveries, private MCP request keys and run data l
 
 ## What has been tested
 
-**Version 1.3.0** (offline only so far): unit and integration tests for the switch, the lease, the capabilities answer and the panel toggle. Agent behaviour with real chats is not tested yet, and no cloud task was sent for this version.
+**Version 1.3.0**, Suggest cloud: real local Claude chats with their usual tools, connected to a stand-in host that cannot send. Six suitable prompts, three runs each: Claude asked first in 18 of 18 runs. Eight unsuitable prompts and three unattended ones, three runs each: it never asked. It sent only after an explicit yes, and the stand-in refused that send. Not tested: Codex, Antigravity, and the same chats with the installed plugin. No cloud task was sent for this version.
 
 **Version 1.1.0**, on Windows with Orca 1.4.322:
 

@@ -668,3 +668,10 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 測試新增：`tasks.setSuggest` 在租約無法寫入時回報失敗，設定已存下（worker.test.ts）。這個測試先前因為 CLI 圍欄不是家目錄而沒有實際執行，已修正為在測試中把圍欄設為家目錄（不啟動任何 CLI）。
 - 程序清理的說明：為停止第一次 verify:repeat，我以命令列比對停止了 11 個程序，比對樣式是 `*repeat-verify*`、`*orca plugin test*`、`*verify:repeat*`（PowerShell 的 `Get-CimInstance Win32_Process` 過濾後 `Stop-Process -Force`）。那些程序的明細未留存，無法確認是否都屬於本次執行。之後只停止自己啟動、並以程序 ID 記錄的程序。
 - 最終驗證：pushed commit adc07c4 的 CI 三個系統（windows-latest、macos-26-intel、ubuntu-latest）全部成功（macOS 逾時 120 秒僅作記錄）。`npm run verify:repeat -- 3 300` 於 adc07c4：3 of 3 通過（8 項檢查各次全部通過），期間檔案未改變，exit 0。本條紀錄是之後唯一的文件提交。
+
+### 2026-12-26　1.3.0 發布前
+
+- 獨立審查第三次看過 `f4711bf..434934e`：沒有未解決的高、中風險問題，`orca plugin test` 809 項通過。指出的過時數字已在本提交更正。
+- 本提交相對 `434934e` 只改文件。發布提交的三次 L1 與三平台 CI 結果寫在 GitHub 發布說明，因為寫進這裡會再產生新的提交。
+- L3：主動推薦開關的畫面截圖尚未取得，寬 300 px 也未目視。擁有者決定先發布，之後補拍。
+- 未測：Orca 實機寫入這個開關、安裝版外掛中的真實對話、Codex、Antigravity。

@@ -26,7 +26,7 @@ Agent 如何取得規則（實際路徑）：
 
 > Before any computation or simulation, research or comparison of public information, or parallel analyses, and before any other tool call or judging whether it is small, call cloud_capabilities (ToolSearch loading is part of it). If suggest is true: in unattended work (a dispatched worker, sub-agent, scheduled or automated run, or no person answering) never ask, and do the work locally; otherwise ask the owner once and wait, then follow its suggestRule. Owner and project instructions come first.
 
-其後接 1.2.0 的指示全文（587 個字元）。
+其後接 1.2.0 的指示全文（586 個字元）。
 
 規則全文（`scripts/capabilities.mjs`，222 個英文字，只在開關開啟、且有服務可以指名時，經 `cloud_capabilities` 回傳）：
 
@@ -44,7 +44,7 @@ Claude Code 2.1.357 在開啟內建工具的印出模式中，把 MCP 工具列�
 
 ### 實測：指示的長度
 
-探測方式：把 `instructions` 墊到指定長度，最後放一個標記，問 Claude 是否看得到。結果：1,500 與 4,000 字元時看得到；9,000 字元時回答 NO（每個長度只測一次）。本版約 700 字元，遠低於此。
+探測方式：把 `instructions` 墊到指定長度，最後放一個標記，問 Claude 是否看得到。結果：1,500 與 4,000 字元時看得到；9,000 字元時回答 NO（每個長度只測一次）。本版開關開啟時約 1,086 字元，低於看得到的長度。
 
 ## 限制（誠實說明）
 
@@ -52,7 +52,7 @@ Claude Code 2.1.357 在開啟內建工具的印出模式中，把 MCP 工具列�
 - 只測了 Claude 模型：`claude-sonnet-5-6`（全部題目）與 `claude-opus-5-6`（S1、S4 各一次）。Codex、Antigravity 與其他模型未測。
 - 開關開啟時，Agent 在計算或研究工作前會先呼叫 `cloud_capabilities`，這會增加一次本機唯讀呼叫。這是實測中可見的成本，沒有雲端額度。
 
-- 常駐於每個對話的文字是一段（開關為開時約 61 個英文字加上 1.2.0 指示），規則全文只在開關開啟時、經 `cloud_capabilities` 回傳。
+- 常駐於每個對話的文字是一段（開關為開時約 77 個英文字加上 1.2.0 指示；關閉時只有 1.2.0 指示），規則全文只在開關開啟時、經 `cloud_capabilities` 回傳。
 - Agent 可能漏問或過度詢問，這需要實測，程式碼無法保證。
 - 「只靠文字」的判斷、摘要是否忠於送出內容，都由 Agent 負責。外掛只能保證真正送出的一筆是經本人明確同意、且通過既有派工檢查的。
 - 1.3.0 的 `cloud_dispatch` 既有說明仍是「使用者明確要求」才能派工。本人的「好」即是該明確要求。這一點由 Agent 遵守，外掛的程式碼無法分辨「建議後的好」與「直接要求」。（審查第 8 項，已接受的限制。）
