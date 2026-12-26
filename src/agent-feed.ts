@@ -51,14 +51,18 @@ function parse(name: string, source: string, now: number): TaskRow | undefined {
     shortTitle: SERVICE_NAMES[provider] + ' #' + id.slice(0, 8) }
 }
 
-/** The reason of an unknown row lives in its own file: a 1.3.0 reader rejects any extra field of a row. */
-function reasonOf(path: string): { reason?: ReasonCode; missing: boolean } {
+/** Folder of the reasons, next to rows/. A 1.3.0 reader rejects any extra field of a row, and stops after 512 rows. */
+const REASONS_DIR = 'reasons'
+
+/** A reason counts only for the turn and the update of the row it was written with; otherwise it is stale. */
+function reasonOf(path: string, turns: number, updatedAt: number): { reason?: ReasonCode; current: boolean } {
   try {
     const why = JSON.parse(read(path, 4096))
-    const reason = why?.version === 1 && REASONS.includes(why.reason) ? why.reason as ReasonCode : undefined
-    return { reason, missing: false }
+    const current = why?.version === 2 && why.turns === turns && why.updatedAt === updatedAt
+    const reason = current && REASONS.includes(why.reason) ? why.reason as ReasonCode : undefined
+    return { reason, current }
   } catch {
-    return { missing: true }
+    return { current: false }
   }
 }
 
@@ -68,8 +72,9 @@ export class AgentFeed {
   private readonly lease: string
   private written?: string
   private pumping = false
-  /** An unknown row has no reason file yet (written by 1.3.0 or older): the helper refreshes it. */
-  private missingReason = false
+  /** Unknown rows whose reason is missing or stale. Each is asked of the helper once per plugin run. */
+  private missingReason: string[] = []
+  private asked = new Set<string>()
 
   constructor(home: string) {
     this.base = join(home, '.orca-cloud-tasks')
@@ -177,7 +182,12 @@ export class AgentFeed {
   rows(now = Date.now(), installed = false): TaskRow[] {
     const pending = this.deliveries(now, installed)
     const list = this.recent(now)
-    if (installed && this.missingReason && !this.pumping && this.written) this.pulse()
+    const fresh = this.missingReason.filter(id => !this.asked.has(id))
+    if (installed && fresh.length && !this.pumping && this.written) {
+      if (this.asked.size > 4096) this.asked.clear()
+      for (const id of fresh) this.asked.add(id)
+      this.pulse()
+    }
     const byId = new Map(list.map(r => [r.id, r]))
     for (const row of pending) {
       const current = byId.get(row.id)
@@ -192,7 +202,9 @@ export class AgentFeed {
     const path = join(this.root, 'rows')
     if (!directory(this.base, false) || !directory(this.root, false) || !directory(path, false)) return []
     const rows: TaskRow[] = []
-    this.missingReason = false
+    this.missingReason = []
+    const reasons = join(this.root, REASONS_DIR)
+    const hasReasons = directory(reasons, false)
     const dir = opendirSync(path)
     try {
       for (let i = 0; i < 512; i++) {
@@ -202,11 +214,11 @@ export class AgentFeed {
         try {
           const row = parse(item.name, read(join(path, item.name)), now)
           if (row && row.status === 'unknown') {
-            const { reason, missing } = reasonOf(join(path, item.name.replace(/\.json$/, '.why')))
-            if (missing) this.missingReason = true
-            const why = unknownKind(reason)
+            const found = hasReasons ? reasonOf(join(reasons, item.name), row.turns, row.updatedAt) : { current: false }
+            if (!found.current) this.missingReason.push(row.id)
+            const why = unknownKind(found.reason)
             // Antigravity stopped with its answer read: the same test as core/agy-answer.ts, from fields the row has.
-            const stoppedAnswer = row.provider === 'antigravity' && reason === 'agy_stopped' && row.answeredTurn === row.turns
+            const stoppedAnswer = row.provider === 'antigravity' && found.reason === 'agy_stopped' && row.answeredTurn === row.turns
             rows.push({ ...row, ...(why ? { unknownKind: why } : {}), ...(stoppedAnswer ? { stoppedAnswer: true as const } : {}) })
           } else if (row) rows.push(row)
         } catch { /* One invalid or disappearing row must not hide its neighbours. */ }

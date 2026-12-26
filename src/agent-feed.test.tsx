@@ -173,21 +173,23 @@ test('only bounded, fresh, neutral rows survive malformed files and hard links',
   assert.equal(feed.rows(now)[0].updatedAt, now + 119)
 })
 
-test('an unknown row gets its reason from its own file, and an old row without one is marked for a refresh', () => {
+test('an unknown row gets its reason from reasons/, only for its own turn and update', () => {
   const home = tempDir('feed-reason-')
   const dir = join(home, '.orca-cloud-tasks', 'agent-v1', 'rows')
+  const reasons = join(home, '.orca-cloud-tasks', 'agent-v1', 'reasons')
   mkdirSync(dir, { recursive: true, mode: 0o700 })
+  mkdirSync(reasons, { recursive: true, mode: 0o700 })
   const now = Date.now()
   const id = (n: number) => n.toString(16).padStart(32, '0')
   const row = (n: number, patch: object) => writeFileSync(join(dir, id(n) + '.json'), JSON.stringify({ version: 1, id: id(n),
     provider: 'antigravity', createdAt: now - 1000, updatedAt: now, status: 'unknown', queued: false, turns: 1, answeredTurn: 1, ...patch }))
   // Stopped with its answer read: the reason file says so, and nothing but the code is in it.
   row(1, {})
-  writeFileSync(join(dir, id(1) + '.why'), JSON.stringify({ version: 1, reason: 'agy_stopped' }))
+  writeFileSync(join(reasons, id(1) + '.json'), JSON.stringify({ version: 2, turns: 1, updatedAt: now, reason: 'agy_stopped' }))
   // A reason the feed does not list is dropped, not shown.
   row(2, { answeredTurn: undefined })
-  writeFileSync(join(dir, id(2) + '.why'), JSON.stringify({ version: 1, reason: 'a private sentence' }))
-  // Written by 1.3.0: no reason file at all.
+  writeFileSync(join(reasons, id(2) + '.json'), JSON.stringify({ version: 2, turns: 1, updatedAt: now, reason: 'a private sentence' }))
+  // Written by 1.3.0: no reason file at all, and a file in the old place is never read.
   row(3, { answeredTurn: undefined })
   const feed = new AgentFeed(home)
   const shown = Object.fromEntries(feed.rows(now).map(t => [t.id.slice(-1), t]))

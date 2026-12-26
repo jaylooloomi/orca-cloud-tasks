@@ -35,6 +35,8 @@ const WHY: Record<UnknownKind, Both> = {
   unreadable: ['Result not readable', '無法讀取結果'],
   unsent: ['Not sure it was sent', '不確定是否已送出'],
   restart: ['Restarted before sending', '重新啟動前尚未送出'],
+  error: ['Stopped with an error', '發生錯誤停止'],
+  unchecked: ['Not checked automatically', '沒有自動檢查'],
   other: STATUS.unknown
 }
 
@@ -45,6 +47,8 @@ const NEXT: Record<UnknownKind, Both | undefined> = {
   unreadable: ['Check the service page. The plugin could not read the result.', '請到服務網頁確認結果，外掛無法讀取。'],
   unsent: ['Check the service page first. Do not send it again.', '請先到服務網頁確認，不要重新送出。'],
   restart: ['Nothing was handed to the service. Whether to send it again is your choice.', '沒有交給服務。是否重新送出由你決定。'],
+  error: ['Check its terminal or session. It stopped with an error, and the plugin cannot tell whether the work was done.', '請查看它的終端機或對話。它因錯誤停止，外掛無法判斷工作是否已完成。'],
+  unchecked: ['Automatic checks are off, so the plugin will not look again. Check the session yourself.', '自動檢查已關閉，外掛不會再查看。請自行到工作階段確認。'],
   other: undefined
 }
 

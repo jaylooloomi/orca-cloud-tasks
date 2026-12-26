@@ -17,6 +17,12 @@ it('keeps the cases apart: unsent, restarted before sending, closed, silent and 
   assert.equal(unknownKind('agy_silent'), 'silent')
   assert.equal(unknownKind('claude_unreadable'), 'unreadable')
   assert.equal(unknownKind('files_deleted'), 'unreadable')
+  assert.equal(unknownKind('agy_error'), 'error')
+  assert.equal(unknownKind('claude_turn_error'), 'error')
+  assert.equal(unknownKind('cli_no_session'), 'unsent')
+  assert.equal(unknownKind('codex_other_task'), 'unreadable')
+  assert.equal(unknownKind('claude_check_slow'), 'unreadable')
+  assert.equal(unknownKind('claude_checks_off'), 'unchecked')
 })
 
 it('has a label and, except for the plain Unknown, a next step in both languages', () => {
