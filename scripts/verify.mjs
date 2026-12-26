@@ -89,6 +89,7 @@ const typings = hasOrca ? await run(orca('types')) : undefined
 const checks = [
   ['types: core and providers', () => node(TSC, '-p', 'tsconfig.core.json')],
   ['tests: core and providers', () => runTests([process.execPath, ...test])],
+  ['names: scripts and skill', () => node(join(ROOT, 'scripts', 'check-names.mjs'))],
   ['nothing private', () => list(scanRepository(ROOT))],
   ['permissions', () => list(checkPermissions(ROOT))],
   ['types: everything', async () => (typings.problem === undefined ? node(TSC, '-p', 'tsconfig.json', '--noEmit') : typings), 'orca'],

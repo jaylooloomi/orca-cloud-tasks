@@ -228,6 +228,8 @@ function sharedResult(root, home, id, route, slot) {
 const limit = 6 * 1024 * 1024
 const indexLimit = 256 * 1024
 const retryDelay = n => Math.min(6 * 3600000, 60000 * 2 ** Math.min(n, 9))
+// Least time between two wake notices of the helper, across all chats.
+const WAKE_SPACING = 15 * 60000
 
 // Every result and its delivery record share one durable rename. The public
 // projection is only a wake hint. A crash between writes is repaired on startup.
@@ -384,7 +386,8 @@ function capture(db, task, now) {
   route.snapshot = signature
   db.inbox ??= {}
   const id = random()
-  db.inbox[id] = { id, taskId, turn, provider, status, createdAt, updatedAt, reply, reason,
+  // storedAt is when this computer first kept the result. A notice is for a result stored here within a day.
+  db.inbox[id] = { id, taskId, turn, provider, status, createdAt, updatedAt, reply, reason, storedAt: now,
     owner: route.owner, tool: route.tool, receipt: random(), notifyAt: now + 90000 }
 }
 
@@ -730,6 +733,16 @@ export async function pump(options) {
   try {
     const db = read(path, limit)
     repair(root, db, now)
+    // A notice is due only for a result stored here within the last day, and a reminder only up to a day late.
+    // Older results, and rows from older versions with no stored time, stay in the inbox and get no notice.
+    let quieted = false
+    for (const r of Object.values(db.inbox ?? {})) {
+      if (!(r.notifyAt > 0)) continue
+      const fresh = r.storedAt > 0 && now - r.storedAt <= 86400000
+      const late = r.accepted > 0 && now - r.notifyAt > 86400000
+      if (!fresh || late) { r.notifyAt = null; quieted = true }
+    }
+    if (quieted) persist(root, db)
     const due = [
       ...Object.entries(db.routes ?? {}).map(([id, d]) => ({ id, d, at: d.pollAt, poll: true })),
       ...Object.entries(db.inbox ?? {}).map(([id, d]) => ({ id, d, at: d.notifyAt, poll: false }))
@@ -738,11 +751,27 @@ export async function pump(options) {
     const { id, d, poll } = due
     const tool = d.tool ? { installHash: options.installHash } : undefined
     if (poll) {
+      // The same rule as capture(): an unknown task that has not moved for a day is not checked by itself any more.
+      // A check is still possible by hand, and the row is kept as it is.
+      const task = db.kv?.['task.' + id]
+      if (task?.status === 'unknown' && now - task.updatedAt >= 86400000) {
+        delete d.pollAt
+        persist(root, db)
+        return
+      }
       d.pollAt = now + retryDelay(d.failures ?? 0)
       d.failures = (d.failures ?? 0) + 1
       persist(root, db)
+      // Retried after backoff using the durable route. The kind is kept only for the plugin's log.
       await step('wait', { id }, { ...options, tool, session: address(root, d.owner), awakeSince: Date.now(), background: true }, root)
-        .catch(() => { /* Retry after backoff using the durable route. */ })
+        .catch(err => { throw err instanceof Refusal ? err : new Refusal('poll_failed') })
+      return
+    }
+    // One notice at a time for everything that is due. After a notice the rest wait for the spacing, so a backlog
+    // from days of old results cannot wake many chats in a row. Nothing is dropped: each entry keeps its notice.
+    if (db.lastWake !== undefined && now - db.lastWake < WAKE_SPACING) {
+      for (const r of Object.values(db.inbox ?? {})) if (r.notifyAt > 0 && r.notifyAt <= now) r.notifyAt = db.lastWake + WAKE_SPACING
+      persist(root, db)
       return
     }
     const batch = Object.values(db.inbox).filter(r => r.owner === d.owner &&
@@ -766,8 +795,12 @@ export async function pump(options) {
         // One reminder at most. Never confuse queue acceptance with a read.
         r.notifyAt = r.accepted < 2 ? now + 3600000 : null
       }
+      db.lastWake = now
       persist(root, db)
-    } catch { /* The immutable answer remains available even if notification fails. */ }
+    } catch (err) {
+      // The immutable answer remains available. The notice is retried after backoff, and the kind is logged once.
+      throw err instanceof Refusal ? err : new Refusal('wake_failed')
+    }
   } finally { release() }
 }
 

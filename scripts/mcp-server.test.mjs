@@ -152,7 +152,10 @@ function fixture(t) {
     if (err instanceof Refusal) return { error: err.message }
     throw err
   }))
-  env.pulse = (delta = 0) => pump({ home, run, providers: { codex }, installHash: sha, now: Date.now() + delta })
+  // A refusal is what the helper reports to the plugin's log (its kind), and the test looks at the record after it.
+  env.pulse = async (delta = 0) => {
+    try { await pump({ home, run, providers: { codex }, installHash: sha, now: Date.now() + delta }) } catch (err) { if (!(err instanceof Refusal)) throw err }
+  }
   return env
 }
 
