@@ -1,4 +1,4 @@
-import { atom, Badge, Box, Button, Code, env, Heading, Image, List, ListItem, plugin, read, Separator, set, shell, Skeleton, Stack, Text, Textarea, Toolbar, type PanelContext } from 'orca'
+import { atom, Badge, Box, Button, Code, env, Heading, Image, List, ListItem, plugin, read, Separator, set, shell, Skeleton, Stack, Switch, Text, Textarea, Toolbar, type PanelContext } from 'orca'
 import { explainFollowUp, explainState } from './core/explain'
 import { MAX_PROMPT_CHARS, PROVIDERS, type ProviderId } from './core/types'
 import { displayName, type TaskDetail, type TaskRow } from './core/view'
@@ -199,6 +199,20 @@ function servicePicker(lang: Lang, provider: ProviderId | null) {
   )
 }
 
+/** Below the composer, so the task box keeps its place. The switch is the owner's only way to turn suggestions on. */
+function suggestRow(lang: Lang) {
+  const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
+  const on = read(suggestOn)
+  return (
+    <Stack gap="xs">
+      <Switch label={t('suggestSwitch')} checked={on} disabled={read(busy) || !read(enabled)} onChange={checked => {
+        if (checked !== read(suggestOn)) void act(lang, async () => error(lang, await plugin.request('tasks.setSuggest', { on: checked })))
+      }} />
+      {on ? <Text muted size="xs">{t('suggestHint')}</Text> : null}
+    </Stack>
+  )
+}
+
 function compose(lang: Lang) {
   const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
   const settings = read(enabled)
@@ -237,20 +251,12 @@ function compose(lang: Lang) {
     set(requestKey, '')
     return t('submitted')
   })
-  const on = read(suggestOn)
   return (
     <Stack gap="sm">
       <Box direction="row" align="center" justify="between" wrap gap="xs">
         <Heading level={2}>{t('title')}</Heading>
         {target ? <Text muted size="xs">Codex #{target.id.slice(0, 8)}</Text>
           : !provider ? <Text muted size="xs">{t('pick')}</Text> : null}
-      </Box>
-      <Box direction="row" align="center" wrap gap="xs">
-        <Button size="xs" variant={on ? 'solid' : 'outline'} disabled={locked || !settings} onPress={() => act(lang, async () =>
-          error(lang, await plugin.request('tasks.setSuggest', { on: !read(suggestOn) })))}>
-          {t('suggestSwitch') + '：' + (on ? t('suggestOn') : t('suggestOff'))}
-        </Button>
-        {on ? <Text muted size="xs">{t('suggestHint')}</Text> : null}
       </Box>
       {stale ? (
         <Box direction="row" align="center" wrap gap="xs">
@@ -498,6 +504,7 @@ export default function Panel() {
   return (
     <Stack gap="sm">
       {compose(lang)}
+      {suggestRow(lang)}
       {error ? <Text tone="warning">{ui(lang, 'failedList')}{list?.length ? ' · ' + ui(lang, 'stale') : ''}</Text> : null}
       {error || (list && !read(enabled)) ? <Button size="sm" onPress={refresh}>{ui(lang, 'refresh')}</Button> : null}
       {!error && !list ? <Skeleton lines={2} label={ui(lang, 'loading')} /> : null}

@@ -50,7 +50,11 @@ test('manifest starts the pinned server from an unrelated cwd, missing session c
   assert.deepEqual(responses.map(r => r.id), [1, 2, 3])
   assert.equal(responses[0].result.protocolVersion, '2025-06-18')
   assert.match(responses[0].result.instructions, /cloud_dispatch/)
-  assert.match(responses[0].result.instructions, /cloud_capabilities has suggest true/)
+  assert.match(responses[0].result.instructions, /call cloud_capabilities silently; if it returns suggest true/)
+  assert.match(responses[0].result.instructions, /Without suggest, do not mention cloud at all/)
+  // The suggestion sentence stays short: it is loaded into every chat.
+  const sentence = responses[0].result.instructions.match(/For heavy computation[^.]*\.[^.]*\./)[0]
+  assert.ok(sentence.split(/\s+/).length <= 45, sentence)
   assert.doesNotMatch(responses[0].result.instructions, /never submit it/)
   assert.deepEqual(responses[1].result.tools, tools)
   assert.equal(tools.length, 11)

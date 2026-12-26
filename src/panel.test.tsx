@@ -587,7 +587,7 @@ test('Claude and Codex never get a stop request from the plugin: Claude names it
   assert.deepEqual(stops, [])
 })
 
-test('the suggestion switch shows its state, one press asks the worker to change it, and it is disabled while settings are unread', async () => {
+test('the suggestion switch shows its state, one toggle asks the worker to change it, and it is disabled while settings are unread', async () => {
   let on = false
   let readable = true
   const requests: unknown[] = []
@@ -597,16 +597,16 @@ test('the suggestion switch shows its state, one press asks the worker to change
   } })
   panel = await mount(panelModule, { host, locale: 'zh-TW' })
   const v = panel
-  const switchNamed = (text: string) => ({ type: 'Button', text })
-  assert.ok(v.find(switchNamed('主動推薦：關')) && !v.find(switchNamed('主動推薦：開')))
-  assert.ok(!v.find({ type: 'Text', text: /^代理可能先詢問/ }))
-  await v.press(switchNamed('主動推薦：關'))
+  const sw = { type: 'Switch', label: '主動推薦' }
+  assert.equal(v.find(sw)?.props.checked, false)
+  assert.ok(!v.find({ type: 'Text', text: /^Agent 可能先詢問/ }))
+  await v.toggle(sw)
   assert.deepEqual(requests, [{ on: true }])
-  assert.ok(v.find(switchNamed('主動推薦：開')))
-  assert.ok(v.find({ type: 'Text', text: /^代理可能先詢問/ }))
+  assert.equal(v.find(sw)?.props.checked, true)
+  assert.ok(v.find({ type: 'Text', text: /^Agent 可能先詢問/ }))
   on = true
   readable = false
   await v.post('tasks.changed', { live: 0 })
-  assert.equal(v.find(switchNamed('主動推薦：開'))?.disabled, true)
+  assert.equal(v.find(sw)?.disabled, true)
   assert.deepEqual(requests, [{ on: true }], 'an unread setting is never written')
 })
