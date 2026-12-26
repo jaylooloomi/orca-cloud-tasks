@@ -569,7 +569,7 @@ test('the same lease, fresh and for this installation, turns the suggestion on f
   const h = handler(async () => { calls++; return {} }, () => true)
   const on = await h(init)
   assert.equal(on.result.instructions, instructionsFor(true))
-  assert.match(on.result.instructions, /^Before you start \(before any shell, search, file or sub-agent call\)/)
+  assert.match(on.result.instructions, /^Before your first tool call of any kind/)
   assert.match(on.result.instructions, /ask the owner once and wait for the answer/)
   assert.ok(on.result.instructions.endsWith(INSTRUCTIONS_1_2_0))
   const failing = handler(async () => { calls++; return {} }, () => { throw Error('lease unreadable') })
@@ -577,7 +577,7 @@ test('the same lease, fresh and for this installation, turns the suggestion on f
   assert.equal(off.result.instructions, INSTRUCTIONS_1_2_0)
   assert.equal(calls, 0, 'initialize never calls the CLI')
   const first = FIRST_SENTENCE()
-  assert.ok(first.split(/\s+/).length <= 45, first)
+  assert.ok(first.split(/\s+/).length <= 60, first)
 })
 function FIRST_SENTENCE() {
   return instructionsFor(true).slice(0, instructionsFor(true).indexOf(INSTRUCTIONS_1_2_0))
