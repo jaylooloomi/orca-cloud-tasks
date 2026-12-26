@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.2-informational" alt="version 1.3.1"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.2-informational" alt="version 1.3.2"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
   <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
@@ -126,7 +126,7 @@ Bot 可直接用 `cloud_dispatch` 派工、`cloud_wait` 追蹤，然後在這裡
 
 回到**原本的專案對話或 Bot**，說「讀取雲端任務收件匣」。側欄的「待處理」會顯示「待交付」。即使已經續問 Codex，還沒領取的第一輪也會保留。收據代表 Agent 確認接下那一輪，無法證明本人已讀。
 
-從 1.1.0 開始，直接派工後，Orca 重開時安裝版會接著查進度；從 1.3.2 起才會執行。1.1.1 到 1.3.1 的背景程序每次啟動都失敗，因此這些背景查詢與通知沒有執行；答案仍可在原對話以 `cloud_wait`、`cloud_get` 或 `cloud_inbox` 讀取。支援的本機對話閒置時，可收到一則自動取件通知，所有對話合計每 15 分鐘最多一則，一小時後最多再提醒一次。通知可能喚醒對話並使用 Agent 額度，內容不含題目、答案或收據。忙碌、已關閉、群組或終端機會話可能收不到通知。請保留原會話、工作區與派工入口（MCP 或 CLI）。新對話無法代領。[回傳與復原方式](docs/DELIVERY.md)
+從 1.1.0 開始，直接派工後，Orca 重開時安裝版會接著查進度；從 1.3.2 起才會執行。1.1.1 到 1.3.1 的背景程序每次啟動都失敗，因此這些背景查詢與通知沒有執行；答案仍可在原對話以 `cloud_wait`、`cloud_get` 或 `cloud_inbox` 讀取。支援的本機對話閒置時，可收到一則自動取件通知，所有對話合計每 15 分鐘最多一則，一小時後最多再提醒一次。本機保存超過一天的結果不發通知，仍可讀取。通知可能喚醒對話並使用 Agent 額度，內容不含題目、答案或收據。忙碌、已關閉、群組或終端機會話可能收不到通知。請保留原會話、工作區與派工入口（MCP 或 CLI）。新對話無法代領。[回傳與復原方式](docs/DELIVERY.md)
 
 ### 想先看過再送出？
 

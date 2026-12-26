@@ -386,7 +386,8 @@ function capture(db, task, now) {
   route.snapshot = signature
   db.inbox ??= {}
   const id = random()
-  db.inbox[id] = { id, taskId, turn, provider, status, createdAt, updatedAt, reply, reason,
+  // storedAt is when this computer first kept the result. A notice is for a result stored here within a day.
+  db.inbox[id] = { id, taskId, turn, provider, status, createdAt, updatedAt, reply, reason, storedAt: now,
     owner: route.owner, tool: route.tool, receipt: random(), notifyAt: now + 90000 }
 }
 
@@ -732,6 +733,16 @@ export async function pump(options) {
   try {
     const db = read(path, limit)
     repair(root, db, now)
+    // A notice is due only for a result stored here within the last day, and a reminder only up to a day late.
+    // Older results, and rows from older versions with no stored time, stay in the inbox and get no notice.
+    let quieted = false
+    for (const r of Object.values(db.inbox ?? {})) {
+      if (!(r.notifyAt > 0)) continue
+      const fresh = r.storedAt > 0 && now - r.storedAt <= 86400000
+      const late = r.accepted > 0 && now - r.notifyAt > 86400000
+      if (!fresh || late) { r.notifyAt = null; quieted = true }
+    }
+    if (quieted) persist(root, db)
     const due = [
       ...Object.entries(db.routes ?? {}).map(([id, d]) => ({ id, d, at: d.pollAt, poll: true })),
       ...Object.entries(db.inbox ?? {}).map(([id, d]) => ({ id, d, at: d.notifyAt, poll: false }))

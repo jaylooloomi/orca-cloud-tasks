@@ -3,7 +3,8 @@
 ## 1.3.2 (2026-12-26)
 
 - **Fix the background helper.** From 1.1.1 to 1.3.1 it failed on every start, so these did not run in the background: the wake notice to a chat when an agent-dispatched task finished; the background checks of such tasks; the reason for old unknown tasks in an agent's list; the repair of an interrupted start. Nothing was lost. The answers stayed in Orca, and the original chat could still read them with `cloud_wait`, `cloud_get` or `cloud_inbox`. Sidebar tasks were not affected.
-- The first run after this update starts and sends nothing. It gives old unknown tasks their reasons, with no call to a service. An unknown task that has not changed for a day is not checked again by itself; a check can still be made by hand.
+- The first run after this update starts no task and resends nothing. It gives old unknown tasks their reasons, with no call to a service. An unknown task that has not changed for a day is not checked again by itself; a check can still be made by hand.
+- A result is announced only if this computer stored it within the last day, counted from when it was stored here, not from when the task started. A result stored more than a day ago gets no notice. It stays in the inbox and in the panel, and nothing is marked as acknowledged. A row from an older version has no stored time, so it gets no notice either. A reminder more than a day late is dropped.
 - Wake notices are spaced: at most one every 15 minutes, across all chats, so a backlog does not wake many chats at once. Each result still gets at most two notices.
 - When the helper fails, Orca's log says once which kind of failure it was, for example `unverified_install`. No path, ID or text is written.
 - New check: `npm run check` finds a name that is used but not declared in the plugin's scripts.

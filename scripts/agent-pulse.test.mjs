@@ -289,3 +289,76 @@ test('a running task is checked once when it is due, a failing check is named, a
   assert.ok(after.routes[ids[0]].pollAt > Date.now(), 'the next check is planned later, not at once')
   assert.equal(calls(base).some(line => /^terminal |^agent send /.test(line)), false, 'no chat is woken and no task is started')
 })
+
+test('a result stored under a day ago gets its notice; one stored over a day ago gets none, and nothing is removed', async t => {
+  const sessions = ['11111111-89ab-4cde-1234-123456789012', '22222222-89ab-4cde-1234-123456789012']
+  const seeded = await seed(t, sessions)
+  const { home, ids } = seeded
+  const { base, root, hash } = install(t)
+  const responses = {}
+  sessions.forEach((s, i) => Object.assign(responses, chat(s, `demo::/tmp/demo${i}`, hash)))
+  lease(home, join(root, 'scripts', 'agent.mjs'), standIn(base, { ...seeded.responses, ...responses }))
+  const db = database(home)
+  const [recent, old] = ids.map(id => Object.values(db.inbox).find(d => d.taskId === id))
+  recent.storedAt = Date.now() - (DAY - 60000)
+  old.storedAt = Date.now() - (DAY + 60000)
+  recent.notifyAt = old.notifyAt = Date.now() - 1000
+  writeDatabase(home, db)
+  assert.equal((await pulse(home, root)).code, 0)
+  const after = database(home)
+  assert.equal(after.inbox[recent.id].accepted, 1, 'the result stored 23 hours 59 minutes ago is announced')
+  assert.equal(after.inbox[old.id].accepted, undefined, 'the result stored 24 hours 1 minute ago is not announced')
+  assert.equal(after.inbox[old.id].notifyAt, null, 'it has no notice due')
+  assert.equal(calls(base).filter(line => line.startsWith('agent send')).length, 1, 'one chat is woken, for the recent result only')
+  assert.deepEqual(Object.keys(after.inbox).sort(), Object.keys(db.inbox).sort(), 'both inbox entries stay')
+  assert.deepEqual(Object.keys(after.kv).sort(), Object.keys(db.kv).sort(), 'the rows stay')
+  assert.equal(after.inbox[old.id].receipt, old.receipt, 'the receipt is unchanged')
+})
+
+test('a result with no stored time, as an older version left it, gets no notice and stays', async t => {
+  const seeded = await seed(t, [SESSION])
+  const { home, ids } = seeded
+  const { base, root, hash } = install(t)
+  lease(home, join(root, 'scripts', 'agent.mjs'), standIn(base, { ...seeded.responses, ...chat(SESSION, 'demo::/tmp/demo0', hash) }))
+  const db = database(home)
+  const row = Object.values(db.inbox).find(d => d.taskId === ids[0])
+  delete row.storedAt
+  row.notifyAt = Date.now() - 1000
+  writeDatabase(home, db)
+  assert.equal((await pulse(home, root)).code, 0)
+  const after = database(home)
+  assert.equal(calls(base).filter(line => line.startsWith('agent send')).length, 0, 'no chat is woken')
+  assert.equal(after.inbox[row.id].notifyAt, null, 'no notice is due')
+  assert.ok(after.inbox[row.id], 'the inbox entry stays')
+  assert.deepEqual(Object.keys(after.kv).sort(), Object.keys(db.kv).sort(), 'the rows stay')
+})
+
+test('a task that finished days ago, stored on this computer just now, still gets its notice', async t => {
+  const seeded = await seed(t, [SESSION])
+  const { home } = seeded
+  const { base, root, hash } = install(t)
+  lease(home, join(root, 'scripts', 'agent.mjs'), standIn(base, { ...seeded.responses, ...chat(SESSION, 'demo::/tmp/demo0', hash) }))
+  const db = age(home, 3)
+  for (const d of Object.values(db.inbox)) d.notifyAt = Date.now() - 1000
+  writeDatabase(home, db)
+  assert.equal((await pulse(home, root)).code, 0)
+  const after = database(home)
+  for (const d of Object.values(after.inbox)) assert.equal(d.accepted, 1, 'the task is old, but it was stored here just now, so it is announced')
+  assert.equal(calls(base).filter(line => line.startsWith('agent send')).length, 1)
+})
+
+test('a reminder that is more than a day overdue is not sent on the first run, even for a fresh result', async t => {
+  const seeded = await seed(t, [SESSION])
+  const { home, ids } = seeded
+  const { base, root, hash } = install(t)
+  lease(home, join(root, 'scripts', 'agent.mjs'), standIn(base, { ...seeded.responses, ...chat(SESSION, 'demo::/tmp/demo0', hash) }))
+  const db = database(home)
+  const row = Object.values(db.inbox).find(d => d.taskId === ids[0])
+  row.accepted = 1
+  row.notifyAt = Date.now() - 3 * DAY
+  writeDatabase(home, db)
+  assert.equal((await pulse(home, root)).code, 0)
+  assert.equal(calls(base).filter(line => line.startsWith('agent send')).length, 0, 'the old reminder is not sent')
+  assert.equal(database(home).inbox[row.id].notifyAt, null, 'no reminder is due')
+  assert.ok(database(home).inbox[row.id], 'the inbox entry stays')
+})

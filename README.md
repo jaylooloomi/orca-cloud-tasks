@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.2-informational" alt="version 1.3.1"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.2-informational" alt="version 1.3.2"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
   <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
@@ -126,7 +126,7 @@ The Bot can call `cloud_dispatch` and `cloud_wait`, then report the answer here.
 
 Ask the **same project chat or Bot** to *“Read my Cloud Tasks inbox.”* Look under **Needs attention → Awaiting pickup** in the sidebar. Every unclaimed turn keeps its own result, including the first answer after a Codex follow-up. A receipt means the calling agent confirmed that result. It cannot tell whether a person saw it.
 
-For direct requests made with 1.1.0 or later, the installed plugin resumes checking when Orca runs again. From 1.3.2 on. In 1.1.1 to 1.3.1 its background helper failed on every start, so these background checks and notices did not run; the answers were still readable in the original chat with `cloud_wait`, `cloud_get` or `cloud_inbox`. A supported idle local chat can receive a short automated pickup notice, at most one every 15 minutes across all chats, and one reminder after an hour. A notice can wake the chat and consume agent quota. It contains no task text, answer or receipt. Busy, closed, group and terminal sessions may receive no notice. Keep the original session, workspace and interface (MCP or CLI). A new chat cannot claim another chat’s answers. [Delivery and recovery](docs/DELIVERY.md)
+For direct requests made with 1.1.0 or later, the installed plugin resumes checking when Orca runs again. From 1.3.2 on. In 1.1.1 to 1.3.1 its background helper failed on every start, so these background checks and notices did not run; the answers were still readable in the original chat with `cloud_wait`, `cloud_get` or `cloud_inbox`. A supported idle local chat can receive a short automated pickup notice, at most one every 15 minutes across all chats, and one reminder after an hour. A result stored on this computer more than a day ago gets no notice; it stays readable. A notice can wake the chat and consume agent quota. It contains no task text, answer or receipt. Busy, closed, group and terminal sessions may receive no notice. Keep the original session, workspace and interface (MCP or CLI). A new chat cannot claim another chat’s answers. [Delivery and recovery](docs/DELIVERY.md)
 
 ### Prefer to review first?
 
