@@ -269,11 +269,12 @@
 
 | 編號 | 程度 | 問題 | 修正 | 測試（名稱照原文）或說明 |
 |---|---|---|---|---|
-| N1 | 中 | 手動檢查後 Claude 任務仍是「狀態不明」：保留「仍在執行」或「等待回答」的原因，前者顯示裸的「狀態不明」，後者可被封存 | `7007f2a`，狀態邏輯不變，只改顯示與封存 | 「says that a manual check found the Claude task still working, and that it can be archived」；「does not archive a Claude task that a manual check found waiting for the answer, and brings it back from the archive」；「a Claude row that a manual check left unknown says that it is still working, or waits for the answer」；「never archives a task that waits for an answer, and brings an archived one back when a check finds it waiting」 |
+| N1 | 中 | 手動檢查後 Claude 任務仍是「狀態不明」：保留「仍在執行」或「等待回答」的原因，前者顯示裸的「狀態不明」，後者可被封存 | `7007f2a`，狀態邏輯不變，只改顯示與封存；延伸見下方 `b32a5da` | 「says that a manual check found the Claude task still working, and that it can be archived」；「does not archive a Claude task that a manual check found waiting for the answer, and brings it back from the archive」；「a Claude row that a manual check left unknown says that it is still working, or waits for the answer」；「never archives a task that waits for an answer, and brings an archived one back when a check finds it waiting」 |
 | N2 | 低 | 每次 `pump` 在命令鎖下讀取全部列檔，3000 筆約 652 毫秒；前景指令等鎖最多 10 秒 | 不修，已知限制 | 無程式變更。列不會被修剪，數量增加時耗時會增加 |
 | N3 | 低 | 每列原因最多請求三次、相隔至少一分鐘；忙碌鎖持續超過約兩分鐘時，直到列變更或外掛重新載入前，仍顯示裸的「狀態不明」 | 不修，已知限制 | TASK-HISTORY 寫明「每列最多要求三次」，與程式相符 |
 | N5 | nit | `docs/SUGGEST-CLOUD.md` 標題仍寫 1.3.0；CHANGELOG 未列 `stopped_no_answer`、`followup_unsent` | 同一份文件提交 | 標題改為 1.3.0 測試、1.3.1 起預設開啟；CHANGELOG 已列全部原因 |
 
 - 第二輪另列的 N4（第一輪的 L3，只改文字）不變。
 - 未設定過開關的舊使用者，更新後預設為開啟：這是擁有者的決定（見 CHANGELOG），不是缺陷。
-- N1 還剩一個情況沒有改：自動檢查次數用完或關閉後，原本等待回答的 Claude 任務會顯示為「沒有自動檢查」或「無法讀取結果」，仍可封存。這來自狀態邏輯（`src/providers/claude.ts` 的 `notLookedAtAgain`），依指示未改，待擁有者決定。
+- N1 延伸（修正 `b32a5da`）：自動檢查關閉或用完、問題仍未回答時，顯示「正在等你回答」，不能封存。判斷只看紀錄，不改狀態：結束那一筆之前緊接的是 `claude_question`，且兩筆的文字相同。非問題的讀取（無法讀取的頁面、錯誤、已收到的回答）有自己的文字，不會被當成問題；測試見 `providers.test.ts` 的「a question that is still open when the checks end」。
+- 仍有兩個限制，未改，待擁有者決定是否接受：(a) 問題沒有文字時無法分辨，顯示為「沒有自動檢查」或「無法讀取結果」，仍可封存。(b) 同一輪第二個問題，是在檢查結束那一次才第一次被看到（中間沒有讀取），因文字與前一個不同，同樣顯示為「沒有自動檢查」或「無法讀取結果」，仍可封存。
