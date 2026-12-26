@@ -1,6 +1,6 @@
 // What is known about a task whose status is unknown: one enumerated kind per reason code.
 // The table is exhaustive on purpose: a new reason code fails to compile until someone decides its kind.
-import type { ReasonCode } from './types'
+import type { Evidence, ReasonCode } from './types'
 
 export const UNKNOWN_KINDS = ['closed', 'silent', 'error', 'unreadable', 'unsent', 'unchecked', 'restart', 'stopped_no_answer', 'followup_unsent', 'still_working', 'waiting_answer', 'other'] as const
 export type UnknownKind = typeof UNKNOWN_KINDS[number]
@@ -75,4 +75,25 @@ const KIND: Record<ReasonCode, UnknownKind> = {
 
 export function unknownKind(code: ReasonCode | undefined): UnknownKind | undefined {
   return code === undefined ? undefined : KIND[code]
+}
+
+// Readings that learned nothing about Claude's state: the reading failed, or the checks were off, used up or too slow.
+// The walk back over a turn skips them. The turn starts with created or follow_up, and the walk stops there.
+const LEARNED_NOTHING: ReadonlySet<ReasonCode> = new Set<ReasonCode>(['claude_checks_over', 'claude_checks_off', 'claude_unreadable', 'claude_no_reader', 'claude_check_slow'])
+const TURN_START: ReadonlySet<ReasonCode> = new Set<ReasonCode>(['created', 'follow_up'])
+
+/**
+ * The evidence entry that gives the reason for an unknown task: the question of the current turn when the first
+ * entry (read back from the end) that learned something is an open question; otherwise the last entry.
+ * One rule for the panel, the summary and the agent rows, so they agree.
+ */
+export function reasonToShow(evidence: readonly Evidence[]): Evidence | undefined {
+  const last = evidence.at(-1)
+  for (let i = evidence.length - 1; i >= 0; i--) {
+    const { code } = evidence[i]
+    if (TURN_START.has(code)) break
+    if (LEARNED_NOTHING.has(code)) continue
+    return code === 'claude_question' ? evidence[i] : last
+  }
+  return last
 }

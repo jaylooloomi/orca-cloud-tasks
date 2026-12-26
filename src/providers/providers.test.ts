@@ -12,7 +12,7 @@ import { ENDED, STARTS } from '../core/screen'
 import type { Provider } from '../core/provider'
 import { TaskService, type Options } from '../core/service'
 import { StorageError, TaskStore } from '../core/store'
-import { rowOf } from '../core/view'
+import { rowOf, summaryOf } from '../core/view'
 import { MAX_CHECKS } from '../core/schedule'
 import { plain, PROVIDERS, type ProviderId, type TaskRecord, type TaskStatus } from '../core/types'
 import { AntigravityProvider } from './antigravity'
@@ -276,6 +276,9 @@ describe('codex', () => {
       it(`is ended when it is removed also when ${problem}, and only then recorded as stopped`, { skip: !WINDOWS && 'Windows only' }, async () => {
         const { dir, cli } = await removed(how, 'by the launcher')
         await until(() => events(dir).some((e) => e.type === 'stopped'), 'the record')
+        // The record comes when the files are free, which can be a moment before the system lets go of the process
+        // (on a loaded runner that was the one failure seen). Wait for that, then check that both are gone.
+        await until(() => !isRunning(cli.pid) && !isRunning(cli.helper!), 'the CLI and its helper to be gone')
         assert.deepEqual([isRunning(cli.pid), isRunning(cli.helper!)], [false, false])
         assert.deepEqual(events(dir).map((e) => e.type), ['launcher', 'spawned', 'stopped'])
       })
@@ -912,7 +915,7 @@ describe('claude', () => {
       assert.equal(unknownOf(row), false)
     })
 
-    it('is not shown as waiting when the last check cannot read the page, even with text of its own', async () => {
+    it('is shown as waiting, with the question of its turn, when the last check cannot read the page', async () => {
       const { asked, check } = scripted(...[...Array<string>(MAX_CHECKS - 1).fill(ASKING), 'broken'])
       const s = await setup({ check })
       const id = await s.send('claude', 'x')
@@ -920,8 +923,38 @@ describe('claude', () => {
       await goOn(s, id, 40)
       assert.equal(asked.length, MAX_CHECKS, 'the broken page is the last check')
       assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail], ['claude_checks_over', 'no access'])
-      assert.equal(rowOf(s.task(id)).unknownKind, 'unreadable')
-      assert.equal(unknownOf(rowOf(s.task(id))), true)
+      const row = rowOf(s.task(id))
+      assert.equal(row.unknownKind, 'waiting_answer')
+      assert.equal(unknownOf(row), false)
+      assert.deepEqual([summaryOf(s.task(id), undefined).reason?.code, summaryOf(s.task(id), undefined).reason?.detail], ['claude_question', 'red or blue?'])
+    })
+
+    it('keeps a question shown as waiting when the next page cannot be read, and cannot archive it', async () => {
+      const s = await setup({ check: scripted(ASKING, 'broken', 'broken').check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 1)
+      assert.equal(s.task(id).status, 'needs_input')
+      await goOn(s, id, 2)
+      const row = rowOf(s.task(id))
+      assert.deepEqual([row.status, last(s.task(id)).code, row.unknownKind], ['unknown', 'claude_unreadable', 'waiting_answer'])
+      assert.equal(unknownOf(row), false, 'single archive refuses it')
+      assert.equal(history([{ task: row }], [], false, 'all', null, PAGE).unknown.length, 0, 'not in the batch')
+      assert.equal(summaryOf(s.task(id), undefined).reason?.detail, 'red or blue?', 'the panel shows the question')
+    })
+
+    it('shows a 1.3.0 record that ended on a question as waiting, whichever checks code it has', async () => {
+      const s = await setup({ check: scripted(ASKING).check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 1)
+      const task = s.task(id)
+      const question = task.evidence.find((e) => e.code === 'claude_question')!
+      for (const code of ['claude_checks_over', 'claude_checks_off'] as const) {
+        const legacy = { ...task, status: 'unknown' as const, evidence: [question, { at: question.at + 1, status: 'unknown' as const, code, detail: 'red or blue?' }] }
+        const row = rowOf(legacy)
+        assert.deepEqual([row.unknownKind, unknownOf(row), summaryOf(legacy, undefined).reason?.code], ['waiting_answer', false, 'claude_question'], code)
+      }
     })
 
     it('is not shown as waiting once the answer has arrived', async () => {
@@ -986,17 +1019,6 @@ describe('claude', () => {
     assert.equal(asked.length, MAX_CHECKS)
     assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_question', 'blue or green?'])
     assert.deepEqual(s.notices, ['claude_question', 'claude_question'], 'each question is told once')
-  })
-
-  it('says that the result was not readable after a question, when the next page cannot be read', async () => {
-    const s = await setup({ check: scripted(ASKING, 'broken').check })
-    const id = await s.send('claude', 'x')
-    await s.reach(id, 'running')
-    await goOn(s, id, 1)
-    assert.equal(s.task(id).status, 'needs_input')
-    await goOn(s, id, 1)
-    assert.deepEqual([s.task(id).status, last(s.task(id)).code, rowOf(s.task(id)).unknownKind], ['unknown', 'claude_unreadable', 'unreadable'])
-    assert.equal(unknownOf(rowOf(s.task(id))), true, 'it may be archived: nothing says that it waits')
   })
 
   it('finds a session again that the person continued in the browser', async () => {

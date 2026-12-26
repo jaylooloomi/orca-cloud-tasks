@@ -96,7 +96,8 @@ describe('a Claude profile that was named', () => {
       if (verb === 'close') child.stdin.end()
       return {}
     }
-    return { run, typed }
+    // Ends the shell even when the test fails before closeAll, so a failed wait cannot leave it for the cleanup hook.
+    return { run, typed, stop: () => child?.kill() }
   }
   const windows = { skip: !WINDOWS && 'Windows only' }
   // The first start of Windows PowerShell in a job is cold: measured in CI at 2.4 s on an idle runner and 4.2 s to 6.9 s
@@ -110,14 +111,18 @@ describe('a Claude profile that was named', () => {
     const dir = tempDir('profile-')
     const folder = join(dir, 'a profile', 'home')
     writeFileSync(join(dir, 'run.cjs'), `require('fs').writeFileSync(__dirname + '/seen.txt', String(process.env.CLAUDE_CONFIG_DIR))`)
-    const { run, typed } = orca(dir)
+    const { run, typed, stop } = orca(dir)
     const port = new OrcaTerminals({ run, profile: { folder, note: join(dir, 'note.txt') } })
     const command = terminalCommand(join(dir, 'run.cjs'))
-    await port.create({ title: 't', command })
-    await until(() => existsSync(join(dir, 'seen.txt')) && readFileSync(join(dir, 'seen.txt'), 'utf8') !== '', 'the launcher')
-    await port.closeAll()
-    assert.equal(readFileSync(join(dir, 'seen.txt'), 'utf8'), folder)
-    assert.deepEqual(typed, [command])
+    try {
+      await port.create({ title: 't', command })
+      await until(() => existsSync(join(dir, 'seen.txt')) && readFileSync(join(dir, 'seen.txt'), 'utf8') !== '', 'the launcher')
+      await port.closeAll()
+      assert.equal(readFileSync(join(dir, 'seen.txt'), 'utf8'), folder)
+      assert.deepEqual(typed, [command])
+    } finally {
+      stop()
+    }
   })
 
   it('is looked at before anything is started: when the terminal has another one, nothing is', windows, async () => {
