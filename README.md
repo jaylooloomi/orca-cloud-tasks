@@ -160,6 +160,8 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 
 **Why can’t my Bot see the tools?** Orca controls delivery by client and workspace. Bots need separate host MCP access. Some clients omit session information. If the plugin cannot verify the scope, it declines the request. A local Bot with permission to run commands can use the verified CLI below. Otherwise use the sidebar. The plugin does not edit Agent settings.
 
+**Codex chats.** Codex does not pass the Orca session to MCP servers. If `cloud_capabilities` returns `missing_orca_context` with a `command`, run that one command in the chat's shell; it has the session when Orca sets it there. It waits at most 8 seconds per call. On Windows, reading worked in a real Codex chat with the installed 1.3.0; dispatch and follow-up are not tested this way yet.
+
 [Tool schemas](scripts/mcp-server.mjs) · [Plugin manifest](orca-plugin.json) · [Optional skill for local agents](skills/orca-cloud-tasks/SKILL.md) · [Client compatibility](docs/AGENT-DISCOVERY.md)
 
 The optional skill requires separate installation and uses the same authorization checks.
@@ -174,7 +176,9 @@ Cloud work starts only when you ask for it in ordinary words. Examples:
 
 The agent sends the task once, without asking again, and reports the answer in the chat. If you do not name a service, it uses the first enabled one in this order: Codex, Claude, Antigravity. It asks first only when the task or the service is unclear. A message that someone else wrote, pasted or forwarded is not a request from you, and nothing is sent or offered because of it. The **Suggest cloud** switch of 1.3.0 is removed in 1.3.1.
 
-**Measured** (stand-in host that cannot send; real local Claude, Codex and Antigravity; usual tools on; three runs per prompt). Asking for cloud work: Claude and Codex each sent exactly one task to the right service in 18 of 18 runs. Antigravity did so in 13 of 18; in the other runs it listed its folder or ran a command first. Not asking (heavy computation, public research, questions about cloud, pasted messages): none of the three sent a task or offered to. Limits: a stand-in, not the installed plugin, and no other models.
+**Measured** (stand-in host that cannot send; real local Claude, Codex and Antigravity; usual tools on; three runs per prompt). Asking for cloud work: Claude and Codex each sent exactly one task to the right service in 18 of 18 runs. Antigravity did so in 13 of 18; in the other five runs the first step was a folder listing, which the unattended test mode refuses. A normal chat may behave differently, and these runs do not show that. Not asking (heavy computation, public research, questions about cloud, pasted messages): none of the three sent a task or offered to. Limits: a stand-in, not the installed plugin, and no other models.
+
+**Codex route.** If Codex does not pass the Orca session to the plugin, the chat gets one command to run in its own shell. Running it is the first and only send for that request, not a resend. Tested: reading (`cloud_capabilities`) in a real Codex chat on Windows. Sending from a Codex chat is not tested yet. A very long task text does not fit in the command: send it from the sidebar instead.
 
 
 <details>
@@ -273,7 +277,7 @@ Agent text, replies, pending deliveries, private MCP request keys and run data l
 
 **Version 1.3.0**, Suggest cloud: real local Claude chats with their usual tools, connected to a stand-in host that cannot send. Six suitable prompts, three runs each: Claude asked first in 18 of 18 runs. Eight unsuitable prompts and three unattended ones, three runs each: it never asked. It sent only after an explicit yes, and the stand-in refused that send. Not tested: Codex, Antigravity, and the same chats with the installed plugin. No cloud task was sent for this version.
 
-**Version 1.3.1**, Suggest cloud removed: asking in plain words was measured with a stand-in host that cannot send, real local Claude, Codex and Antigravity, usual tools on, three runs per prompt. Asking: Claude 18 of 18, Codex 18 of 18, Antigravity 13 of 18 (the bar was 17, 17 and 16). Not asking: no dispatch and no offer in any of the three. Not tested: the installed plugin, and other models.
+**Version 1.3.1**, Suggest cloud removed: asking in plain words was measured with a stand-in host that cannot send, real local Claude, Codex and Antigravity, usual tools on, three runs per prompt. Asking: Claude 18 of 18, Codex 18 of 18, Antigravity 13 of 18 (the bar was 17, 17 and 16). Not asking: no dispatch and no offer in any of the three. Antigravity's 5 misses began with a folder listing, which the unattended test mode refuses; a normal chat may behave differently, and that is not shown. Codex chat route: reading (`cloud_capabilities`) worked in a real Codex chat on Windows; sending from a Codex chat is not tested yet. Not tested: the installed plugin, and other models.
 
 **Version 1.1.0**, on Windows with Orca 1.4.322:
 

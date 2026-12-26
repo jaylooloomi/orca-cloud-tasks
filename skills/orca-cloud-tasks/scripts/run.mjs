@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const expected = '0802548c0bde5c388bc260c5d536932a6153594ddee42616946618652d06d002'
+const expected = '58e9da82e3d47501f8f7d09c8f4d1dc32acd06dfba1ed4391582986e4495fbd7'
 function read(path, max) {
   const s = lstatSync(path)
   if (!s.isFile() || s.nlink !== 1 || s.size > max) throw Error()
