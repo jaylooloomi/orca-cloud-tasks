@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.1-informational" alt="version 1.3.0"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.1-informational" alt="version 1.3.1"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
   <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
@@ -265,6 +265,8 @@ Agent text, replies, pending deliveries, private MCP request keys and run data l
 ## What has been tested
 
 **Version 1.3.0**, Suggest cloud: real local Claude chats with their usual tools, connected to a stand-in host that cannot send. Six suitable prompts, three runs each: Claude asked first in 18 of 18 runs. Eight unsuitable prompts and three unattended ones, three runs each: it never asked. It sent only after an explicit yes, and the stand-in refused that send. Not tested: Codex, Antigravity, and the same chats with the installed plugin. No cloud task was sent for this version.
+
+**Antigravity may not ask on its own.** It normally sees only tool names, not the suggestion rule, so the default-on switch does not make it ask. Asking it directly for cloud work is unchanged. Claude's suggestion text is the same as in 1.3.0; its 1.3.0 test result is above. Codex is not tested for this.
 
 **Version 1.1.0**, on Windows with Orca 1.4.322:
 

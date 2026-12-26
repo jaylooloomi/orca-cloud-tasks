@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.1-informational" alt="version 1.3.0"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.1-informational" alt="version 1.3.1"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
   <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
@@ -265,6 +265,8 @@ Agent 的 `agent-v1/private.json` 與 `agent-v1/jobs` 另存原文、結果、�
 ## 測試情況
 
 **1.3.0 版**的主動推薦：以真實的本機 Claude 對話測試，保留一般工具，連到不能送出的替身主機。6 題適合的題目各測 3 次，18 次都先問再動手。8 題不適合和 3 題無人在場的題目各測 3 次，都沒有問。只有明確說好才送出，並由替身拒絕。尚未測試 Codex、Antigravity，以及安裝版外掛中的相同對話。本版沒有送出任何雲端任務。
+
+**Antigravity 可能不會自行提議。** 它通常只看得到工具名稱，看不到提議規則，因此預設開啟的開關不會讓它主動問你。直接要求它派到雲端的做法沒有改變。Claude 的提議文字與 1.3.0 相同，測試結果見上。Codex 尚未測試這項功能。
 
 **1.1.0 版**，在 Windows 的 Orca 1.4.322 實測：
 

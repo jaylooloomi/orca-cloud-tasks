@@ -4,8 +4,8 @@
 
 - **Suggest cloud is on by default.** After this update, agents may ask in new chats, at most once per piece of work, and nothing is sent without your yes. Turn it off in the panel or in the plugin's settings; off means agents never ask. An off you set before the update stays off. A setting that was never stored counts as on.
 - Settings that Orca cannot read or has lost, and a missing or stale agent lease, still count as off, for agents and in the panel.
-- Antigravity: while the switch is on, the `cloud_capabilities` tool description also carries the start-of-work rule, and off adds nothing. Antigravity does not show a server's `instructions` to the model, and it shows a tool description only for tools it loads eagerly. This needs the plugin to set eager loading for `cloud_capabilities` in Antigravity's MCP configuration, which this version does not do yet.
-- Tested with a stand-in host that cannot send, not with the installed plugin. Antigravity, final wording: six suitable prompts were offered in 15 of 18 runs, the other three had a local shell attempt first; eight unsuitable and three unattended prompts, 0 offers; one refused send in the yes case. Claude, same set: 18 of 18, 0 offers in unsuitable and unattended prompts, one refused send.
+- Antigravity normally sees only tool names, not the rule text, so **Antigravity may not ask on its own**. Asking it directly for cloud work is not changed by this release. Codex is not tested for the suggestion.
+- Claude's MCP text is unchanged from 1.3.0, so the 1.3.0 test result applies: six suitable prompts were offered before local work in 18 of 18 runs, and eight unsuitable and three unattended prompts were never offered. Tested with a stand-in host that cannot send, not with the installed plugin.
 
 ## 1.3.0 (2026-12-26)
 
