@@ -20,6 +20,23 @@ export interface Policy {
 
 const ENTRY = fileURLToPath(new URL('../scripts/agent.mjs', import.meta.url))
 
+/**
+ * The absolute folders of PATH in this process (Orca's own, which is the full one). A shell of a chat can have a
+ * reduced PATH, which is why the helper gets these too. Short and checked: a relative entry means a project folder.
+ */
+function hostPath(): string[] {
+  const dirs: string[] = []
+  let length = 0
+  for (const raw of (process.env.PATH ?? '').split(delimiter)) {
+    const dir = raw.replace(/^"(.*)"$/, '$1')
+    if (!isAbsolute(dir) || /[\r\n\0"]/.test(dir) || dirs.includes(dir)) continue
+    if (dirs.length >= 64 || length + dir.length > 6000) break
+    dirs.push(dir)
+    length += dir.length
+  }
+  return dirs
+}
+
 /** Resolve from the desktop or its bundled Bun host, never a project directory or PATH. */
 function bundledCli(): string | undefined {
   const bin = dirname(process.execPath)
@@ -108,7 +125,7 @@ export class AgentFeed {
     const { codex, claude, antigravity } = policy.enabled
     const body = JSON.stringify({ version: 1, entry: ENTRY, cli: bundledCli(), updatedAt: Date.now(),
       results: policy.results?.length ? policy.results : undefined,
-      enabled: { codex, claude, antigravity }, maxLive: policy.maxLive, autoCheck: policy.autoCheck })
+      enabled: { codex, claude, antigravity }, maxLive: policy.maxLive, autoCheck: policy.autoCheck, path: hostPath() })
     this.writeLease(body)
   }
 

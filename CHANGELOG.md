@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.3 (2026-12-27)
+
+- **Fix sending from a Codex chat.** In 1.3.1 and 1.3.2, on Windows, a task sent from a real Codex chat was refused with "command not found" before anything was sent. The chat's shell had a reduced PATH, so the CLI and Node were not found. Now the plugin also searches the folders of Orca's own PATH: it publishes them in the host lease, and the helper passes them on when a CLI is not found in the chat's PATH. Only absolute folders are used, and each CLI is still checked as before: no file in the project folder, no unsafe shim, and no path from chat or tool input. The same applies to Claude and Antigravity.
+- **Correction to 1.3.1 and 1.3.2.** Their notes said that sending from a Codex chat was not tested. It was tested, and it failed on that setup.
+- **A task refused before sending says so.** Its result has `sent: false` and an `action` that says nothing was sent and must not be reported as sent. This covers every code whose message says nothing was sent (for example `cli_missing`, `cli_shim`, `folder_missing`, `launch_failed`, `codex_refused`, `follow_up_not_sent`). A task whose outcome is unclear never gets `sent: false`; it is still to be checked in the service before anything is sent again.
+- Tests: the launcher finds each CLI and Node in Orca's folders when the chat's PATH lacks them, and still refuses with `cli_missing` when neither has the CLI.
+- Not tested in this release: a full dispatch, answer and acknowledgement from a real Codex chat against a stand-in host. Check that before relying on it.
+
 ## 1.3.2 (2026-12-26)
 
 - **Fix the background helper.** From 1.1.1 to 1.3.1 it failed on every start, so these did not run in the background: the wake notice to a chat when an agent-dispatched task finished; the background checks of such tasks; the reason for old unknown tasks in an agent's list; the repair of an interrupted start. Nothing was lost. The answers stayed in Orca, and the original chat could still read them with `cloud_wait`, `cloud_get` or `cloud_inbox`. Sidebar tasks were not affected.

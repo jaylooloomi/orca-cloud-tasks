@@ -43,6 +43,43 @@ describe('the launcher', () => {
     }
   })
 
+  it("finds each CLI and Node in the folders of Orca's PATH when the shell of a chat has a reduced PATH", () => {
+    // What a chat's shell gave the owner: a PATH with no npm, Volta or Node folder. Orca's PATH is in run.json.
+    const w = world()
+    const reduced = WINDOWS ? join(process.env.SystemRoot!, 'System32') : '/usr/bin:/bin'
+    const orcaPath = [w.bin, nodeOnly()]
+    const agySettings = join(tempDir(), 'settings.json')
+    writeFileSync(agySettings, JSON.stringify({ statusLine: { type: 'command', command: `"${process.execPath}" -e 0` } }))
+    w.signal('quit') // Antigravity waits for its window to be closed; the fake then ends.
+    const cases: Array<[string, Partial<RunSpec>]> = [
+      ['codex', { cli: 'codex', args: ['exec', '--skip-git-repo-check', '-'], prompt: 'stdin' }],
+      ['claude', { cli: 'claude', args: [], prompt: 'argument', prefix: '--cloud=' }],
+      ['agy', { cli: 'agy', args: ['--remote-agent', '--settings', agySettings], prompt: 'argument', prefix: '-i=' }]
+    ]
+    for (const [name, spec] of cases) {
+      const { script, view } = prepare('task text', { ...spec, hostPath: orcaPath })
+      const r = start(script, w, { ...w.env, PATH: reduced })
+      assert.equal(r.status, 0, `${name}: ${r.stderr}`)
+      const call = w.calls(name).at(-1)!
+      assert.ok(call, `${name} was started`)
+      for (const dir of orcaPath) assert.ok(call.path.split(delimiter).includes(dir), `${name} gets Orca's folders on its PATH`)
+      assert.equal(view().exit?.code, 0)
+    }
+  })
+
+  it('still refuses with cli_missing, and says nothing was sent, when neither PATH has the CLI', () => {
+    const w = world()
+    const reduced = WINDOWS ? join(process.env.SystemRoot!, 'System32') : '/usr/bin:/bin'
+    for (const name of ['codex', 'claude', 'agy']) {
+      const { script, view } = prepare('task text', { cli: name as RunSpec['cli'], args: [], prompt: 'argument', prefix: '--cloud=', hostPath: [nodeOnly()] })
+      const r = start(script, w, { ...w.env, PATH: reduced })
+      assert.equal(r.status, 4, name)
+      assert.equal(view().notStarted?.code, 'cli_missing', name)
+      assert.match(r.stderr, /Nothing was sent\./, name)
+    }
+    assert.equal(w.calls().length, 0)
+  })
+
   it('hands the text over as one argument, character for character', () => {
     const w = world()
     for (const prompt of [TRICKY, '--dangerously-skip-permissions', '-p', '--help']) {

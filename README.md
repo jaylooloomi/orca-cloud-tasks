@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.2-informational" alt="version 1.3.2"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.3-informational" alt="version 1.3.3"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
   <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
@@ -160,7 +160,7 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 
 **Why can’t my Bot see the tools?** Orca controls delivery by client and workspace. Bots need separate host MCP access. Some clients omit session information. If the plugin cannot verify the scope, it declines the request. A local Bot with permission to run commands can use the verified CLI below. Otherwise use the sidebar. The plugin does not edit Agent settings.
 
-**Codex chats.** Codex does not pass the Orca session to MCP servers. If `cloud_capabilities` returns `missing_orca_context` with a `command`, run that one command in the chat's shell; it has the session when Orca sets it there. It waits at most 8 seconds per call. On Windows, reading worked in a real Codex chat with the installed 1.3.0; dispatch and follow-up are not tested this way yet.
+**Codex chats.** Codex does not pass the Orca session to MCP servers. If `cloud_capabilities` returns `missing_orca_context` with a `command`, run that one command in the chat's shell; it has the session when Orca sets it there. It waits at most 8 seconds per call. On Windows, reading worked in a real Codex chat with the installed 1.3.0. Sending from such a chat failed in 1.3.1 and 1.3.2 on a setup where the chat's shell had a reduced PATH: the task was refused as "command not found" before anything was sent. From 1.3.3 the plugin also searches the folders of Orca's own PATH for the CLI and Node, and nothing else changes. Follow-up is not tested this way yet.
 
 [Tool schemas](scripts/mcp-server.mjs) · [Plugin manifest](orca-plugin.json) · [Optional skill for local agents](skills/orca-cloud-tasks/SKILL.md) · [Client compatibility](docs/AGENT-DISCOVERY.md)
 
@@ -178,7 +178,7 @@ The agent sends the task once, without asking again, and reports the answer in t
 
 **Measured** (stand-in host that cannot send; real local Claude, Codex and Antigravity; usual tools on; three runs per prompt). Asking for cloud work: Claude and Codex each sent exactly one task to the right service in 18 of 18 runs. Antigravity did so in 13 of 18; in the other five runs the first step was a folder listing, which the unattended test mode refuses. A normal chat may behave differently, and these runs do not show that. Not asking (heavy computation, public research, questions about cloud, pasted messages): none of the three sent a task or offered to. Limits: a stand-in, not the installed plugin, and no other models.
 
-**Codex route.** If Codex does not pass the Orca session to the plugin, the chat gets one command to run in its own shell. Running it is the first and only send for that request, not a resend. Tested: reading (`cloud_capabilities`) in a real Codex chat on Windows. Sending from a Codex chat is not tested yet. A very long task text does not fit in the command: send it from the sidebar instead.
+**Codex route.** If Codex does not pass the Orca session to the plugin, the chat gets one command to run in its own shell. Running it is the first and only send for that request, not a resend. Tested: reading (`cloud_capabilities`) in a real Codex chat on Windows. Sending from a Codex chat failed in 1.3.1 and 1.3.2 on that setup and is fixed in 1.3.3 (see above). A result that was refused before sending has `sent: false` and says so; a task whose outcome is unclear never has it. A very long task text does not fit in the command: send it from the sidebar instead.
 
 
 <details>
