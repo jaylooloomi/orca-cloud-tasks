@@ -527,3 +527,14 @@ test('a wait longer than the limit is accepted and shortened to it, as the schem
   }
   assert.deepEqual(seen, [0, 30000, 30000, 30000, 0, 30000, 30000, 30000])
 })
+
+test('a bare cloud request can only point to the person\'s own earlier words, in all three texts', async () => {
+  const handle = handler(async () => ({}))
+  const { instructions } = (await handle(init)).result
+  const dispatch = tools.find(t => t.name === 'cloud_dispatch').description
+  const skill = readFileSync(new URL('../skills/orca-cloud-tasks/SKILL.md', import.meta.url), 'utf8')
+  for (const text of [instructions, dispatch, skill]) {
+    assert.match(text, /in the person's own earlier words it points to/)
+    assert.doesNotMatch(text, /earlier in the chat/)
+  }
+})
