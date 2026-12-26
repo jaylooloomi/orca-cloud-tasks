@@ -41,7 +41,7 @@ You also stay in Orca. Without Cloud Tasks, every cloud agent has its own comman
 
 **A good fit** for questions that make sense on their own: test ideas, a second opinion, a comparison or a plan. **Not a fit** for work on local files that are not pushed, because Cloud Tasks does not upload them. Antigravity answers stay in its own terminal.
 
-**Working on a GitHub repository.** Paste the repository link into the task text and say what to do with it, for example “Review the code at https://github.com/owner/repo and list the risks.” The cloud agent downloads the repository itself, so it sees only what is pushed to the remote. No local folder is used. A live test of reading a repository from only a link, and of pushing a branch, is still pending. Claude may ask once per Claude account to trust the plugin’s empty folder; the owner answers that prompt in the terminal.
+**Working on a GitHub repository.** Paste the repository link into the task text and say what to do with it, for example “Review the code at https://github.com/owner/repo and list the risks.” The cloud agent downloads the repository itself, so it sees only what is pushed to the remote. No local folder is used. A live test on 2026-12-26 (candidate 68e0278) showed that Claude read the public repository from only the link (READ ok). A dry-run push was refused by the cloud session’s git proxy (HTTP 403), so pushing a branch is not shown. Claude may ask once per Claude account to trust the plugin’s empty folder; the owner answers that prompt in the terminal.
 
 ## Where do I type?
 

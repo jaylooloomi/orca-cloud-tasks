@@ -577,3 +577,25 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 含 GitHub 連結的任務（第四次啟動）：在外掛空資料夾，5 秒時出現「Trust this folder?」。未驗證：雲端讀取儲存庫，以及推送分支的乾跑。這兩項仍待實機測試。
 - Claude 帳號用量上限（2026-12-26 實機看見，同一批紀錄）：雲端工作階段碰到 5 小時上限，頁面多了一列 `[turn stopped or failed <時間> UTC]`，前一列 `[Claude <時間> UTC]` 是上限訊息與重設時間。已驗證：頁面文字的格式，讀取器依此判為失敗（claude_stopped），並保留該訊息作為原因、不當作答案。未驗證：面板與 `cloud_wait` 的實際畫面（只有單元測試），以及 1.1.1 的既有任務在下一次檢查時是否自動恢復（只依程式推定）。
 - 已安裝的 1.1.1（不是 1.2.0 提交），2026-12-26 06:08：該帳號已信任這個資料夾。外掛從自己的空資料夾派出一個 Claude 任務，文字含一個 GitHub 連結。沒有出現信任或上傳提示，雲端工作階段已建立，Claude 印出：「This folder is not a git repository, so the cloud session starts empty: nothing from this folder is copied into it.」工作階段在做任何工作前碰到 5 小時上限即停止。已觀察：上述提示文字，以及沒有上傳提示。未驗證：連結是否被雲端讀取（工作前即停止）、其他資料夾條件下的行為，以及 1.2.0 提交的同一流程。
+
+### 2026-12-26　1.2.0 候選版 68e0278 的實機測試（Claude 與 Antigravity）
+
+- 程式：提交 `68e0278`，Windows，Node 24.13.0。測試以一次性腳本（不在儲存庫中）直接匯入候選版的 TaskService 與各 provider，不是已安裝的 1.1.1。沒有載入候選版為開發外掛：`orca plugin dev load` 會覆蓋同鍵的已安裝外掛，因此未執行。
+- 送出次數：共 3 次，無重送。Claude 1 次（連結測試加 L2 挑戰），Antigravity 2 次（新任務，以及一次續問）。
+- 送出前的準備：兩支腳本先以假 CLI 乾跑。Antigravity 乾跑通過；Claude 乾跑的 L2 項目通過，連結行的項目失敗，是因為假 CLI 只回兩行，這是預期的。另以唯讀的終端機檢查確認：開在擁有者個人帳號的 profile 資料夾的終端機，實際使用該資料夾（只記錄「相符」，未記錄路徑）。
+- 帳號：Claude 使用個人帳號的 profile（未切換 Orca 的作用中帳號；作用中的 Claude 帳號仍是公司帳號）。Antigravity 使用作用中的帳號，未切換。
+- Claude 的啟動資料夾是該 profile 已信任的空目錄 `jobs/empty`，**不是側欄的資料夾**。
+  - 結果：狀態為 done，原因 claude_turn_ended。L2 通過：回覆含 Linux 與隨機值的前 12 位元。回覆共六行，第 1 行 1.1.1、第 3 行 READ ok，第 5 行 Linux。
+  - 推送：第 4 行是 dry-run 推送的失敗，git 代理回 HTTP 403，原因是該儲存庫不在工作階段的授權集中。**推送未通過。** 驅動程式的推送檢查寫得太寬（只要有 push 字樣即通過），因此誤判為通過；此處更正。
+  - 狀態過程中出現：「This folder is not a git repository, so the cloud session starts empty: nothing from this folder is copied into it.」與 1.1.1 的紀錄相同。狀態從未要求人工回答；未逐一目視終端機畫面。
+- Antigravity（新任務加續問，同一對話）：
+  - 第一輪：running → unknown（agy_stopped），回覆含 Linux 與正確值；從未出現 done。
+  - 關閉終端機（送出 /exit）後取得對話編號；續問經 TaskService.followUp 送出，對話編號相同，turns 為 2。
+  - 續問的回覆含新值與第一輪的值（要求重述第一輪的 12 個字元，通過）。
+  - 結論：4 項檢查全部通過。
+- 未涵蓋（誠實列出）：
+  - Esc 停止與停止按鈕：本輪沒有執行中的任務可停，且送出次數已用完，未實測。
+  - Codex：1.2.0 未實機測試。額度已用完，依 Codex CLI 於 2026-12-26 的訊息，2026-12-31 06:48 UTC 重置。
+  - 推送分支：未通過（見上）。
+  - L3 截圖：未取得。候選版的面板需要載入為開發外掛，會覆蓋已安裝的外掛，因此未載入。可行的做法：獨立的 Orca 環境，或 1.2.0 正式更新後再截圖。
+  - 個人帳號的 5 小時用量上限：未確認。找不到唯讀的用量查詢方式（`orca account list` 只列出帳號），因此不確定該帳號目前的用量。
