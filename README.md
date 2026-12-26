@@ -160,6 +160,8 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 
 **Why can’t my Bot see the tools?** Orca controls delivery by client and workspace. Bots need separate host MCP access. Some clients omit session information. If the plugin cannot verify the scope, it declines the request. A local Bot with permission to run commands can use the verified CLI below. Otherwise use the sidebar. The plugin does not edit Agent settings.
 
+**Codex chats.** Codex starts MCP servers with only a short list of variables, so the server cannot see the Orca session by itself and never guesses it. When `cloud_capabilities` returns `missing_orca_context` with a `command`, run that one command in the chat's own shell. It starts the plugin's `run.mjs` with the same operation. It works only where that shell has `ORCA_AGENT_SESSION_ID` and `ORCA_CLI_COMMAND`. In a stand-in test, Codex's `shell_environment_policy.inherit = "core"` removed both from a process that had them, and Orca's app-server settings kept them. If the command prints `missing_orca_context` again, or the shell cannot run it, use the sidebar. Codex may ask you to approve the command, and its sandbox may block Orca. Tested on Windows with a stand-in install only.
+
 [Tool schemas](scripts/mcp-server.mjs) · [Plugin manifest](orca-plugin.json) · [Optional skill for local agents](skills/orca-cloud-tasks/SKILL.md) · [Client compatibility](docs/AGENT-DISCOVERY.md)
 
 The optional skill requires separate installation and uses the same authorization checks.

@@ -12,7 +12,9 @@
 
 - [啟動器](../scripts/pin-mcp.mjs)把入口檔案雜湊固定在 manifest 和選用技能，啟動時只從本機租約取得位置。修改 [MCP 程式](../scripts/mcp-server.mjs)後執行 `node scripts/pin-mcp.mjs` 並檢視兩處差異。不可執行目前專案下的同名檔案。
 - 工具呼叫先核對本機正式安裝、原生會話、隨附 CLI 和目錄內容雜湊。Orca 的 `mcp list` 只列工作區開關數量。若僅開放指定工作區或設有排除項目，這一版無法證明目前工作區獲准，因此拒絕工具呼叫。保留原設定，側欄仍可用。
-- 新對話先試 `cloud_capabilities`。出現 `missing_orca_context` 時，若使用者已允許安裝技能，將同版 [orca-cloud-tasks](../skills/orca-cloud-tasks/SKILL.md) 整個資料夾連同 `scripts` 交給支援的技能安裝器。命令端需繼承真實會話與 Orca CLI。若仍無法驗明，停在側欄操作。不得補造環境變數或代按送出。
+- 新對話先試 `cloud_capabilities`。出現 `missing_orca_context` 時，若回應附有 `command`，在同一對話的 shell 執行一次該命令，即外掛安裝目錄內 [run.mjs](../skills/orca-cloud-tasks/scripts/run.mjs) 的同一操作。外掛不安裝任何技能。該 shell 若沒有 Orca 會話，命令會再次回報 `missing_orca_context`，改用側欄。不得補造環境變數或代按送出。
+- **Codex 的 MCP 環境（1.3.1 實測，Codex 0.179.0）。** Codex 啟動 stdio 伺服器時只保留一份白名單、`env_vars` 列出的變數名稱，以及設定裡的 `env`。Orca 為外掛伺服器傳給 Codex 的參數只有 `command`、`args` 與 `env`，沒有 `env_vars`。探針只記錄變數名稱：Orca 在父程序設定的 `ORCA_AGENT_SESSION_ID`、`ORCA_CLI_COMMAND` 都沒有進入伺服器。`env` 的值是字面字串，`$ORCA_AGENT_SESSION_ID` 不會展開。`tools/call` 的 `_meta` 只有 Codex 自己的 `threadId` 與 `progressToken`，`initialize` 沒有 `_meta`。因此伺服器無法自行證明 Orca 會話，也不會猜測或由模型提供。
+- **Codex 的退路與限制。** 上述命令能成功，只在它執行的 shell 真的帶有 `ORCA_AGENT_SESSION_ID` 與 `ORCA_CLI_COMMAND` 時。替身測試中，設定 `shell_environment_policy.inherit = "core"`（與本機設定相同）時，只設在 Codex 父程序上的這兩個變數不會進入 shell 工具；Orca 的 app-server 對話以 `shell_environment_policy.set` 傳入時，兩者都保留，且命令通過上下文檢查，在安裝驗證處回報 `unverified_install`（替身沒有真正的 Orca CLI）。以終端機啟動、只帶 MCP 參數的 Codex，預期會再次回報 `missing_orca_context`。命令在 Codex 中需經核准，沙箱可能擋住 Orca CLI，這兩點未在已安裝外掛上測試。命令只使用此伺服器自己的 Node 執行檔，路徑含空白時改用 shell 的 `node`，該 PATH 在 `core` 設定下未驗證。
 - [官方目錄](https://github.com/stablyai/orca-plugins/blob/f19c8e60f1f5612efd66dc9dcbfbb7507560d09d/orca-catalog.json)與[社群目錄](https://github.com/stablyai/orca-community-plugins/blob/ec2481ef00b9dabdbd7677666109c793fc9c8bab/orca-catalog.json)以每個外掛的 `releases[0].contributes` 按種類去重。此快照中官方 48 個、社群 1,533 個。社群 1,067 個有面板，108 個宣告 MCP，其中 78 個也有面板。這是目錄統計，不代表下載數或可用率。
 
 ## 從使用者角度驗收
@@ -68,9 +70,11 @@
 
 ```sh
 npm ci
-node --import tsx --test scripts/dispatch-lab.test.mjs scripts/agent-command.test.mjs scripts/mcp-server.test.mjs
+node --import tsx --test scripts/dispatch-lab.test.mjs scripts/agent-command.test.mjs scripts/mcp-server.test.mjs scripts/shell-refusal.test.mjs
 npm run verify
 ```
+
+1.3.1 的 `scripts/shell-refusal.test.mjs` 把同一條命令交給 bash、Windows PowerShell 與 cmd 執行，確認收到的 JSON 與原文逐位元相同（含引號、`$`、反引號、百分號、驚嘆號、中文與換行）。這些測試用替身執行檔，不會送出任何雲端任務。
 
 在 `09f732c` 的隔離副本，Orca 1.4.322 已接受加入單一測試用 stdio 宣告的 manifest，`validate` 與 `inspect` 通過，仍需核准。測試命令不存在，未註冊或啟動伺服器。離線測試共 20 項通過。此結果只支持下一步做安裝版原型。
 

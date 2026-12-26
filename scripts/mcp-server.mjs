@@ -138,7 +138,7 @@ export function installedCaller(root) {
     return result.result
   }
   return async (command, input) => {
-    if (!value || !session) return { error: 'missing_orca_context', action: 'Use the optional orca-cloud-tasks skill from the same local Orca session if installed, or use the sidebar. Never supply a session ID.' }
+    if (!value || !session) return missingContext(root, command, input)
     const bare = bareCliCommands.includes(value)
     if (!bare && !cliShape(value)) return { error: 'unexpected_cli_command' }
     if (!isAbsolute(root) || basename(dirname(root)) !== key || !/^[a-f0-9]{64}$/.test(installHash) ||
@@ -171,6 +171,38 @@ export function installedCaller(root) {
       throw err
     }
   }
+}
+
+// Codex starts MCP servers with a reduced environment, so this server may not see the Orca session that the chat's
+// shell has. The refusal then names one command for the same operation, to run in that shell. The install root comes
+// from the verified launcher, never from the model. Acknowledgement carries a receipt, so it gets no command.
+const shellSafePath = /^[A-Za-z0-9 ._:/()@+,=~-]+$/
+const shellCommandLimit = 7000
+const shellNodePath = /^(?:\/|[A-Za-z]:\/)[A-Za-z0-9._\/@+,=~-]+$/
+export function shellCommand(root, name, input) {
+  try {
+    if (!isAbsolute(root) || basename(dirname(root)) !== key || !/^[a-f0-9]{64}$/.test(basename(root)) ||
+        realpathSync(root) !== root || name === 'cloud_ack' || !tools.some(t => t.name === name)) return null
+    const runner = join(root, 'skills', 'orca-cloud-tasks', 'scripts', 'run.mjs')
+    if (!regularFile(runner)) return null
+    const path = runner.replaceAll('\\', '/')
+    if (!shellSafePath.test(path)) return null
+    // Base64 and the path contain nothing a shell reads specially, and the code has no double quote, dollar, backtick, percent or backslash.
+    const body = Buffer.from(JSON.stringify(input), 'utf8').toString('base64')
+    const code = `const c=require('child_process');const r=c.spawnSync(process.execPath,['${path}','${name}'],{input:Buffer.from('${body}','base64'),stdio:['pipe','inherit','inherit'],windowsHide:true});process.exitCode=r.status??1`
+    // This server's own Node, when its path needs no quotes in bash, PowerShell or cmd. Otherwise the shell's PATH.
+    const node = process.execPath.replaceAll('\\', '/')
+    const command = `${shellNodePath.test(node) ? node : 'node'} -e "${code}"`
+    return command.length <= shellCommandLimit ? command : null
+  } catch { return null }
+}
+
+function missingContext(root, command, input) {
+  const name = tools[commands.indexOf(command)]?.name
+  const runnable = shellCommand(root, name, input)
+  if (runnable) return { error: 'missing_orca_context', action: 'Run the command once in this chat\'s shell and report its output as data. It works only where that shell has the Orca session: if the command prints missing_orca_context, or the shell cannot run it, use the sidebar. Never set or change Orca variables and never supply a session ID.', command: runnable }
+  if (name === 'cloud_ack') return { error: 'missing_orca_context', action: 'Acknowledge later from a chat with Orca context. The delivery stays pending until then. Never resend the task.' }
+  return { error: 'missing_orca_context', action: 'Use the sidebar. Never supply a session ID.' }
 }
 
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
