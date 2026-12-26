@@ -1,6 +1,6 @@
 // What is known about a task whose status is unknown: one enumerated kind per reason code.
 // The table is exhaustive on purpose: a new reason code fails to compile until someone decides its kind.
-import type { ReasonCode } from './types'
+import type { Evidence, ReasonCode } from './types'
 
 export const UNKNOWN_KINDS = ['closed', 'silent', 'error', 'unreadable', 'unsent', 'unchecked', 'restart', 'stopped_no_answer', 'followup_unsent', 'still_working', 'waiting_answer', 'other'] as const
 export type UnknownKind = typeof UNKNOWN_KINDS[number]
@@ -75,4 +75,22 @@ const KIND: Record<ReasonCode, UnknownKind> = {
 
 export function unknownKind(code: ReasonCode | undefined): UnknownKind | undefined {
   return code === undefined ? undefined : KIND[code]
+}
+
+// The checks that end a Claude turn for good: the status is still unknown, and the code is the check's, not the reading's.
+const ENDED_CHECKS: ReadonlySet<ReasonCode> = new Set<ReasonCode>(['claude_checks_off', 'claude_checks_over'])
+
+/**
+ * The reason to show for a task, from its evidence. When the checks ended while a Claude question was open, that is
+ * the question: the entry before the ending holds the question, and the ending carries the same text. A reading with
+ * text of its own (an unreadable page, an error, an answer) differs from the question, and a question without text
+ * is not claimed. Only the shown reason changes; the stored evidence and the status do not.
+ */
+export function shownReason(evidence: readonly Evidence[]): ReasonCode | undefined {
+  const last = evidence.at(-1)
+  if (last === undefined) return undefined
+  if (!ENDED_CHECKS.has(last.code)) return last.code
+  const before = evidence.at(-2)
+  const open = before?.code === 'claude_question' && before.detail !== undefined && last.detail === before.detail
+  return open ? 'claude_question' : last.code
 }

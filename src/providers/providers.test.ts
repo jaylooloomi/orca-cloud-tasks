@@ -6,13 +6,14 @@ import { delimiter, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { asAtStart, memoryKv, record, type MemoryKv } from '../core/fakes'
-import { PAGE, stamp, unknownOf, history } from '../core/history'
+import { attention, PAGE, stamp, unknownOf, history } from '../core/history'
 import { scrub } from '../core/private'
 import { ENDED, STARTS } from '../core/screen'
 import type { Provider } from '../core/provider'
 import { TaskService, type Options } from '../core/service'
 import { StorageError, TaskStore } from '../core/store'
 import { rowOf } from '../core/view'
+import { MAX_CHECKS } from '../core/schedule'
 import { plain, PROVIDERS, type ProviderId, type TaskRecord, type TaskStatus } from '../core/types'
 import { AntigravityProvider } from './antigravity'
 import { ClaudeProvider } from './claude'
@@ -874,26 +875,6 @@ describe('claude', () => {
     assert.equal(unknownOf(row), true)
   })
 
-  it('does not archive a Claude task that a manual check found waiting for the answer, and brings it back from the archive', async () => {
-    const s = await setup({ check: scripted(ASKING).check })
-    const id = await s.send('claude', 'x')
-    await s.reach(id, 'running')
-    await goOn(s, id, 1)
-    s.auto.on = false
-    await s.service.tick()
-    const before = rowOf(s.task(id))
-    assert.deepEqual([before.status, before.unknownKind], ['unknown', 'unchecked'])
-    const marks = [stamp(before)]
-    assert.equal(history([{ task: before }], marks, true, 'all', null, PAGE).visible.length, 1, 'archived while nobody checks it')
-    await s.service.check(id)
-    const after = rowOf(s.task(id))
-    assert.deepEqual([after.status, last(s.task(id)).code, after.unknownKind], ['unknown', 'claude_question', 'waiting_answer'])
-    assert.equal(stamp(after), stamp(before), 'the stamp does not change with the code')
-    assert.equal(unknownOf(after), false)
-    const view = history([{ task: after }], marks, false, 'all', null, PAGE)
-    assert.deepEqual([view.visible.length, view.archivedCount], [1, 0])
-  })
-
   it('does not stay running when the automatic checks are turned off later', async () => {
     const s = await setup({ check: scripted(WORKING).check })
     const id = await s.send('claude', 'x')
@@ -902,6 +883,72 @@ describe('claude', () => {
     await s.service.tick()
     assert.equal(s.task(id).status, 'unknown')
   })
+
+    it('is shown as waiting when automatic checks are turned off, and cannot be archived', async () => {
+      const s = await setup({ check: scripted(ASKING).check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 1)
+      s.auto.on = false
+      await s.service.tick()
+      const row = rowOf(s.task(id))
+      assert.deepEqual([row.status, last(s.task(id)).code, row.unknownKind], ['unknown', 'claude_checks_off', 'waiting_answer'])
+      assert.equal(unknownOf(row), false)
+      assert.equal(history([{ task: row }], [], false, 'all', null, PAGE).unknown.length, 0, 'not in the batch')
+      assert.equal(attention(row), true, 'it counts as needing attention')
+    })
+
+    it('is shown as waiting when the last automatic check is used up, and cannot be archived', async () => {
+      const s = await setup({ check: scripted(ASKING).check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 40)
+      const row = rowOf(s.task(id))
+      assert.deepEqual([row.status, last(s.task(id)).code, row.unknownKind], ['unknown', 'claude_checks_over', 'waiting_answer'])
+      assert.equal(unknownOf(row), false)
+    })
+
+    it('is not shown as waiting when the last check cannot read the page, even with text of its own', async () => {
+      const { asked, check } = scripted(...[...Array<string>(MAX_CHECKS - 1).fill(ASKING), 'broken'])
+      const s = await setup({ check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 40)
+      assert.equal(asked.length, MAX_CHECKS, 'the broken page is the last check')
+      assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail], ['claude_checks_over', 'no access'])
+      assert.equal(rowOf(s.task(id)).unknownKind, 'unreadable')
+      assert.equal(unknownOf(rowOf(s.task(id))), true)
+    })
+
+    it('is not shown as waiting once the answer has arrived', async () => {
+      const s = await setup({ check: scripted(ASKING, WORKING).check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 1)
+      await goOn(s, id, 1)
+      assert.equal(s.task(id).status, 'running')
+      s.auto.on = false
+      await s.service.tick()
+      assert.equal(rowOf(s.task(id)).unknownKind, 'unchecked')
+      assert.equal(last(s.task(id)).detail, undefined)
+    })
+
+    it('comes back from the archive when a check finds the question open again', async () => {
+      const s = await setup({ check: scripted(ASKING, WORKING, ASKING).check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 1)
+      await goOn(s, id, 1)
+      s.auto.on = false
+      await s.service.tick()
+      const archived = rowOf(s.task(id))
+      const marks = [stamp(archived)]
+      assert.equal(history([{ task: archived }], marks, true, 'all', null, PAGE).visible.length, 1, 'archived as unchecked')
+      await s.service.check(id)
+      const found = rowOf(s.task(id))
+      assert.equal(found.unknownKind, 'waiting_answer')
+      assert.equal(history([{ task: found }], marks, false, 'all', null, PAGE).visible.length, 1, 'back in the list')
+    })
 
   it('finds a session again that the person continued in the browser', async () => {
     const s = await setup({ check: scripted(FINISHED, WORKING, FINISHED).check })

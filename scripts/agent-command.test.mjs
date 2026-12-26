@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-const { execute, pump } = await import('./agent-command.mjs')
+const { execute, pump, writeReason } = await import('./agent-command.mjs')
 const { AgentFeed } = await import('../src/agent-feed.ts')
 const { FakeProvider } = await import('../src/core/fakes.ts')
 
@@ -520,4 +520,20 @@ test('the feed and the helper read the same answer: whitespace and invisible cha
   assert.equal(summary(task('\u200b')).answeredTurn, undefined)
   assert.equal(summary(task(' \t ')).answeredTurn, undefined)
   assert.equal(summary(task('ok')).answeredTurn, 1)
+})
+
+test('the reason file of a Claude row says the open question when the checks ended, as the panel does', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'reason-question-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const id = '0'.repeat(31) + '5'
+  const ask = { at: 1, status: 'needs_input', code: 'claude_question', detail: 'red or blue?' }
+  const ended = (detail, code = 'claude_checks_off') => ({ at: 2, status: 'unknown', code, ...(detail === undefined ? {} : { detail }) })
+  const reasonOf = evidence => {
+    writeReason(dir, { id, status: 'unknown', turns: 1, updatedAt: 5, evidence })
+    return JSON.parse(readFileSync(join(dir, id + '.json'), 'utf8')).reason
+  }
+  assert.equal(reasonOf([ask, ended('red or blue?')]), 'claude_question')
+  assert.equal(reasonOf([ask, ended('red or blue?', 'claude_checks_over')]), 'claude_question')
+  assert.equal(reasonOf([ask, ended('no access')]), 'claude_checks_off')
+  assert.equal(reasonOf([ended(undefined)]), 'claude_checks_off')
 })
