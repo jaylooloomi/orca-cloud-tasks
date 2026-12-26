@@ -667,3 +667,4 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 第一次 verify:repeat 3 300（pushed commit 5f6e740，三次中的第一次）失敗：`orca plugin test` 的 `scripts.test.ts` 的一個測試等待 PowerShell 持有的事件檔鎖 15 秒後逾時（`timed out waiting for the event file lock`）；其餘兩次通過（同一 commit）。這是計時敏感的 Windows 測試，尚未修改；未放寬測試。
 - 測試新增：`tasks.setSuggest` 在租約無法寫入時回報失敗，設定已存下（worker.test.ts）。這個測試先前因為 CLI 圍欄不是家目錄而沒有實際執行，已修正為在測試中把圍欄設為家目錄（不啟動任何 CLI）。
 - 程序清理的說明：為停止第一次 verify:repeat，我以命令列比對停止了 11 個程序，比對樣式是 `*repeat-verify*`、`*orca plugin test*`、`*verify:repeat*`（PowerShell 的 `Get-CimInstance Win32_Process` 過濾後 `Stop-Process -Force`）。那些程序的明細未留存，無法確認是否都屬於本次執行。之後只停止自己啟動、並以程序 ID 記錄的程序。
+- 最終驗證：pushed commit adc07c4 的 CI 三個系統（windows-latest、macos-26-intel、ubuntu-latest）全部成功（macOS 逾時 120 秒僅作記錄）。`npm run verify:repeat -- 3 300` 於 adc07c4：3 of 3 通過（8 項檢查各次全部通過），期間檔案未改變，exit 0。本條紀錄是之後唯一的文件提交。
