@@ -5,7 +5,8 @@ import { directory, read } from './agent-files'
 import { basename, dirname, join, delimiter, isAbsolute } from 'node:path'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { PROVIDERS, STATUSES, type ProviderId } from './core/types'
+import { PROVIDERS, REASONS, STATUSES, type ProviderId, type ReasonCode } from './core/types'
+import { unknownKind } from './core/unknown'
 import type { TaskRow } from './core/view'
 import { SERVICE_NAMES } from './i18n'
 import { publishSlots, slots } from './capacity'
@@ -50,12 +51,25 @@ function parse(name: string, source: string, now: number): TaskRow | undefined {
     shortTitle: SERVICE_NAMES[provider] + ' #' + id.slice(0, 8) }
 }
 
+/** The reason of an unknown row lives in its own file: a 1.3.0 reader rejects any extra field of a row. */
+function reasonOf(path: string): { reason?: ReasonCode; missing: boolean } {
+  try {
+    const why = JSON.parse(read(path, 4096))
+    const reason = why?.version === 1 && REASONS.includes(why.reason) ? why.reason as ReasonCode : undefined
+    return { reason, missing: false }
+  } catch {
+    return { missing: true }
+  }
+}
+
 export class AgentFeed {
   private readonly base: string
   private readonly root: string
   private readonly lease: string
   private written?: string
   private pumping = false
+  /** An unknown row has no reason file yet (written by 1.3.0 or older): the helper refreshes it. */
+  private missingReason = false
 
   constructor(home: string) {
     this.base = join(home, '.orca-cloud-tasks')
@@ -163,6 +177,7 @@ export class AgentFeed {
   rows(now = Date.now(), installed = false): TaskRow[] {
     const pending = this.deliveries(now, installed)
     const list = this.recent(now)
+    if (installed && this.missingReason && !this.pumping && this.written) this.pulse()
     const byId = new Map(list.map(r => [r.id, r]))
     for (const row of pending) {
       const current = byId.get(row.id)
@@ -177,6 +192,7 @@ export class AgentFeed {
     const path = join(this.root, 'rows')
     if (!directory(this.base, false) || !directory(this.root, false) || !directory(path, false)) return []
     const rows: TaskRow[] = []
+    this.missingReason = false
     const dir = opendirSync(path)
     try {
       for (let i = 0; i < 512; i++) {
@@ -185,7 +201,14 @@ export class AgentFeed {
         if (!item.isFile() || !/^[a-f0-9]{32}\.json$/.test(item.name)) continue
         try {
           const row = parse(item.name, read(join(path, item.name)), now)
-          if (row) rows.push(row)
+          if (row && row.status === 'unknown') {
+            const { reason, missing } = reasonOf(join(path, item.name.replace(/\.json$/, '.why')))
+            if (missing) this.missingReason = true
+            const why = unknownKind(reason)
+            // Antigravity stopped with its answer read: the same test as core/agy-answer.ts, from fields the row has.
+            const stoppedAnswer = row.provider === 'antigravity' && reason === 'agy_stopped' && row.answeredTurn === row.turns
+            rows.push({ ...row, ...(why ? { unknownKind: why } : {}), ...(stoppedAnswer ? { stoppedAnswer: true as const } : {}) })
+          } else if (row) rows.push(row)
         } catch { /* One invalid or disappearing row must not hide its neighbours. */ }
       }
     } finally { dir.closeSync() }

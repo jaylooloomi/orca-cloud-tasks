@@ -5,6 +5,7 @@ import { offersFollowUp } from './followup'
 import { clip, type Evidence, type ProviderId, type TaskRecord, type TaskStatus } from './types'
 import { scrub } from './private'
 import { stopWay, type StopWay } from './stop'
+import { unknownKind, type UnknownKind } from './unknown'
 
 const TITLE_CHARS = 160
 const REASON_CHARS = 200
@@ -74,10 +75,13 @@ export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'panel' | 'shortTitl
   stoppedAnswer?: true
   /** Only the follow-up flag goes to the list (core/followup.ts). */
   followUp?: true
+  /** For an unknown task: what is known about it, one enumerated kind (core/unknown.ts). */
+  unknownKind?: UnknownKind
 }
 
 /** Explicit allowlist for tasks.list. A new detail field must never reach the panel by default. */
 export function rowOf(t: TaskRecord): TaskRow {
+  const why = t.status === 'unknown' ? unknownKind(t.evidence.at(-1)?.code) : undefined
   return {
     id: t.id,
     ...(t.panel === true ? { panel: true as const } : {}),
@@ -90,7 +94,8 @@ export function rowOf(t: TaskRecord): TaskRow {
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
     turns: t.turns,
-    ...(stoppedWithAnswer({ provider: t.provider, status: t.status, reason: t.evidence.at(-1), reply: t.lastReply, replyTurn: t.replyTurn, turns: t.turns }) ? { stoppedAnswer: true as const } : {})
+    ...(stoppedWithAnswer({ provider: t.provider, status: t.status, reason: t.evidence.at(-1), reply: t.lastReply, replyTurn: t.replyTurn, turns: t.turns }) ? { stoppedAnswer: true as const } : {}),
+    ...(why ? { unknownKind: why } : {})
   }
 }
 

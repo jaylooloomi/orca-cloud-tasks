@@ -1,7 +1,7 @@
 import './agent-runtime.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -420,4 +420,20 @@ test('cloud_wait on a Claude turn stopped by the account limit: failed, its word
   const stopped = await execute('wait', { id, key, timeoutMs: 0 }, options)
   assert.deepEqual([stopped.status, stopped.reason, stopped.says, stopped.reply], ['failed', 'claude_stopped', LIMIT, undefined])
   assert.equal(stopped.timedOut, undefined)
+})
+
+test('an unknown task writes its enumerated reason to a file of its own, and no other status does', async () => {
+  const { writeReason } = await import('./agent-command.mjs')
+  const rows = mkdtempSync(join(tmpdir(), 'reasons-'))
+  try {
+    const task = (status, code) => ({ id: 'a'.repeat(32), status, evidence: code ? [{ code, at: 1, status }] : [] })
+    writeReason(rows, task('unknown', 'agy_stopped'))
+    assert.deepEqual(JSON.parse(readFileSync(join(rows, 'a'.repeat(32) + '.why'), 'utf8')), { version: 1, reason: 'agy_stopped' })
+    writeReason(rows, task('unknown', 'a sentence the person never saw'))
+    assert.deepEqual(JSON.parse(readFileSync(join(rows, 'a'.repeat(32) + '.why'), 'utf8')), { version: 1 })
+    writeReason(rows, task('done', 'codex_done'))
+    assert.equal(existsSync(join(rows, 'a'.repeat(32) + '.why')), false)
+  } finally {
+    rmSync(rows, { recursive: true, force: true })
+  }
 })

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { randomBytes, createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promptProblem } from '../src/core/prompt.ts'
+import { REASONS } from '../src/core/types.ts'
 import { canContinue } from '../src/core/followup.ts'
 import { TaskService } from '../src/core/service.ts'
 import { TaskStore, isTaskRecord } from '../src/core/store.ts'
@@ -280,6 +281,11 @@ function repair(root, db, now) {
     }
   }
   if (changed) persist(root, db)
+  // Rows written before the reason file existed are refreshed here, from the private record only.
+  for (const task of tasks) {
+    if (task.status !== 'unknown') continue
+    try { writeReason(directory(join(root, 'rows'), true), task) } catch { /* A damaged file must not block other deliveries. */ }
+  }
   for (const task of tasks) {
     if (!db.routes?.[task.id]) continue
     const row = summary(task)
@@ -288,6 +294,18 @@ function repair(root, db, now) {
       if (!checkFile(file, 4096) || readFileSync(file, 'utf8') !== JSON.stringify(row)) write(file, row, 4096)
     } catch { /* A damaged display file must not block other deliveries. */ }
   }
+}
+
+// Old readers reject any extra field of a row, so the reason of an unknown task has a file of its own.
+// It holds one enumerated code, never text. Other statuses have none.
+export function writeReason(rows, task) {
+  const file = join(rows, task.id + '.why')
+  if (task.status !== 'unknown') {
+    try { unlinkSync(file) } catch { /* Nothing to remove. */ }
+    return
+  }
+  const code = task.evidence?.at(-1)?.code
+  write(file, { version: 1, ...(REASONS.includes(code) ? { reason: code } : {}) }, 4096)
 }
 
 function persist(root, db) {
@@ -582,6 +600,7 @@ async function step(cmd, input, options, root) {
     try {
       const rows = directory(join(root, 'rows'), true)
       write(join(rows, id + '.json'), row, 4096)
+      writeReason(rows, task)
     } catch { result.feedUnavailable = true }
   }
   const pending = Object.values(db.inbox ?? {}).findLast(d => d.taskId === id && d.turn === turns && d.owner === owner &&

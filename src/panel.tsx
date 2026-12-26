@@ -2,7 +2,7 @@ import { atom, Badge, Box, Button, Code, env, Heading, Image, List, ListItem, pl
 import { explainFollowUp, explainState } from './core/explain'
 import { MAX_PROMPT_CHARS, PROVIDERS, type ProviderId } from './core/types'
 import { displayName, type TaskDetail, type TaskRow } from './core/view'
-import { langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang } from './i18n'
+import { langOf, reasonText, SERVICE_NAMES, statusText, ui, unknownNext, type Lang } from './i18n'
 import type { Answer, PanelState } from './protocol'
 import { historyChanged, refreshHistory, taskHistory } from './history-controls'
 
@@ -360,8 +360,9 @@ function details(row: TaskRow, lang: Lang) {
     const match = (read(tasks) ?? []).filter(r => r.provider === row.provider && r.id.startsWith(short))
     return (
       <Stack gap="xs">
-        {row.pendingDelivery ? <Text size="sm">{statusText(lang, row.status, row.queued, row.stoppedAnswer)} · {t('delivering')} × {row.pendingDelivery}</Text> : null}
+        {row.pendingDelivery ? <Text size="sm">{statusText(lang, row.status, row.queued, row.stoppedAnswer, row.unknownKind)} · {t('delivering')} × {row.pendingDelivery}</Text> : null}
         <Text muted size="sm">{row.pendingDelivery ? t('recover') : t('agent')}</Text>
+        {row.stoppedAnswer ? <Text size="sm">{t('agentStoppedAnswer')}</Text> : unknownNext(lang, row.unknownKind) ? <Text size="sm">{unknownNext(lang, row.unknownKind)}</Text> : null}
         {match.length === 1 && /^[a-f0-9]{32}$/.test(row.id)
           ? <Text size="sm">{[t('query'), SERVICE_NAMES[row.provider] + ' #' + short, t('notAgain')].join(' ').trim()}</Text>
           : null}
@@ -462,7 +463,7 @@ function priority(t: TaskRow): number {
 
 function status(t: TaskRow, lang: Lang) {
   if (t.pendingDelivery) return <Badge tone="warning">{ui(lang, 'delivering')}</Badge>
-  const text = statusText(lang, t.status, t.queued, t.stoppedAnswer)
+  const text = statusText(lang, t.status, t.queued, t.stoppedAnswer, t.unknownKind)
   switch (t.status) {
     case 'needs_input': return <Badge tone="warning">{ui(lang, 'waiting')}</Badge>
     case 'starting':
@@ -476,7 +477,7 @@ function status(t: TaskRow, lang: Lang) {
           : <Text muted size="xs">{ui(lang, 'ended')}</Text>
       }
   }
-  return <Text muted size="xs">{statusText(lang, 'unknown', false, t.stoppedAnswer)}</Text>
+  return <Text muted size="xs">{statusText(lang, 'unknown', false, t.stoppedAnswer, t.unknownKind)}</Text>
 }
 
 function defaultName(task: TaskRow) {

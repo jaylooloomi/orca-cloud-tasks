@@ -47,6 +47,13 @@ export default defineCheck({
   unreadable: scene([], 'dark', 1),
   suggestOn: suggestOn(),
   suggestOnLight: suggestOn('light'),
+  // Unknown rows: what is known about each, and the one stopped with its answer (no longer counted as needing attention).
+  unknown: scene([
+    sample('10', '核對匯出檔案', { status: 'unknown', provider: 'antigravity', turns: 1, replyTurn: 1, lastReply: 'Sample answer',
+      evidence: [{ at: 1, status: 'unknown', code: 'agy_stopped' }] }),
+    sample('11', '同步設定', { status: 'unknown', provider: 'codex', evidence: [{ at: 1, status: 'unknown', code: 'launch_unclear' }] }),
+    sample('12', '更新文件', { status: 'unknown', provider: 'claude', evidence: [{ at: 1, status: 'unknown', code: 'claude_unreadable' }] })
+  ]),
   narrow: scene([
     sample('6', '檢查購物車跨裝置結帳流程與付款服務的例外處理並補上測試', { status: 'needs_input' }),
     sample('7', '更新文件', { status: 'failed' }),

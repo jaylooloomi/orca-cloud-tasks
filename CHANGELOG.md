@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1 (unreleased)
+
+- Archive tasks whose status is unknown. Expanded, **Archive task** works for them, and **Archived** restores them. **Organize → Archive unknown · N** appears only when N > 0 and follows the same confirmation and filter rules as **Archive finished**. Running, starting, queued, waiting, draft and undelivered tasks cannot be archived. Archiving only moves rows: it never stops, deletes, checks or sends anything.
+- A plain re-check that changes nothing does not bring an archived task back. New progress or a follow-up does.
+- An unknown task says what is known instead of a bare **Unknown**: terminal closed, no activity for a while, result not readable, not sure it was sent, or restarted before sending. Each comes with its next step in the expanded view. Tasks started by an agent get this too; their reason is a single enumerated code in a file of its own, and rows written by 1.3.0 are refreshed by the helper without a service call.
+- **Needs attention** no longer counts an Antigravity task that stopped with its answer already in the chat. One with an undelivered result still counts. Its label and follow-up are unchanged.
+
 ## 1.3.0 (2026-12-26)
 
 - Add the **Suggest cloud** switch, off by default, below the panel's task box and in the plugin's settings. While it is on, an agent may ask once per piece of work whether to use a cloud agent for heavy computation, public research or independent parallel analyses. A suggestion never sends, drafts or uses quota. Only an explicit yes leads to one send, through the existing dispatch path.

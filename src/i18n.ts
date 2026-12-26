@@ -3,6 +3,7 @@
 // shown as received. The types make sure that no code lacks a text in either language.
 import { stoppedWithAnswer } from './core/agy-answer'
 import type { ProviderId, ReasonCode, TaskRecord, TaskStatus } from './core/types'
+import type { UnknownKind } from './core/unknown'
 
 export type Lang = 'en' | 'zh-TW'
 type Both = readonly [en: string, zh: string]
@@ -27,10 +28,36 @@ const STATUS: Record<TaskStatus | 'queued', Both> = {
   unknown: ['Unknown', '狀態不明']
 }
 
-export function statusText(lang: Lang, status: TaskStatus, queued = false, stoppedAnswer = false): string {
+/** What is known about an unknown task. `other` keeps the plain Unknown. */
+const WHY: Record<UnknownKind, Both> = {
+  closed: ['Terminal closed', '終端機已關閉'],
+  silent: ['No activity for a while', '很久沒有動靜'],
+  unreadable: ['Result not readable', '無法讀取結果'],
+  unsent: ['Not sure it was sent', '不確定是否已送出'],
+  restart: ['Restarted before sending', '重新啟動前尚未送出'],
+  other: STATUS.unknown
+}
+
+/** The next step for an unknown task, or undefined when the plain status is all there is. */
+const NEXT: Record<UnknownKind, Both | undefined> = {
+  closed: ['Check its terminal or session. The plugin cannot tell whether the turn finished.', '請查看它的終端機或對話；外掛無法判斷這一輪是否已完成。'],
+  silent: ['Check its terminal or session. The plugin has not sent anything again.', '請查看它的終端機或對話。外掛沒有重新送出任何內容。'],
+  unreadable: ['Check the service page. The plugin could not read the result.', '請到服務網頁確認結果，外掛無法讀取。'],
+  unsent: ['Check the service page first. Do not send it again.', '請先到服務網頁確認，不要重新送出。'],
+  restart: ['Nothing was handed to the service. Whether to send it again is your choice.', '沒有交給服務。是否重新送出由你決定。'],
+  other: undefined
+}
+
+export function statusText(lang: Lang, status: TaskStatus, queued = false, stoppedAnswer = false, why?: UnknownKind): string {
   // Only an Antigravity stop with its answer (core/agy-answer.ts). The stored status stays unknown.
   if (status === 'unknown' && stoppedAnswer) return pick(lang, ['Stopped, answer available', '已停止，有答案'])
+  if (status === 'unknown' && why) return pick(lang, WHY[why])
   return pick(lang, STATUS[status === 'pending' && queued ? 'queued' : status] ?? STATUS.unknown)
+}
+
+export function unknownNext(lang: Lang, why: UnknownKind | undefined): string | undefined {
+  const text = why ? NEXT[why] : undefined
+  return text === undefined ? undefined : pick(lang, text)
 }
 
 const REASON: Record<ReasonCode, Both> = {
@@ -263,6 +290,8 @@ const UI = {
   restoreBatch: ['Restore matches', '還原符合項目'],
   confirmArchive: ['Confirm archive', '確認封存'],
   archiveNote: ['Includes older matches. Moves rows only. You can restore them while retained.', '包含未展開的舊紀錄。只從清單收起，保留期間可還原。'],
+  archiveUnknown: ['Archive unknown', '封存狀態不明'],
+  agentStoppedAnswer: ['The answer is in the original chat.', '答案在原本的對話中。'],
   archiveCancel: ['Cancel', '取消'],
   archivedList: ['Archived', '已封存'],
   backList: ['Back to tasks', '回任務清單'],

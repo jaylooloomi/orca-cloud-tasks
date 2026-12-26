@@ -190,6 +190,34 @@ test('a new turn empties the archive without trapping the next archive operation
   await v.press(button('確認封存 · 1'))
   assert.ok(tree().includes('Alpha') && !tree().includes('Beta'))
 })
+test('an unknown task, agent-started or stopped with its answer, is archived and restored from organize, never counted as hidden', async () => {
+  let items = [
+    task({ id: 'stale', provider: 'codex', status: 'unknown', shortTitle: 'Stale', evidence: [{ at: 1, status: 'unknown', code: 'codex_outcome_unknown' }] } as Partial<TaskRecord>),
+    task({ id: 'stopped', provider: 'antigravity', status: 'unknown', shortTitle: 'Stopped', lastReply: 'kept', replyTurn: 1, turns: 1,
+      evidence: [{ at: 1, status: 'unknown', code: 'agy_stopped' }] } as Partial<TaskRecord>),
+    task({ id: 'broken', provider: 'claude', status: 'failed', shortTitle: 'Broken' })
+  ]
+  const { tree, refresh } = await show(() => state(items))
+  const v = panel!
+  await v.press(button('篩選'))
+  await v.press(button('已結束'))
+  assert.ok(tree().includes('未顯示的待處理任務'))
+  await v.press(button('清除篩選'))
+  await v.press(button('整理'))
+  assert.ok(v.find(button('封存狀態不明 · 2')))
+  assert.ok(v.find(button('封存已結束 · 1')))
+  await v.press(button('封存狀態不明 · 2'))
+  await v.press(button('確認封存 · 2'))
+  assert.ok(!tree().includes('Stale') && !tree().includes('Stopped') && tree().includes('Broken'))
+  // A plain check that changes nothing keeps them archived.
+  items = [...items]
+  await refresh()
+  assert.ok(!tree().includes('Stale') && !tree().includes('Stopped'))
+  await v.press(button('已封存 · 2'))
+  assert.ok(tree().includes('Stale') && tree().includes('Stopped'))
+  await v.press(button('還原符合項目 · 2'))
+  assert.ok(tree().includes('Stale') && tree().includes('Stopped'))
+})
 const answered = () => record({ panel: true, id: 'codex-turn', turns: 1, replyTurn: 1, lastReply: 'this answer',
   prompt: 'private original', provider: 'codex', cloudId: 'demo', status: 'done' })
 
