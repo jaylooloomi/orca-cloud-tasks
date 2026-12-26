@@ -67,6 +67,33 @@ describe('the launcher', () => {
     }
   })
 
+  it("uses the CLI of the shell's own PATH, shim or not, before any program in Orca's folders", () => {
+    const system = WINDOWS ? join(process.env.SystemRoot!, 'System32') : '/usr/bin:/bin'
+    for (const kind of ['npm shim', 'shim that only a shell can start']) {
+      const own = world(['codex'])
+      if (kind !== 'npm shim') forwarded(own, 'codex')
+      const host = world(['codex'])
+      // A real program wins over a shim anywhere on one PATH. This one would fail: it is Node under another name.
+      if (WINDOWS) copyFileSync(join(nodeOnly(), 'node.exe'), join(host.bin, 'codex.exe'))
+      const { script, view } = prepare('task text', { cli: 'codex', args: ['exec', '--skip-git-repo-check', '-'], prompt: 'stdin', hostPath: [host.bin, nodeOnly()] })
+      const r = start(script, own, { ...own.env, PATH: [own.bin, nodeOnly(), system].join(delimiter) })
+      assert.equal(r.status, 0, `${kind}: ${r.stderr}`)
+      assert.equal(own.calls('codex').length, 1, kind)
+      assert.equal(view().exit?.code, 0, kind)
+    }
+  })
+
+  it("takes a CLI from Orca's folders when the shell has only a shim that cannot carry the text", () => {
+    const own = world(['claude'])
+    const host = world(['claude'])
+    if (!WINDOWS) return
+    forwarded(own, 'claude')
+    const { script } = prepare('task text', { cli: 'claude', hostPath: [host.bin, nodeOnly()] })
+    const r = start(script, own, { ...own.env, PATH: [own.bin, nodeOnly()].join(delimiter) })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(host.calls('claude').length, 1)
+  })
+
   it('still refuses with cli_missing, and says nothing was sent, when neither PATH has the CLI', () => {
     const w = world()
     const reduced = WINDOWS ? join(process.env.SystemRoot!, 'System32') : '/usr/bin:/bin'

@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promptProblem } from '../src/core/prompt.ts'
 import { REASONS } from '../src/core/types.ts'
 import { reasonToShow, REFUSED_BEFORE_SENDING } from '../src/core/unknown.ts'
+import { fullFolder } from '../src/host-path.ts'
 import { hasAnswer } from '../src/core/agy-answer.ts'
 import { canContinue } from '../src/core/followup.ts'
 import { TaskService } from '../src/core/service.ts'
@@ -110,11 +111,12 @@ function providers(base, run, place, host, empty) {
   const runs = new PrivateRuns(base, clis, empty, host)
   const env = { ...process.env }
   for (const key in env) if (/^(ORCA_|GIT_|NODE_OPTIONS$|CODEX_HOME$)/i.test(key)) delete env[key]
-  // A chat's shell can have a PATH without the CLIs and Node that Orca has: the folders of Orca's own PATH are added.
-  // On Windows the copy has "Path", and two keys of that name would reach the child process as two variables.
-  const own = Object.keys(env).filter(k => /^path$/i.test(k)).map(k => env[k]).join(delimiter).split(delimiter)
-  for (const key of Object.keys(env)) if (/^path$/i.test(key)) delete env[key]
-  env.PATH = [...new Set([...own, ...(host.path ?? [])])].filter(Boolean).join(delimiter)
+  // Claude and Antigravity start in a terminal of Orca. They ask only whether Node can be found, so their copy has
+  // Orca's folders too. Codex's launcher must see the chat's own PATH apart, to search it before those folders.
+  // On Windows the copy has "Path", and two keys of that name would be two variables.
+  const terminal = { ...env }
+  for (const key of Object.keys(terminal)) if (/^path$/i.test(key)) delete terminal[key]
+  terminal.PATH = [...new Set([...(process.env.PATH ?? '').split(delimiter), ...(host.path ?? [])])].filter(Boolean).join(delimiter)
   const port = new OrcaTerminals({ run })
   port.open = async (title, command) => {
     const { terminal } = await run('terminal', 'create', '--worktree', 'id:' + place, '--title', title, '--command', command, '--keep-open')
@@ -123,8 +125,8 @@ function providers(base, run, place, host, empty) {
   }
   return {
     codex: new CodexProvider({ runs, env, node: process.execPath }),
-    claude: new ClaudeProvider({ runs, port, env, originalOnly: true, autoCheck: () => host.autoCheck, check: new ClaudeChecks(clis).run }),
-    antigravity: new AntigravityProvider({ runs, port, env })
+    claude: new ClaudeProvider({ runs, port, env: terminal, originalOnly: true, autoCheck: () => host.autoCheck, check: new ClaudeChecks(clis).run }),
+    antigravity: new AntigravityProvider({ runs, port, env: terminal })
   }
 }
 function validate(cmd, input) {
@@ -213,7 +215,7 @@ function currentHost(root) {
     Number.isInteger(host.maxLive) && host.maxLive >= 1 && host.maxLive <= 4 && typeof host.autoCheck === 'boolean' &&
     Object.keys(names).every(k => typeof host.enabled?.[k] === 'boolean') &&
     (host.path === undefined || (Array.isArray(host.path) && host.path.length <= 64 &&
-      host.path.every(d => typeof d === 'string' && d.length <= 2048 && isAbsolute(d) && !/[\r\n\0"]/.test(d)))), 'invalid_lease')
+      host.path.every(d => typeof d === 'string' && d.length <= 2048 && fullFolder(d)))), 'invalid_lease')
   return host
 }
 

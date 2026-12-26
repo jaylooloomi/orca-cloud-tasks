@@ -43,11 +43,6 @@ function canRun(p) {
 // own starter prefers the copy of the CLI that the project names. That is in the README.)
 const unquoted = (d) => d.replace(/^"(.*)"$/, '$1')
 const absolute = (list) => (Array.isArray(list) ? list : []).map((d) => (typeof d === 'string' ? unquoted(d) : '')).filter((d) => path.isAbsolute(d))
-// The folders of this process's PATH, then those of Orca's PATH that the plugin wrote into run.json. A chat's shell
-// can have a PATH without the CLI or without Node, and Orca's PATH is the one that works.
-function folders(own, extra) {
-  return [...new Set([...absolute((own || '').split(path.delimiter)), ...absolute(extra)])]
-}
 
 function isNodeScript(p) {
   if (/\.[cm]?js$/i.test(p)) return true
@@ -196,10 +191,21 @@ function main() {
     }
     prompt = fs.readFileSync(file('prompt.txt'), 'utf8')
   }
-  const dirs = folders(process.env.PATH, spec.hostPath)
-  const cli = resolveCli(spec.cli, dirs)
+  // This process's PATH, then the folders of Orca's PATH that the plugin wrote into run.json: a chat's shell can
+  // have a PATH without the CLI or without Node.
+  const own = absolute((process.env.PATH || '').split(path.delimiter))
+  const orca = absolute(spec.hostPath)
+  const dirs = [...new Set([...own, ...orca])]
   // With the text on stdin every argument is a constant or a checked id, so a shell is safe.
-  const viaShell = cli.reason === 'cli_shim' && spec.prompt === 'stdin' && !/["%]/.test(cli.detail) && spec.args.every((a) => /^[A-Za-z0-9._-]+$/.test(a))
+  const bySafeShell = (c) => c.reason === 'cli_shim' && spec.prompt === 'stdin' && !/["%]/.test(c.detail) && spec.args.every((a) => /^[A-Za-z0-9._-]+$/.test(a))
+  const usable = (c) => !c.reason || bySafeShell(c)
+  // The own PATH is searched in full first, shims too: where it has a CLI that can be started, that one is.
+  let cli = resolveCli(spec.cli, own)
+  if (!usable(cli)) {
+    const other = resolveCli(spec.cli, orca)
+    if (usable(other) || cli.reason === 'cli_missing') cli = other
+  }
+  const viaShell = bySafeShell(cli)
   if (cli.reason === 'cli_missing') refuse('cli_missing', spec.cli, 'the "' + spec.cli + '" command was not found on PATH.')
   if (cli.reason === 'cli_shim' && !viaShell) {
     refuse('cli_shim', cli.detail, cli.detail + ' passes its arguments through a command shell, which is not safe for task text. Install the CLI with its own installer.')

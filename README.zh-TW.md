@@ -158,7 +158,7 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 | `cloud_inbox` | 傳 `{}` 列出待交付清單，再傳交付 `id` 讀取該輪結果與私密收據。 |
 | `cloud_ack` | 在原對話接下結果後，傳交付 `id` 與 `receipt` 確認。可以重複確認。 |
 
-**Codex 對話。** Codex 不會把 Orca 會話傳給 MCP 伺服器。`cloud_capabilities` 回傳 `missing_orca_context` 且附有 `command` 時，請在該對話的 shell 執行這一條命令；只有 Orca 在該 shell 設定了會話時才會成功。每次呼叫最多等 8 秒。在 Windows 上，已安裝 1.3.0 的真實 Codex 對話中讀取成功。1.3.1 與 1.3.2 在對話 shell 的 PATH 不完整的環境中，從 Codex 對話送出失敗：任務在送出前就以「找不到命令」被拒絕。1.3.3 起，外掛在 Orca 自己的 PATH 中尋找 CLI 與 Node，其餘不變。續問尚未以此方式測試。
+**Codex 對話。** Codex 不會把 Orca 會話傳給 MCP 伺服器。`cloud_capabilities` 回傳 `missing_orca_context` 且附有 `command` 時，請在該對話的 shell 執行這一條命令；只有 Orca 在該 shell 設定了會話時才會成功。每次呼叫最多等 8 秒。在 Windows 上，已安裝 1.3.0 的真實 Codex 對話中讀取成功。1.3.1 與 1.3.2 在對話 shell 的 PATH 不完整的環境中，從 Codex 對話送出失敗：任務在送出前就以「找不到命令」被拒絕。1.3.3 起，外掛先找對話自己的 PATH，再找 Orca 的 PATH 中的資料夾，以取得 CLI 與 Node。此行為已在 Windows 上以真實的 Codex 對話和不能送出的替身測試；真實雲端任務與續問尚未以此方式測試。
 
 **Codex shell 的 PATH。**如果 Codex 設定中的 `shell_environment_policy.set.PATH` 寫成以 `$PATH:` 開頭的字面值（例如 `'$PATH:C:\Tools'`），在 Windows 上 Codex 不會展開它。對話的 shell 就只剩這一個文字項目，`codex`、`node`、`npm` 等命令都找不到。請刪除該行，或改設完整的 PATH（不含 `$PATH`）。外掛無法修改 Codex 設定。
 
@@ -176,7 +176,7 @@ Agent 會送出一次，不再二次確認，並在對話中回報結果。沒�
 
 **實測**（不能送出的替身主機；真實的本機 Claude、Codex 與 Antigravity；保留一般工具；每題三次）。要求派工：Claude 與 Codex 都在 18 次中有 18 次只送出一筆、送到正確服務。Antigravity 為 18 次中 13 次，其餘 5 次先列出資料夾，而無人值守測試模式會拒絕列出資料夾。一般對話的行為可能不同，此處未顯示。不要求派工（大量運算、公開研究、詢問雲端是什麼、貼上的訊息）：三家都沒有送出，也沒有提議送出。限制：是替身主機而非安裝版外掛，也未測試其他模型。
 
-**Codex 路線。**Codex 沒有把 Orca 工作階段傳給外掛時，對話會得到一個命令，在它自己的命令列執行。執行這一次就是該要求的第一次也是唯一一次送出，不是重送。已測試：在真實的 Codex 對話中讀取（`cloud_capabilities`），Windows。從 Codex 對話送出在 1.3.1 與 1.3.2 失敗（該環境），已在 1.3.3 修正（見上文）。送出前被拒絕的結果會有 `sent: false` 並說明沒有送出；結果不明的任務永遠不會有它。非常長的任務文字放不進命令，請改從側欄送出。
+**Codex 路線。**Codex 沒有把 Orca 工作階段傳給外掛時，對話會得到一個命令，在它自己的命令列執行。執行這一次就是該要求的第一次也是唯一一次送出，不是重送。已測試：在真實的 Codex 對話中讀取（`cloud_capabilities`），Windows。在對話 shell 的 PATH 不完整的環境中，從 Codex 對話送出在 1.3.1 與 1.3.2 失敗，已在 1.3.3 修正，並以不能送出的替身測試（見上文）。送出前被拒絕的結果會有 `sent: false` 並說明沒有送出；結果不明的任務永遠不會有它。非常長的任務文字放不進命令，請改從側欄送出。
 
 
 <details>
