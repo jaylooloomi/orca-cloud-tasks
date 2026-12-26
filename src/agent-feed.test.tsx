@@ -1,9 +1,9 @@
 import { assert, mockHost, mount, mountWorker, test } from 'orca/testing'
 import { settings } from 'orca'
-import { AgentFeed } from './agent-feed'
+import { AgentFeed, helperKind } from './agent-feed'
 import { linkSync, symlinkSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { tempDir, until } from './providers/fixtures/kit'
 import { record } from './core/fakes'
 import * as main from './worker'
@@ -97,8 +97,10 @@ test('publishes a private lease and reads inert agent rows alongside local tasks
     await list()
     await until(() => existsSync(lease), 'host lease', 2000)
     const first = read()
+    // The host's PATH folders are published for the helper: absolute ones only, never relative.
+    assert.ok(Array.isArray(first.path) && first.path.length > 0 && first.path.every((d: string) => isAbsolute(d)))
     assert.deepEqual(first, { version: 1, entry: resolve('scripts/agent.mjs'), updatedAt: first.updatedAt,
-      enabled: { codex: true, claude: true, antigravity: true }, maxLive: 3, autoCheck: true })
+      enabled: { codex: true, claude: true, antigravity: true }, maxLive: 3, autoCheck: true, path: first.path })
     assert.ok(first.updatedAt >= now)
     const view = await mount(panel, { host })
     try {
@@ -222,4 +224,12 @@ test('the lease carries no suggestion field', () => {
     feed.setResults(['a receipt'])
     assert.equal('suggest' in read(), false)
   } finally { feed.stop() }
+})
+
+test('a failing helper is named by one fixed word: its refusal, a timeout, or no_result, never its text', () => {
+  assert.equal(helperKind({ code: 1 }, '{"error":"unverified_install"}\n'), 'unverified_install')
+  assert.equal(helperKind({ code: 1, killed: true }, ''), 'timeout')
+  assert.equal(helperKind({ code: 1 }, 'ReferenceError: dirname is not defined at /opt/app/x.mjs:37'), 'no_result')
+  assert.equal(helperKind({ code: 1 }, '{"error":"/opt/app/secret"}'), 'no_result')
+  assert.equal(helperKind({ code: 1 }, '{"error":"' + 'a'.repeat(49) + '"}'), 'no_result')
 })

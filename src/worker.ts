@@ -84,7 +84,14 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // Stand-in hosts must never use the desktop's agent files. Only the isolated
   // worker test explicitly puts its mock home inside the CLI fence.
-  const feed = clis === 'installed' || clis.within === homedir() ? new AgentFeed(homedir()) : undefined
+  // A failing helper is logged once for each kind of failure, and nothing is logged while it works.
+  let helperFailure: string | undefined
+  const helper = (kind: string | undefined): void => {
+    if (kind === helperFailure) return
+    helperFailure = kind
+    if (kind !== undefined) orca.log(`Cloud Tasks background helper stopped: ${kind}`)
+  }
+  const feed = clis === 'installed' || clis.within === homedir() ? new AgentFeed(homedir(), helper) : undefined
   const drafts = feed && new AgentDraftSlot(homedir())
   let lastDraft: string | undefined
   let dispatchingDraft = false

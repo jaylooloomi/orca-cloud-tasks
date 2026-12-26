@@ -34,6 +34,8 @@ export interface RunSpec {
   prefix?: string
   /** Added to the environment of the CLI. */
   env?: Record<string, string>
+  /** Folders of Orca's own PATH, searched after the launcher's PATH when a CLI is not found there. */
+  hostPath?: readonly string[]
   cwd: string
 }
 

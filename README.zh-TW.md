@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.1-informational" alt="version 1.3.1"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.3-informational" alt="version 1.3.3"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
   <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
@@ -126,7 +126,7 @@ Bot 可直接用 `cloud_dispatch` 派工、`cloud_wait` 追蹤，然後在這裡
 
 回到**原本的專案對話或 Bot**，說「讀取雲端任務收件匣」。側欄的「待處理」會顯示「待交付」。即使已經續問 Codex，還沒領取的第一輪也會保留。收據代表 Agent 確認接下那一輪，無法證明本人已讀。
 
-從 1.1.0 開始，直接派工後，Orca 重開時安裝版會接著查進度。支援的本機對話閒置時，可收到一則自動取件通知，一小時後最多再提醒一次。通知可能喚醒對話並使用 Agent 額度，內容不含題目、答案或收據。忙碌、已關閉、群組或終端機會話可能收不到通知。請保留原會話、工作區與派工入口（MCP 或 CLI）。新對話無法代領。[回傳與復原方式](docs/DELIVERY.md)
+從 1.1.0 開始，直接派工後，Orca 重開時安裝版會接著查進度；從 1.3.2 起才會執行。1.1.1 到 1.3.1 的背景程序每次啟動都失敗，因此這些背景查詢與通知沒有執行；答案仍可在原對話以 `cloud_wait`、`cloud_get` 或 `cloud_inbox` 讀取。支援的本機對話閒置時，可收到一則自動取件通知，所有對話合計每 15 分鐘最多一則，一小時後最多再提醒一次。本機保存超過一天的結果不發通知，仍可讀取。通知可能喚醒對話並使用 Agent 額度，內容不含題目、答案或收據。忙碌、已關閉、群組或終端機會話可能收不到通知。請保留原會話、工作區與派工入口（MCP 或 CLI）。新對話無法代領。[回傳與復原方式](docs/DELIVERY.md)
 
 ### 想先看過再送出？
 
@@ -158,7 +158,9 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 | `cloud_inbox` | 傳 `{}` 列出待交付清單，再傳交付 `id` 讀取該輪結果與私密收據。 |
 | `cloud_ack` | 在原對話接下結果後，傳交付 `id` 與 `receipt` 確認。可以重複確認。 |
 
-**Codex 對話。** Codex 不會把 Orca 會話傳給 MCP 伺服器。`cloud_capabilities` 回傳 `missing_orca_context` 且附有 `command` 時，請在該對話的 shell 執行這一條命令；只有 Orca 在該 shell 設定了會話時才會成功。每次呼叫最多等 8 秒。在 Windows 上，已安裝 1.3.0 的真實 Codex 對話中讀取成功；派工與續問尚未以此方式測試。
+**Codex 對話。** Codex 不會把 Orca 會話傳給 MCP 伺服器。`cloud_capabilities` 回傳 `missing_orca_context` 且附有 `command` 時，請在該對話的 shell 執行這一條命令；只有 Orca 在該 shell 設定了會話時才會成功。每次呼叫最多等 8 秒。在 Windows 上，已安裝 1.3.0 的真實 Codex 對話中讀取成功。1.3.1 與 1.3.2 在對話 shell 的 PATH 不完整的環境中，從 Codex 對話送出失敗：任務在送出前就以「找不到命令」被拒絕。1.3.3 起，外掛先找對話自己的 PATH，再找 Orca 的 PATH 中的資料夾，以取得 CLI 與 Node。此行為已在 Windows 上以真實的 Codex 對話和不能送出的替身測試；真實雲端任務與續問尚未以此方式測試。
+
+**Codex shell 的 PATH。**如果 Codex 設定中的 `shell_environment_policy.set.PATH` 寫成以 `$PATH:` 開頭的字面值（例如 `'$PATH:C:\Tools'`），在 Windows 上 Codex 不會展開它。對話的 shell 就只剩這一個文字項目，`codex`、`node`、`npm` 等命令都找不到。請刪除該行，或改設完整的 PATH（不含 `$PATH`）。外掛無法修改 Codex 設定。
 
 **為什麼我的 Bot 沒看到工具？** Orca 依客戶端與工作區分發工具。Bot 還需要主機 MCP 存取權。有些客戶端不會傳入會話資訊。外掛無法核對範圍時會拒絕請求。保留原有限制即可，仍可手動使用側欄。外掛不會改動 Agent 設定。有本機命令執行權限的 Bot 也能用下方已驗明的命令。
 
@@ -174,7 +176,7 @@ Agent 會送出一次，不再二次確認，並在對話中回報結果。沒�
 
 **實測**（不能送出的替身主機；真實的本機 Claude、Codex 與 Antigravity；保留一般工具；每題三次）。要求派工：Claude 與 Codex 都在 18 次中有 18 次只送出一筆、送到正確服務。Antigravity 在無人值守（headless）模式為 18 次中 13 次：它要求列出資料夾時會被拒絕，執行就結束、沒有回覆。允許該列出動作後，它為 18 次中 18 次，每次只送出一筆；不要求派工的 18 次全部沒有送出。一般對話可能會在列出前先問人；是否如此，尚未在畫面上看到。不要求派工（大量運算、公開研究、詢問雲端是什麼、貼上的訊息）：三家都沒有送出，也沒有提議送出。限制：是替身主機而非安裝版外掛，也未測試其他模型。
 
-**Codex 路線。**Codex 沒有把 Orca 工作階段傳給外掛時，對話會得到一個命令，在它自己的命令列執行。執行這一次就是該要求的第一次也是唯一一次送出，不是重送。已測試：在真實的 Codex 對話中讀取（`cloud_capabilities`），Windows。從 Codex 對話送出尚未測試。非常長的任務文字放不進命令，請改從側欄送出。
+**Codex 路線。**Codex 沒有把 Orca 工作階段傳給外掛時，對話會得到一個命令，在它自己的命令列執行。執行這一次就是該要求的第一次也是唯一一次送出，不是重送。已測試：在真實的 Codex 對話中讀取（`cloud_capabilities`），Windows。在對話 shell 的 PATH 不完整的環境中，從 Codex 對話送出在 1.3.1 與 1.3.2 失敗，已在 1.3.3 修正，並以不能送出的替身測試（見上文）。送出前被拒絕的結果會有 `sent: false` 並說明沒有送出；結果不明的任務永遠不會有它。非常長的任務文字放不進命令，請改從側欄送出。
 
 
 <details>
@@ -214,7 +216,7 @@ Agent 會送出一次，不再二次確認，並在對話中回報結果。沒�
 再補一個瀏覽器逾時的案例。
 ```
 
-直接派工的側欄會顯示進度與待交付筆數。請在原對話讀取答案。是否能自動喚醒取決於 Orca 與對話狀態。Claude 需要完整紀錄能證明是原本那一輪才回傳文字。Antigravity 即使有可讀的文字，狀態仍可能不明。
+直接派工的側欄會顯示進度與待交付筆數。請在原對話讀取答案。是否能自動喚醒取決於 Orca 與對話狀態，從 1.3.2 起才會執行。答案一律可在原對話以 `cloud_wait`、`cloud_get` 或 `cloud_inbox` 讀取。Claude 需要完整紀錄能證明是原本那一輪才回傳文字。Antigravity 即使有可讀的文字，狀態仍可能不明。
 
 要從 CLI 補收，在核對過的安裝目錄執行 `node scripts/agent.mjs inbox`，從標準輸入傳 `{}`。再用 `{"id":"<交付編號>"}` 讀取單筆。接下結果後執行 `node scripts/agent.mjs ack`，從標準輸入傳該筆 `id` 和 `receipt`。收件匣核對原會話和工作區，不用原派工金鑰。請勿公開收據。草稿、舊式項目留言指令和側欄手動任務沿用原有的讀取規則。
 

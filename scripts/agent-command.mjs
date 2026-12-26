@@ -1,12 +1,13 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, writeFileSync, chmodSync, unlinkSync } from 'node:fs'
-import { join, dirname, resolve, isAbsolute, relative, sep } from 'node:path'
+import { join, dirname, resolve, isAbsolute, relative, sep, delimiter } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { randomBytes, createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promptProblem } from '../src/core/prompt.ts'
 import { REASONS } from '../src/core/types.ts'
-import { reasonToShow } from '../src/core/unknown.ts'
+import { reasonToShow, REFUSED_BEFORE_SENDING } from '../src/core/unknown.ts'
+import { fullFolder } from '../src/host-path.ts'
 import { hasAnswer } from '../src/core/agy-answer.ts'
 import { canContinue } from '../src/core/followup.ts'
 import { TaskService } from '../src/core/service.ts'
@@ -83,9 +84,10 @@ function checkEmpty(path) {
 
 // An inherited terminal has Orca credentials even when the caller's process was scrubbed.
 export class PrivateRuns extends RunFolders {
-  constructor(base, clis, empty) {
+  constructor(base, clis, empty, host = {}) {
     super(base, clis)
     this.empty = empty
+    this.host = host
   }
   ensureNeutral() {
     checkEmpty(this.empty)
@@ -94,7 +96,8 @@ export class PrivateRuns extends RunFolders {
   create(...args) {
     checkEmpty(this.empty)
     requireThat(args[1].cwd === this.empty)
-    args[1] = { ...args[1], textOnly: true }
+    // The launcher looks for the CLI in its own PATH first, then in the folders that Orca's PATH had.
+    args[1] = { ...args[1], textOnly: true, ...(this.host.path?.length ? { hostPath: this.host.path } : {}) }
     const file = super.create(...args)
     const body = readFileSync(file, 'utf8')
     // Pin the path independently of run.json. A terminal can start well after the request.
@@ -105,9 +108,15 @@ export class PrivateRuns extends RunFolders {
 }
 function providers(base, run, place, host, empty) {
   const clis = cliSource()
-  const runs = new PrivateRuns(base, clis, empty)
+  const runs = new PrivateRuns(base, clis, empty, host)
   const env = { ...process.env }
   for (const key in env) if (/^(ORCA_|GIT_|NODE_OPTIONS$|CODEX_HOME$)/i.test(key)) delete env[key]
+  // Claude and Antigravity start in a terminal of Orca. They ask only whether Node can be found, so their copy has
+  // Orca's folders too. Codex's launcher must see the chat's own PATH apart, to search it before those folders.
+  // On Windows the copy has "Path", and two keys of that name would be two variables.
+  const terminal = { ...env }
+  for (const key of Object.keys(terminal)) if (/^path$/i.test(key)) delete terminal[key]
+  terminal.PATH = [...new Set([...(process.env.PATH ?? '').split(delimiter), ...(host.path ?? [])])].filter(Boolean).join(delimiter)
   const port = new OrcaTerminals({ run })
   port.open = async (title, command) => {
     const { terminal } = await run('terminal', 'create', '--worktree', 'id:' + place, '--title', title, '--command', command, '--keep-open')
@@ -116,8 +125,8 @@ function providers(base, run, place, host, empty) {
   }
   return {
     codex: new CodexProvider({ runs, env, node: process.execPath }),
-    claude: new ClaudeProvider({ runs, port, env, originalOnly: true, autoCheck: () => host.autoCheck, check: new ClaudeChecks(clis).run }),
-    antigravity: new AntigravityProvider({ runs, port, env })
+    claude: new ClaudeProvider({ runs, port, env: terminal, originalOnly: true, autoCheck: () => host.autoCheck, check: new ClaudeChecks(clis).run }),
+    antigravity: new AntigravityProvider({ runs, port, env: terminal })
   }
 }
 function validate(cmd, input) {
@@ -204,7 +213,9 @@ function currentHost(root) {
   requireThat(host.version === 1 && isAbsolute(host.entry) && resolve(host.entry) === entry &&
     Number.isSafeInteger(host.updatedAt) && age >= 0 && age <= 60000 &&
     Number.isInteger(host.maxLive) && host.maxLive >= 1 && host.maxLive <= 4 && typeof host.autoCheck === 'boolean' &&
-    Object.keys(names).every(k => typeof host.enabled?.[k] === 'boolean'), 'invalid_lease')
+    Object.keys(names).every(k => typeof host.enabled?.[k] === 'boolean') &&
+    (host.path === undefined || (Array.isArray(host.path) && host.path.length <= 64 &&
+      host.path.every(d => typeof d === 'string' && d.length <= 2048 && fullFolder(d)))), 'invalid_lease')
   return host
 }
 
@@ -228,6 +239,8 @@ function sharedResult(root, home, id, route, slot) {
 const limit = 6 * 1024 * 1024
 const indexLimit = 256 * 1024
 const retryDelay = n => Math.min(6 * 3600000, 60000 * 2 ** Math.min(n, 9))
+// Least time between two wake notices of the helper, across all chats.
+const WAKE_SPACING = 15 * 60000
 
 // Every result and its delivery record share one durable rename. The public
 // projection is only a wake hint. A crash between writes is repaired on startup.
@@ -384,7 +397,8 @@ function capture(db, task, now) {
   route.snapshot = signature
   db.inbox ??= {}
   const id = random()
-  db.inbox[id] = { id, taskId, turn, provider, status, createdAt, updatedAt, reply, reason,
+  // storedAt is when this computer first kept the result. A notice is for a result stored here within a day.
+  db.inbox[id] = { id, taskId, turn, provider, status, createdAt, updatedAt, reply, reason, storedAt: now,
     owner: route.owner, tool: route.tool, receipt: random(), notifyAt: now + 90000 }
 }
 
@@ -533,7 +547,7 @@ async function step(cmd, input, options, root) {
   // Keep provider observations across polling steps while reloading committed state under the lock.
   options.currentHost = host
   if (!options.providers) {
-    options.providers = providers(base, options.run, place, { get autoCheck() { return options.currentHost.autoCheck } }, empty)
+    options.providers = providers(base, options.run, place, { get autoCheck() { return options.currentHost.autoCheck }, get path() { return options.currentHost.path } }, empty)
     for (const adapter of Object.values(options.providers)) {
       const observe = adapter.observe.bind(adapter)
       adapter.observe = (task, look) => observe(task, { ...look, awakeSince: options.awakeSince })
@@ -627,6 +641,11 @@ async function step(cmd, input, options, root) {
   const says = last?.code === 'claude_stopped' ? last.detail : undefined
   const result = { ...row, shortTitle: names[provider] + ' #' + id.slice(0, 8), reply,
     reason: last?.code, ...(says ? { says } : {}), terminal: task.terminalId, link: task.link }
+  // Said in the result itself, so that an agent cannot read "failed" as "sent". Not set when the outcome is unclear.
+  if (REFUSED_BEFORE_SENDING.includes(last?.code)) {
+    result.sent = false
+    result.action = 'Nothing was sent. Tell the owner that the task was not sent, and do not say that it was sent.'
+  }
   if (cmd !== 'get') {
     const route = db.routes?.[id]
     if (route && route.turn === turns) {
@@ -730,6 +749,16 @@ export async function pump(options) {
   try {
     const db = read(path, limit)
     repair(root, db, now)
+    // A notice is due only for a result stored here within the last day, and a reminder only up to a day late.
+    // Older results, and rows from older versions with no stored time, stay in the inbox and get no notice.
+    let quieted = false
+    for (const r of Object.values(db.inbox ?? {})) {
+      if (!(r.notifyAt > 0)) continue
+      const fresh = r.storedAt > 0 && now - r.storedAt <= 86400000
+      const late = r.accepted > 0 && now - r.notifyAt > 86400000
+      if (!fresh || late) { r.notifyAt = null; quieted = true }
+    }
+    if (quieted) persist(root, db)
     const due = [
       ...Object.entries(db.routes ?? {}).map(([id, d]) => ({ id, d, at: d.pollAt, poll: true })),
       ...Object.entries(db.inbox ?? {}).map(([id, d]) => ({ id, d, at: d.notifyAt, poll: false }))
@@ -738,11 +767,27 @@ export async function pump(options) {
     const { id, d, poll } = due
     const tool = d.tool ? { installHash: options.installHash } : undefined
     if (poll) {
+      // The same rule as capture(): an unknown task that has not moved for a day is not checked by itself any more.
+      // A check is still possible by hand, and the row is kept as it is.
+      const task = db.kv?.['task.' + id]
+      if (task?.status === 'unknown' && now - task.updatedAt >= 86400000) {
+        delete d.pollAt
+        persist(root, db)
+        return
+      }
       d.pollAt = now + retryDelay(d.failures ?? 0)
       d.failures = (d.failures ?? 0) + 1
       persist(root, db)
+      // Retried after backoff using the durable route. The kind is kept only for the plugin's log.
       await step('wait', { id }, { ...options, tool, session: address(root, d.owner), awakeSince: Date.now(), background: true }, root)
-        .catch(() => { /* Retry after backoff using the durable route. */ })
+        .catch(err => { throw err instanceof Refusal ? err : new Refusal('poll_failed') })
+      return
+    }
+    // One notice at a time for everything that is due. After a notice the rest wait for the spacing, so a backlog
+    // from days of old results cannot wake many chats in a row. Nothing is dropped: each entry keeps its notice.
+    if (db.lastWake !== undefined && now - db.lastWake < WAKE_SPACING) {
+      for (const r of Object.values(db.inbox ?? {})) if (r.notifyAt > 0 && r.notifyAt <= now) r.notifyAt = db.lastWake + WAKE_SPACING
+      persist(root, db)
       return
     }
     const batch = Object.values(db.inbox).filter(r => r.owner === d.owner &&
@@ -766,8 +811,12 @@ export async function pump(options) {
         // One reminder at most. Never confuse queue acceptance with a read.
         r.notifyAt = r.accepted < 2 ? now + 3600000 : null
       }
+      db.lastWake = now
       persist(root, db)
-    } catch { /* The immutable answer remains available even if notification fails. */ }
+    } catch (err) {
+      // The immutable answer remains available. The notice is retried after backoff, and the kind is logged once.
+      throw err instanceof Refusal ? err : new Refusal('wake_failed')
+    }
   } finally { release() }
 }
 

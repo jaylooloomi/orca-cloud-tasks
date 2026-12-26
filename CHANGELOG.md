@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.3 (2026-12-27)
+
+- **Fix sending from a Codex chat.** In 1.3.1 and 1.3.2, on Windows, a task sent from a real Codex chat was refused with "command not found" before anything was sent. The chat's shell had a reduced PATH, so the CLI and Node were not found. Now the plugin also searches the folders of Orca's own PATH, which it publishes in the host lease. The chat's own PATH still comes first and in full: a CLI that can be started from it is the one that is started, and Orca's folders are searched only otherwise. Only folders with a full path are used, and each CLI is still checked as before: no file in the project folder, no unsafe shim, and no path from chat or tool input. The host lease stays within the size its readers accept, whatever the length of the PATH. Claude and Antigravity search the same folders; their start in a terminal of Orca did not depend on the chat's PATH.
+- **Correction to 1.3.1 and 1.3.2.** Their notes said that sending from a Codex chat was not tested. It was tested, and it failed on that setup.
+- **A task refused before sending says so.** Its result has `sent: false` and an `action` that says nothing was sent and must not be reported as sent. This covers every code whose message says nothing was sent (for example `cli_missing`, `cli_shim`, `folder_missing`, `launch_failed`, `codex_refused`, `follow_up_not_sent`). A task whose outcome is unclear never gets `sent: false`; it is still to be checked in the service before anything is sent again.
+- **Tested on Windows.** An automated test installs the plugin in the layout Orca uses, takes the command from its MCP server and runs it with the broken PATH: dispatch, wait, answer and acknowledgement. It fails on 1.3.2 with `cli_missing`. Real local Codex chats (Codex 0.179.0) against a stand-in that cannot send: three with the broken PATH and one with a working PATH each sent exactly once, reported the stand-in's answer and acknowledged it; in three where the launch was refused, Codex said the task was not sent.
+- Not tested in this release: a real cloud task from a Codex chat, the installed release inside Orca, a follow-up from a Codex chat, and macOS. These chats ran with Codex's `danger-full-access` sandbox. In one earlier try with `workspace-write` on Windows, Codex's own policy rejected the command, and nothing was sent.
+
+## 1.3.2 (2026-12-26)
+
+- **Fix the background helper.** From 1.1.1 to 1.3.1 it failed on every start, so these did not run in the background: the wake notice to a chat when an agent-dispatched task finished; the background checks of such tasks; the reason for old unknown tasks in an agent's list; the repair of an interrupted start. Nothing was lost. The answers stayed in Orca, and the original chat could still read them with `cloud_wait`, `cloud_get` or `cloud_inbox`. Sidebar tasks were not affected.
+- The first run after this update starts no task and resends nothing. It gives old unknown tasks their reasons, with no call to a service. An unknown task that has not changed for a day is not checked again by itself; a check can still be made by hand.
+- A result is announced only if this computer stored it within the last day, counted from when it was stored here, not from when the task started. A result stored more than a day ago gets no notice. It stays in the inbox and in the panel, and nothing is marked as acknowledged. A row from an older version has no stored time, so it gets no notice either. A reminder more than a day late is dropped.
+- Wake notices are spaced: at most one every 15 minutes, across all chats, so a backlog does not wake many chats at once. Each result still gets at most two notices.
+- When the helper fails, Orca's log says once which kind of failure it was, for example `unverified_install`. No path, ID or text is written.
+- New check: `npm run check` finds a name that is used but not declared in the plugin's scripts.
+
 ## 1.3.1 (2026-12-26)
 
 - **Ask for cloud work in plain words.** Say 「叫雲端 agent 幫我…」, 「丟到雲端跑」 or "have a cloud agent do this", and the agent sends it once, without asking again. If you do not name a service, it uses the first enabled one: Codex, then Claude, then Antigravity.

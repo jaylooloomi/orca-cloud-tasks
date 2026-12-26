@@ -10,6 +10,7 @@ import { unknownKind } from './core/unknown'
 import type { TaskRow } from './core/view'
 import { SERVICE_NAMES } from './i18n'
 import { publishSlots, slots } from './capacity'
+import { fullFolder } from './host-path'
 
 export interface Policy {
   enabled: Record<ProviderId, boolean>
@@ -19,6 +20,40 @@ export interface Policy {
 }
 
 const ENTRY = fileURLToPath(new URL('../scripts/agent.mjs', import.meta.url))
+/** The most that agent.mjs, run.mjs, the MCP server and the helper read of the lease. */
+const LEASE_LIMIT = 16384
+
+/**
+ * The absolute folders of PATH in this process (Orca's own, which is the full one). A shell of a chat can have a
+ * reduced PATH, which is why the helper gets these too. Short and checked: a relative entry means a project folder.
+ */
+function hostPath(): string[] {
+  const dirs: string[] = []
+  let length = 0
+  for (const raw of (process.env.PATH ?? '').split(delimiter)) {
+    const dir = raw.replace(/^"(.*)"$/, '$1')
+    if (!fullFolder(dir) || dirs.includes(dir)) continue
+    if (dirs.length >= 64 || length + dir.length > 6000) break
+    dirs.push(dir)
+    length += dir.length
+  }
+  return dirs
+}
+
+/**
+ * The lease as text, within the limit of its readers: a larger one they refuse, and then every cloud tool does.
+ * Folders go first, the last one first, and only then results.
+ */
+function fitted<T extends { path?: string[]; results?: string[] }>(lease: T): string {
+  let body = JSON.stringify(lease)
+  while (Buffer.byteLength(body) > LEASE_LIMIT) {
+    if (lease.path?.length) lease.path.pop()
+    else if (lease.results?.length) lease.results.pop()
+    else break
+    body = JSON.stringify(lease)
+  }
+  return body
+}
 
 /** Resolve from the desktop or its bundled Bun host, never a project directory or PATH. */
 function bundledCli(): string | undefined {
@@ -49,6 +84,19 @@ function parse(name: string, source: string, now: number): TaskRow | undefined {
     shortTitle: SERVICE_NAMES[provider] + ' #' + id.slice(0, 8) }
 }
 
+/**
+ * The one word that says why the helper failed: the refusal it printed (an enumerated name), a timeout, or that it
+ * printed nothing usable. Anything else is reduced to `no_result`, so no path, ID or other text reaches the log.
+ */
+export function helperKind(error: { code?: unknown; killed?: unknown }, stdout: unknown): string {
+  if (error.killed === true) return 'timeout'
+  try {
+    const word = JSON.parse(String(stdout)).error
+    if (typeof word === 'string' && /^[a-z_]{1,48}$/.test(word)) return word
+  } catch { /* Not a refusal the helper printed. */ }
+  return 'no_result'
+}
+
 /** Folder of the reasons, next to rows/. A 1.3.0 reader rejects any extra field of a row, and stops after 512 rows. */
 const REASONS_DIR = 'reasons'
 
@@ -75,7 +123,8 @@ export class AgentFeed {
   /** Requests made per key in this plugin run. A busy lock writes nothing, so a request may be repeated. */
   private asks = new Map<string, { tries: number; at: number }>()
 
-  constructor(home: string) {
+  /** Told what stopped the helper, as one fixed word (never a path, ID or text), or undefined when a run was clean. */
+  constructor(home: string, private readonly report: (kind: string | undefined) => void = () => {}) {
     this.base = join(home, '.orca-cloud-tasks')
     this.root = join(this.base, 'agent-v1')
     this.lease = join(this.root, 'host.json')
@@ -92,9 +141,9 @@ export class AgentFeed {
     const entry = lstatSync(ENTRY, { throwIfNoEntry: false })
     if (entry && (!entry.isFile() || entry.nlink !== 1)) throw Error('Unsafe agent entry')
     const { codex, claude, antigravity } = policy.enabled
-    const body = JSON.stringify({ version: 1, entry: ENTRY, cli: bundledCli(), updatedAt: Date.now(),
-      results: policy.results?.length ? policy.results : undefined,
-      enabled: { codex, claude, antigravity }, maxLive: policy.maxLive, autoCheck: policy.autoCheck })
+    const body = fitted({ version: 1, entry: ENTRY, cli: bundledCli(), updatedAt: Date.now(),
+      results: policy.results?.length ? [...policy.results] : undefined,
+      enabled: { codex, claude, antigravity }, maxLive: policy.maxLive, autoCheck: policy.autoCheck, path: hostPath() })
     this.writeLease(body)
   }
 
@@ -103,8 +152,8 @@ export class AgentFeed {
     if (!this.written) return
     const lease = JSON.parse(this.written)
     if (JSON.stringify(lease.results ?? []) === JSON.stringify(results)) return
-    if (read(this.lease, 16384) !== this.written) return
-    this.writeLease(JSON.stringify({ ...lease, results: results.length ? results : undefined }))
+    if (read(this.lease, LEASE_LIMIT) !== this.written) return
+    this.writeLease(fitted({ ...lease, results: results.length ? [...results] : undefined }))
   }
 
   private writeLease(body: string): void {
@@ -126,7 +175,7 @@ export class AgentFeed {
   stop(): void {
     try {
       if (this.written && directory(this.base, false) && directory(this.root, false) &&
-          read(this.lease, 16384) === this.written) unlinkSync(this.lease)
+          read(this.lease, LEASE_LIMIT) === this.written) unlinkSync(this.lease)
     } catch { /* If inaccessible, the lease still expires after 60 seconds. */ }
   }
 
@@ -173,7 +222,10 @@ export class AgentFeed {
     this.pumping = true
     try {
       execFile(node, [ENTRY, '--delivery-pulse'], { env, cwd: this.root, windowsHide: true, timeout: 180000 },
-        () => { this.pumping = false })
+        (error, stdout) => {
+          this.pumping = false
+          this.report(error ? helperKind(error, stdout) : undefined)
+        })
     } catch { this.pumping = false }
   }
 

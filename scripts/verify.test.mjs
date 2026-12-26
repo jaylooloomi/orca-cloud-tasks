@@ -37,7 +37,7 @@ async function verify({ tests = PASSES, orcaTests = PASSES, files = 'tests/*.tes
     mkdirSync(dirname(join(dir, name)), { recursive: true })
     writeFileSync(join(dir, name), text)
   }
-  for (const name of ['verify.mjs', 'repeat-verify.mjs', 'check-permissions.mjs', 'scan-secrets.mjs']) cpSync(join(REPOSITORY, 'scripts', name), join(dir, 'scripts', name))
+  for (const name of ['verify.mjs', 'repeat-verify.mjs', 'check-permissions.mjs', 'scan-secrets.mjs', 'check-names.mjs']) cpSync(join(REPOSITORY, 'scripts', name), join(dir, 'scripts', name))
   put('package.json', JSON.stringify({ type: 'module', scripts: { test: 'node --test --test-timeout=1500 --test-force-exit --test-reporter=spec ' + files } }))
   put('orca-plugin.json', '{}')
   put('src/worker.ts', '')
@@ -80,7 +80,7 @@ function linkOrCopy(from, to) {
 describe('npm run verify', { concurrency: true }, () => {
   it('passes when everything has run', async () => {
     const { code, last, skipped, output } = await verify()
-    assert.deepEqual([code, last, skipped], [0, 'RESULT: PASS, all 8 checks', []], output)
+    assert.deepEqual([code, last, skipped], [0, 'RESULT: PASS, all 9 checks', []], output)
   })
 
   it('lets no step of Orca start a CLI that is installed: each gets an empty folder, which is gone afterwards', async () => {

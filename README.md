@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.1-informational" alt="version 1.3.1"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.3-informational" alt="version 1.3.3"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
   <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
@@ -126,7 +126,7 @@ The Bot can call `cloud_dispatch` and `cloud_wait`, then report the answer here.
 
 Ask the **same project chat or Bot** to *“Read my Cloud Tasks inbox.”* Look under **Needs attention → Awaiting pickup** in the sidebar. Every unclaimed turn keeps its own result, including the first answer after a Codex follow-up. A receipt means the calling agent confirmed that result. It cannot tell whether a person saw it.
 
-For direct requests made with 1.1.0 or later, the installed plugin resumes checking when Orca runs again. A supported idle local chat can receive a short automated pickup notice and one reminder after an hour. A notice can wake the chat and consume agent quota. It contains no task text, answer or receipt. Busy, closed, group and terminal sessions may receive no notice. Keep the original session, workspace and interface (MCP or CLI). A new chat cannot claim another chat’s answers. [Delivery and recovery](docs/DELIVERY.md)
+For direct requests made with 1.1.0 or later, the installed plugin resumes checking when Orca runs again. From 1.3.2 on. In 1.1.1 to 1.3.1 its background helper failed on every start, so these background checks and notices did not run; the answers were still readable in the original chat with `cloud_wait`, `cloud_get` or `cloud_inbox`. A supported idle local chat can receive a short automated pickup notice, at most one every 15 minutes across all chats, and one reminder after an hour. A result stored on this computer more than a day ago gets no notice; it stays readable. A notice can wake the chat and consume agent quota. It contains no task text, answer or receipt. Busy, closed, group and terminal sessions may receive no notice. Keep the original session, workspace and interface (MCP or CLI). A new chat cannot claim another chat’s answers. [Delivery and recovery](docs/DELIVERY.md)
 
 ### Prefer to review first?
 
@@ -160,7 +160,9 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 
 **Why can’t my Bot see the tools?** Orca controls delivery by client and workspace. Bots need separate host MCP access. Some clients omit session information. If the plugin cannot verify the scope, it declines the request. A local Bot with permission to run commands can use the verified CLI below. Otherwise use the sidebar. The plugin does not edit Agent settings.
 
-**Codex chats.** Codex does not pass the Orca session to MCP servers. If `cloud_capabilities` returns `missing_orca_context` with a `command`, run that one command in the chat's shell; it has the session when Orca sets it there. It waits at most 8 seconds per call. On Windows, reading worked in a real Codex chat with the installed 1.3.0; dispatch and follow-up are not tested this way yet.
+**Codex chats.** Codex does not pass the Orca session to MCP servers. If `cloud_capabilities` returns `missing_orca_context` with a `command`, run that one command in the chat's shell; it has the session when Orca sets it there. It waits at most 8 seconds per call. On Windows, reading worked in a real Codex chat with the installed 1.3.0. Sending from such a chat failed in 1.3.1 and 1.3.2 on a setup where the chat's shell had a reduced PATH: the task was refused as "command not found" before anything was sent. From 1.3.3 the plugin searches the chat's own PATH first and then the folders of Orca's PATH for the CLI and Node. This is tested on Windows with real Codex chats and a stand-in that cannot send; a real cloud task and a follow-up are not tested this way yet.
+
+**Codex shell PATH.** If your Codex configuration sets `shell_environment_policy.set.PATH` to a literal value that starts with `$PATH:` (for example `'$PATH:C:\Tools'`), Codex does not expand it on Windows. The chat's shell then gets only that one text entry, so commands such as `codex`, `node` and `npm` are not found. Remove that line, or set the full PATH without `$PATH`. This plugin cannot change the Codex configuration.
 
 [Tool schemas](scripts/mcp-server.mjs) · [Plugin manifest](orca-plugin.json) · [Optional skill for local agents](skills/orca-cloud-tasks/SKILL.md) · [Client compatibility](docs/AGENT-DISCOVERY.md)
 
@@ -178,7 +180,7 @@ The agent sends the task once, without asking again, and reports the answer in t
 
 **Measured** (stand-in host that cannot send; real local Claude, Codex and Antigravity; usual tools on; three runs per prompt). Asking for cloud work: Claude and Codex each sent exactly one task to the right service in 18 of 18 runs. Antigravity did so in 13 of 18 in unattended (headless) mode, where a folder listing it asks for is refused and the run ends without a reply. With that listing allowed, it did so in 18 of 18 runs, one send each, and sent nothing in 18 of 18 not-asking runs. A normal chat may ask the person before that listing; whether it does is not yet seen on screen. Not asking (heavy computation, public research, questions about cloud, pasted messages): none of the three sent a task or offered to. Limits: a stand-in, not the installed plugin, and no other models.
 
-**Codex route.** If Codex does not pass the Orca session to the plugin, the chat gets one command to run in its own shell. Running it is the first and only send for that request, not a resend. Tested: reading (`cloud_capabilities`) in a real Codex chat on Windows. Sending from a Codex chat is not tested yet. A very long task text does not fit in the command: send it from the sidebar instead.
+**Codex route.** If Codex does not pass the Orca session to the plugin, the chat gets one command to run in its own shell. Running it is the first and only send for that request, not a resend. Tested: reading (`cloud_capabilities`) in a real Codex chat on Windows. Sending from a Codex chat failed in 1.3.1 and 1.3.2 on a setup with a reduced PATH and is fixed in 1.3.3, as tested with a stand-in that cannot send (see above). A result that was refused before sending has `sent: false` and says so; a task whose outcome is unclear never has it. A very long task text does not fit in the command: send it from the sidebar instead.
 
 
 <details>
@@ -218,7 +220,7 @@ Follow up Codex #12ab34cd 1
 Add a case where the browser times out.
 ```
 
-For direct dispatch, the sidebar shows progress and pending pickup counts. Read results in the original chat. Automatic wake-up depends on Orca and an available chat. Claude replies are returned only when the full transcript confirms the submitted turn. Antigravity can return useful text while the status remains unknown.
+For direct dispatch, the sidebar shows progress and pending pickup counts. Read results in the original chat. Automatic wake-up depends on Orca and an available chat, and it works from 1.3.2 on. Results are always readable in the original chat with `cloud_wait`, `cloud_get` or `cloud_inbox`. Claude replies are returned only when the full transcript confirms the submitted turn. Antigravity can return useful text while the status remains unknown.
 
 For CLI recovery from the verified installation use `node scripts/agent.mjs inbox` with `{}` on stdin. Read one result with `{"id":"<delivery ID>"}`. After incorporating it, call `node scripts/agent.mjs ack` with that delivery’s `id` and `receipt` on stdin. The inbox uses the original session and workspace without the original request key. Keep receipts private. Drafts, older item commands and sidebar tasks retain their existing access rules.
 
