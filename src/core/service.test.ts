@@ -560,7 +560,9 @@ describe('observing', () => {
       const { status, evidence } = service.get(t.id)!
       assert.deepEqual([status, evidence.at(-1)!.code, evidence.at(-1)!.detail], ['unknown', code, 'red or blue?'])
     }
-    assert.equal(notified.filter((n) => n.endsWith('unknown')).length, 1, 'only an error is news: the others were asked for')
+    // An open question is news too, since somebody has to answer it (it was not news while it was only a check's word).
+    // The error is news. Working and an unclear end are not.
+    assert.equal(notified.filter((n) => n.endsWith('unknown')).length, 2, 'the open question and the error are news; working and an unclear end are not')
   })
 
   it('saves what a look must not lose before the look goes on, and only for the turn it belongs to', async () => {
