@@ -704,7 +704,7 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 結果：Claude 與 Codex 達標；Antigravity 未達標（13/18，標準為 16/18）。依約定不再調整。
 - 驗證：`npm test` 767/767；`tsc -p tsconfig.core.json` 通過；`npm run verify -- 300` 8/8 PASS（含 `orca plugin test`）。開發中曾因 `worker.test.ts` 的一個新測試未停止前一個 worker，使 `orca plugin test` 無法結束；已修正並重跑，不是以延長時限掩蓋。
 
-### 2026-12-26　1.3.2 Antigravity 一般語句請求的失敗診斷（替身主機，未發送，未改外掛文字）
+### 2026-12-26　Antigravity 一般語句請求的失敗診斷（替身主機，未發送，外掛文字未改）
 
 - 失敗型態：三輪中 13/18 的派工，五次未派工的每一次，Antigravity 的第一個非讀取動作都是 `run_command`（`Get-ChildItem`，有時也列出 MCP 快取資料夾）。它先讀 `instructions.md` 與工具說明檔（5 至 10 個），沒有差異：成功與失敗的讀取數與檔案相近。失敗前的規劃文字為「運算量大，需要分散到雲端」或「先確認本機是否可行（Python、速度）」，即先做本機可行性判斷。
 - 無人值守模式的拒絕：`agy: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied`，執行即結束、無文字。
@@ -717,4 +717,16 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
   - 替身主機隱藏 `cloud_start`（診斷用）：A3、A5 共 6 次中 2 次通過。
 - 未測試：requestId（無失敗的執行呼叫指令產生它；成功的執行都由模型直接產生），`cloud_capabilities` 步數（失敗與成功都先呼叫或讀取它）。
 - 結論：外掛文字與工具名無法在無人值守模式下讓它不先列資料夾。需要的改變在 Antigravity：被拒絕的命令應回傳給模型，讓執行繼續；或由擁有者的設定允許唯讀列出。未改動擁有者的 Antigravity 設定。
-- 限制：替身主機；樣本數小（每個變體 3 次）；安裝版外掛未測。保留的 1.3.2 保留 1.3.1 的外掛文字，不發新版程式。
+- 限制：替身主機；樣本數小（每個變體 3 次）；安裝版外掛未測。
+
+### 2026-12-26　允許列出資料夾的證明、保留題（部分）與權限模式（唯讀）
+
+- 允許列出（`command(*)`，空的工作資料夾，替身主機，SCOPED 名稱，外掛文字為 7308c7f 的 1.3.1 版）：要求派工 18/18（每次恰好一筆、正確服務；其中 6 次先列資料夾才派工）；不要求派工 18/18（0 次派工，0 次雲端提議）。無人值守模式仍為 13/18。
+- 保留題（8 次要求派工、6 題不要求派工，各 3 次，未據以調整）：未完成。Antigravity 的帳戶配額用完，42 次中 33 次在執行中停止，錯誤原文為 `RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h42m21s.`；`agy usage` 顯示 Gemini 模型五小時剩餘 1%（重設 2026-12-26T16:49:19Z），每週剩餘 14%（重設 2026-12-27T08:38:33Z）。未重試。完成的 10 次全部通過：要求派工 H1 ×3、H2 ×3、H4 第 1 次（送出一筆到正確服務）；不要求派工 M2 第 1、2 次、M4 第 1 次（0 次送出）。未完成的 23 次要求派工與 15 次不要求派工，待配額重設後補跑（H3、H5–H8 與 M1、M3、M5、M6 等）。配額中斷的次數多於完成的次數，因此目前不能宣稱保留題達到 22/24。
+- 權限模式（唯讀，安裝版 Orca 1.4.322 的 `app.asar` 內 `out/main/chunks/packed-backend-*.js`，只讀取，未改任何設定）：
+  - 已由程式碼證明：Antigravity 的啟動參數是 `acp`，只有完整存取（fullAccess）啟動時才加上 `--dangerously-skip-permissions`，另加 `--add-dir`。
+  - 已由程式碼證明：fullAccess 只在代理權限選擇為 `full-access`，或選擇為 `own` 且 Antigravity 自己的設定檔 `~/.gemini/antigravity-cli/settings.json` 的 `toolPermission` 為 `always-proceed` 時成立。擁有者的檔案中沒有 `toolPermission` 這個鍵（只檢查鍵是否存在，未讀取其他值）。
+  - 已由程式碼證明：預設值。代理權限預設為 `own`（遷移時 `agentPermissionDefault ?? 'own'`），除非環境中偵測到完整存取的預設環境變數；因此在程式碼所示的預設下，一般對話以 `own` 啟動，不加完整存取旗標。
+  - 已由程式碼證明：ACP 的 `session/request_permission` 只在完整存取（或 `own` 且有授予、模式非 plan）時自動允許；否則轉成對話中的權限請求（`request.open`，類型 `permission`，選項來自 Antigravity）。依程式碼，人會在 Orca 對話中看到一個權限請求（核准提示），而不是沒有任何提示。
+  - 未證明：權限請求在畫面上的呈現；Antigravity 在 `own` 模式下對列出資料夾是否真的送出該權限請求（無人值守模式的拒絕訊息顯示它有權限提示，但互動模式未實測）；工作者（worker）的啟動路徑沒有逐一查證，只確認一般代理的預設；遠端主機的預設種子值 `full-access` 未確認是否影響本機。
+- 注意：`origin/main`（1.3.1 發布版）的 `cloud_dispatch` 說明比 7308c7f 多了一段關於 `missing_orca_context` 拒絕與一條 shell 命令的文字；`INSTRUCTIONS` 相同。上述測量用的是 7308c7f，發布版的說明文字未重新測量。

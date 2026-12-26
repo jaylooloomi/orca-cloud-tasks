@@ -355,3 +355,20 @@
 未加的測試：「更早一輪的問題」在面板層沒有單獨測試，只在規則層（`unknown.test.ts`）測試；面板層需要第二輪的 follow-up，成本較高。
 
 文字：kind 標籤改為「上次看到時正在等你回答」，下一步改為「請到瀏覽器查看，若仍在詢問就回答。」（`src/i18n.ts`、CHANGELOG、docs/TASK-HISTORY.md 同步）。
+
+## 1.3.1 最終整合：Suggest cloud 移除與 Codex 路線
+
+合併的分支（都以 `d15dc71` 為基礎）：
+- `origin/remove-suggest-1.3.1` `7308c7f`：移除 Suggest cloud；用一般語句要求雲端派工。
+- `origin/fix-codex-chat-cloud` `771bd51`：Codex 對話在 MCP 伺服器沒有 Orca 工作階段時，提供一個在對話自己的命令列執行的命令。
+
+衝突只在兩處：`orca-plugin.json` 與 `skills/orca-cloud-tasks/scripts/run.mjs` 的釘選雜湊，以及 CHANGELOG。雜湊以 `scripts/pin-mcp.mjs` 重新產生，三處（清單、`run.mjs`、已提交的 LF 檔）一致。CHANGELOG 的 1.3.1 段落重寫。
+
+Suggest cloud 不得回來：`git grep` 找不到 `suggestCloud`、`suggestRule`、`suggestionSwitch`、`instructionsFor` 或提議文字。留下的只有歷史文字、`docs/SUGGEST-CLOUD.md`（說明已移除）、測試「忽略舊儲存值」，以及測試確認伺服器原始碼中沒有這些名稱。「suggestion」在代理草稿（agent draft）中指另一個功能，與 Suggest cloud 無關，保留。
+
+變更：
+- 缺少 Orca 工作階段時，`missing_orca_context` 的動作文字與 `cloud_dispatch` 的說明原本有衝突：後者說「拒絕或錯誤後不要再送」，前者要求在對話的命令列執行一次。兩處現在都說明：這一次命令是該要求的第一次也是唯一一次送出，不是重送。測試：`scripts/shell-refusal.test.mjs`「after missing_orca_context the command is the first and only send…」。
+- 文件：README（兩種語言）加入 Codex 路線與限制；Antigravity 13/18 的未送出原因（列出資料夾，在無人值守測試模式下被拒絕）與「一般對話可能不同，此處未顯示」。
+- 沒有宣稱 macOS 的結果。
+
+尚未測試：Codex 對話中的派工與追問；非常長的任務文字在命令中放不下（改用側欄）；安裝版外掛。
