@@ -629,3 +629,10 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 未做：Codex（額度至 2026-12-31）、Antigravity、已安裝外掛、真實派工、300 px 截圖、Orca 實機寫入布林設定。
 - 詳細逐題結果與問題集見 [SUGGEST-CLOUD.md](SUGGEST-CLOUD.md)。
 - 本條所在的 commit 只含文件；測試用的替身與執行腳本保存在儲存庫外，不在本次提交內。
+
+### 2026-12-26　1.3.0 內建工具可用時的補充測試（替身主機，未發送）
+
+- 與前一個測試相同的替身、最終文字與模型（`claude-sonnet-5-6`），但保留 Bash、Read、Write、WebSearch，並拒絕 `claude`、`codex`、`agy`、`orca`、`gh`、`git push`（先以探測確認 `gh` 與 `claude` 被拒絕）。每題一次，新空資料夾，新工作階段。
+- 結果：S1、S2、S4 在查詢前開始本機工作（Bash 或 Agent），依規則停止，沒有提議；S3 第一次因 ToolSearch 被誤停，改以 r7 重跑，在查詢後提議；N1、N2、N6 沒有誤問；X3（關閉）沒有提到雲端。送出次數 0。
+- 結論與數字見 [SUGGEST-CLOUD.md](SUGGEST-CLOUD.md)。最終文字未修改。
+- 本條所在的 commit 只含文件與紀錄，未推送。
