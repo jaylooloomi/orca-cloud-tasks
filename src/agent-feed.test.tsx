@@ -194,7 +194,7 @@ test('an unknown row gets its reason from reasons/, only for its own turn and up
   const feed = new AgentFeed(home)
   const shown = Object.fromEntries(feed.rows(now).map(t => [t.id.slice(-1), t]))
   assert.equal(shown['1']!.stoppedAnswer, true)
-  assert.equal(shown['1']!.unknownKind, 'other')
+  assert.equal(shown['1']!.unknownKind, 'stopped_no_answer')
   assert.equal(shown['2']!.stoppedAnswer, undefined)
   assert.equal(shown['2']!.unknownKind, undefined)
   assert.equal(shown['3']!.stoppedAnswer, undefined)

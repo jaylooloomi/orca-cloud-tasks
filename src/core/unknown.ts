@@ -2,9 +2,15 @@
 // The table is exhaustive on purpose: a new reason code fails to compile until someone decides its kind.
 import type { ReasonCode } from './types'
 
-export const UNKNOWN_KINDS = ['closed', 'silent', 'error', 'unreadable', 'unsent', 'unchecked', 'restart', 'other'] as const
+export const UNKNOWN_KINDS = ['closed', 'silent', 'error', 'unreadable', 'unsent', 'unchecked', 'restart', 'stopped_no_answer', 'followup_unsent', 'other'] as const
 export type UnknownKind = typeof UNKNOWN_KINDS[number]
 
+// `other` (no text of its own) is used only for codes that cannot be the last reason of an unknown task:
+// created, confirmed, slot_free, follow_up (transitions, status pending or starting); node_missing, launcher_silent,
+// launch_failed, cli_missing, cli_shim, cli_start_failed, folder_missing, unsafe_path (refused before sending: failed);
+// terminal_asks, claude_question, agy_question (needs_input); codex_running, claude_working, claude_created,
+// agy_working (running or starting); codex_done, claude_turn_ended (done); codex_refused, codex_turn_failed,
+// claude_not_started, claude_stopped (failed). Each of them was checked against the code that sets its status.
 const KIND: Record<ReasonCode, UnknownKind> = {
   created: 'other',
   confirmed: 'other',
@@ -18,7 +24,7 @@ const KIND: Record<ReasonCode, UnknownKind> = {
   unsafe_path: 'other',
   launch_failed: 'other',
   launcher_silent: 'other',
-  follow_up_not_sent: 'other',
+  follow_up_not_sent: 'followup_unsent',
   // Not known whether it was sent: the service page must be checked before anything is sent again.
   launch_unclear: 'unsent',
   restart_unconfirmed: 'unsent',
@@ -27,7 +33,8 @@ const KIND: Record<ReasonCode, UnknownKind> = {
   files_unusable: 'unreadable',
   files_deleted: 'unreadable',
   terminal_asks: 'other',
-  cli_waits: 'other',
+  // Quiet for 90 seconds: the same words as a silent Antigravity, which is what this is.
+  cli_waits: 'silent',
   // The tool ended without showing a session: whether the request went through is not known.
   cli_no_session: 'unsent',
   codex_running: 'other',
@@ -54,7 +61,8 @@ const KIND: Record<ReasonCode, UnknownKind> = {
   claude_checks_over: 'unreadable',
   agy_working: 'other',
   agy_question: 'other',
-  agy_stopped: 'other',
+  // Stopped without an answer: the plugin cannot tell whether it finished, so it says only that.
+  agy_stopped: 'stopped_no_answer',
   agy_silent: 'silent',
   agy_error: 'error',
   agy_closed: 'closed',

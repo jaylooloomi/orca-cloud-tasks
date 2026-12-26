@@ -36,6 +36,8 @@ const WHY: Record<UnknownKind, Both> = {
   unsent: ['Not sure it was sent', '不確定是否已送出'],
   restart: ['Restarted before sending', '重新啟動前尚未送出'],
   error: ['Stopped with an error', '發生錯誤停止'],
+  stopped_no_answer: ['Stopped, no answer found', '已停止，沒有取得答案'],
+  followup_unsent: ['Follow-up not sent', '續問未送出'],
   unchecked: ['Not checked automatically', '沒有自動檢查'],
   other: STATUS.unknown
 }
@@ -48,6 +50,8 @@ const NEXT: Record<UnknownKind, Both | undefined> = {
   unsent: ['Check the service page first. Do not send it again.', '請先到服務網頁確認，不要重新送出。'],
   restart: ['Nothing was handed to the service. Whether to send it again is your choice.', '沒有交給服務。是否重新送出由你決定。'],
   error: ['Check its terminal or session. It stopped with an error, and the plugin cannot tell whether the work was done.', '請查看它的終端機或對話。它因錯誤停止，外掛無法判斷工作是否已完成。'],
+  stopped_no_answer: ['Open its terminal to see what it did. The plugin cannot tell whether it finished.', '請開啟它的終端機，看它做了什麼。外掛無法判斷是否已完成。'],
+  followup_unsent: ['Nothing was handed to the service. The turn before it is unchanged.', '沒有交給服務，前一輪的結果不受影響。'],
   unchecked: ['Automatic checks are off, so the plugin will not look again. Check the session yourself.', '自動檢查已關閉，外掛不會再查看。請自行到工作階段確認。'],
   other: undefined
 }

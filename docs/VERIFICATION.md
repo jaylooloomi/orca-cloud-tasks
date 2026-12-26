@@ -166,7 +166,7 @@ smoke
 - [ ] 同一個 commit 三家 L2 通過
 - [ ] L3 截圖齊全且為真實畫面
 - [ ] 獨立審查無未解決的高、中風險
-- [ ] CI 在 Windows、macOS、Linux 通過
+- [ ] CI 在 Windows 與 Linux 通過（從 1.3.1 起 macOS 的 CI 不是發版條件，結果也不作為 1.3.1 在 macOS 上已驗證的證據）
 - [ ] README 的每項功能都有對應證據；未驗證者已標示
 - [ ] 從 GitHub 重新安裝成功
 - [ ] 版本號、標籤、CHANGELOG 一致

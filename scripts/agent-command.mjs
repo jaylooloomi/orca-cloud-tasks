@@ -6,6 +6,7 @@ import { randomBytes, createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promptProblem } from '../src/core/prompt.ts'
 import { REASONS } from '../src/core/types.ts'
+import { hasAnswer } from '../src/core/agy-answer.ts'
 import { canContinue } from '../src/core/followup.ts'
 import { TaskService } from '../src/core/service.ts'
 import { TaskStore, isTaskRecord } from '../src/core/store.ts'
@@ -256,10 +257,10 @@ function records(db) {
 
 function answer(task) {
   if (task.provider === 'claude' && task.originalTurn !== true) return undefined
-  return task.replyTurn === task.turns && task.lastReply?.trim() ? task.lastReply : undefined
+  return task.replyTurn === task.turns && hasAnswer(task.lastReply) ? task.lastReply : undefined
 }
 
-function summary(task) {
+export function summary(task) {
   const { id, provider, createdAt, updatedAt, status, queued, turns } = task
   return { version: 1, id, provider, createdAt, updatedAt, status, queued, turns, answeredTurn: answer(task) ? turns : undefined }
 }
@@ -312,28 +313,40 @@ export function refreshReasons(root, tasks) {
   const rows = directory(join(root, 'rows'), true)
   const reasons = directory(join(root, 'reasons'), true)
   const byId = new Map(tasks.map(t => [t.id, t]))
-  const keep = new Set()
-  for (const name of readdirSync(rows).filter(n => /^[a-f0-9]{32}\.json$/.test(n)).slice(0, 512)) {
+  const unknownRows = new Map()
+  // A row that cannot be read keeps its reason: only a readable row that is gone, or no longer unknown, frees it.
+  const unreadable = new Set()
+  for (const name of readdirSync(rows).filter(n => /^[a-f0-9]{32}\.json$/.test(n))) {
     const id = name.slice(0, 32)
     let row
-    try { row = read(join(rows, name), 4096) } catch { continue }
-    if (row?.status !== 'unknown') continue
+    try { row = read(join(rows, name), 4096) } catch { unreadable.add(id); continue }
+    if (row?.status === 'unknown') unknownRows.set(id, { row, file: join(rows, name) })
+  }
+  for (const [id, { row, file }] of unknownRows) {
     const task = byId.get(id)
     try {
       if (task) {
         const current = summary(task)
-        const file = join(rows, name)
         if (readFileSync(file, 'utf8') !== JSON.stringify(current)) write(file, current, 4096)
         writeReason(reasons, task)
-        if (task.status === 'unknown') keep.add(id)
       } else {
         write(join(reasons, id + '.json'), { version: 2, turns: row.turns, updatedAt: row.updatedAt }, 4096)
-        keep.add(id)
       }
-    } catch { /* A damaged file must not block the others. */ }
+    } catch { /* A damaged file must not block the others; its reason is kept below. */ }
   }
-  for (const name of readdirSync(reasons).filter(n => /^[a-f0-9]{32}\.json$/.test(n)))
-    if (!keep.has(name.slice(0, 32))) try { unlinkSync(join(reasons, name)) } catch { /* Already gone. */ }
+  for (const name of readdirSync(reasons).filter(n => /^[a-f0-9]{32}\.json$/.test(n))) {
+    const id = name.slice(0, 32)
+    if (unknownRows.has(id) || unreadable.has(id)) continue
+    try { unlinkSync(join(reasons, name)) } catch { /* Already gone. */ }
+  }
+}
+
+// The row and its reason are written apart: a reason that cannot be written must not stop the row.
+export function writeFeed(root, task, row) {
+  const feed = { row: true, reason: true }
+  try { write(join(directory(join(root, 'rows'), true), task.id + '.json'), row, 4096) } catch { feed.row = false }
+  try { writeReason(directory(join(root, 'reasons'), true), task) } catch { feed.reason = false }
+  return feed
 }
 
 function persist(root, db) {
@@ -625,11 +638,8 @@ async function step(cmd, input, options, root) {
       save()
     }
     publishSlots(root, 'agent', liveCount(service.list()))
-    try {
-      writeReason(directory(join(root, 'reasons'), true), task)
-      const rows = directory(join(root, 'rows'), true)
-      write(join(rows, id + '.json'), row, 4096)
-    } catch { result.feedUnavailable = true }
+    const feed = writeFeed(root, task, row)
+    if (!feed.row || !feed.reason) result.feedUnavailable = true
   }
   const pending = Object.values(db.inbox ?? {}).findLast(d => d.taskId === id && d.turn === turns && d.owner === owner &&
     d.tool === !!options.tool && d.status === status && d.reply === reply)

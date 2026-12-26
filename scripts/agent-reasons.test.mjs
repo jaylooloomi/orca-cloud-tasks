@@ -35,7 +35,7 @@ test('a reason counts only in its own folder and only for the row it was written
   reason(root, 4, { version: 2, turns: 2, updatedAt: now - 5, reason: 'agy_stopped' })
   const shown = Object.fromEntries(new AgentFeed(dir).rows(now).map(r => [r.id.slice(-1), r]))
   assert.equal(shown['1'].stoppedAnswer, true)
-  assert.equal(shown['1'].unknownKind, 'other')
+  assert.equal(shown['1'].unknownKind, 'stopped_no_answer')
   // An older turn's reason never shows the stopped answer of a newer one.
   assert.equal(shown['2'].stoppedAnswer, undefined)
   assert.equal(shown['2'].unknownKind, undefined)
@@ -44,7 +44,7 @@ test('a reason counts only in its own folder and only for the row it was written
   assert.equal(JSON.stringify(shown).includes('agy_stopped'), false)
 })
 
-test('a missing or stale reason asks the helper to refresh, once per row in one plugin run', t => {
+test('a missing or stale reason asks the helper to refresh, and a second read does not ask again', t => {
   const { dir, root } = home(t)
   const now = Date.now()
   row(root, 1, now)
@@ -81,5 +81,49 @@ test('a reason that is current for its row asks nothing', t => {
   feed.publish(policy)
   feed.rows(now, true)
   assert.equal(feed.pulses, 0)
+  feed.stop()
+})
+
+test('a refresh that did nothing is asked again: at most three times per row, at least a minute apart', t => {
+  const { dir, root } = home(t)
+  const t0 = 1_800_000_000_000
+  row(root, 1, t0)
+  class Counting extends AgentFeed {
+    pulses = 0
+    pulse() { this.pulses++ }
+  }
+  const feed = new Counting(dir)
+  feed.publish(policy)
+  for (let i = 0; i < 20; i++) feed.rows(t0, true)
+  assert.equal(feed.pulses, 1, 'twenty reads in one moment start one helper')
+  feed.rows(t0 + 59_999, true)
+  assert.equal(feed.pulses, 1)
+  feed.rows(t0 + 60_000, true)
+  assert.equal(feed.pulses, 2, 'busy lock: nothing was written, so it is asked again')
+  feed.rows(t0 + 120_000, true)
+  assert.equal(feed.pulses, 3)
+  feed.rows(t0 + 600_000, true)
+  assert.equal(feed.pulses, 3, 'a permanently busy lock gets no fourth request')
+  feed.stop()
+})
+
+test('a refresh that lands after a busy lock shows the reason, and then nothing more is asked', t => {
+  const { dir, root } = home(t)
+  const t0 = 1_800_000_000_000
+  row(root, 1, t0)
+  class Counting extends AgentFeed {
+    pulses = 0
+    pulse() { this.pulses++ }
+  }
+  const feed = new Counting(dir)
+  feed.publish(policy)
+  feed.rows(t0, true)
+  assert.equal(feed.pulses, 1)
+  // The helper that finally gets the lock writes the reason for this turn.
+  reason(root, 1, { version: 2, turns: 2, updatedAt: t0, reason: 'agy_stopped' })
+  const shown = feed.rows(t0 + 60_000, true).find(r => r.id === id(1))
+  assert.equal(shown.stoppedAnswer, true)
+  feed.rows(t0 + 600_000, true)
+  assert.equal(feed.pulses, 1)
   feed.stop()
 })

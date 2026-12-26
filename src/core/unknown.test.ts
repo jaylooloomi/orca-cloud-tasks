@@ -38,3 +38,15 @@ it('has a label and, except for the plain Unknown, a next step in both languages
   assert.equal(statusText('en', 'unknown', false, true, 'closed'), 'Stopped, answer available')
   assert.equal(statusText('zh-TW', 'unknown'), '狀態不明')
 })
+
+it('says what is known for the codes that can end an unknown task, and leaves the rest as the plain Unknown', () => {
+  assert.equal(unknownKind('agy_stopped'), 'stopped_no_answer')
+  assert.equal(unknownKind('cli_waits'), 'silent')
+  assert.equal(unknownKind('follow_up_not_sent'), 'followup_unsent')
+  // Never the last reason of an unknown task: transitional, running, waiting, done, failed or refused at launch.
+  for (const code of ['created', 'confirmed', 'slot_free', 'follow_up', 'node_missing', 'launcher_silent', 'launch_failed',
+    'cli_missing', 'cli_shim', 'cli_start_failed', 'folder_missing', 'unsafe_path', 'terminal_asks', 'codex_running',
+    'codex_done', 'codex_refused', 'codex_turn_failed', 'claude_not_started', 'claude_created', 'claude_working',
+    'claude_question', 'claude_turn_ended', 'claude_stopped', 'agy_working', 'agy_question'] as const)
+    assert.equal(unknownKind(code), 'other', code)
+})

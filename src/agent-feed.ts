@@ -72,9 +72,10 @@ export class AgentFeed {
   private readonly lease: string
   private written?: string
   private pumping = false
-  /** Unknown rows whose reason is missing or stale. Each is asked of the helper once per plugin run. */
+  /** Unknown rows whose reason is missing or stale, keyed by row and turn. */
   private missingReason: string[] = []
-  private asked = new Set<string>()
+  /** Requests made per key in this plugin run. A busy lock writes nothing, so a request may be repeated. */
+  private asks = new Map<string, { tries: number; at: number }>()
 
   constructor(home: string) {
     this.base = join(home, '.orca-cloud-tasks')
@@ -182,10 +183,15 @@ export class AgentFeed {
   rows(now = Date.now(), installed = false): TaskRow[] {
     const pending = this.deliveries(now, installed)
     const list = this.recent(now)
-    const fresh = this.missingReason.filter(id => !this.asked.has(id))
-    if (installed && fresh.length && !this.pumping && this.written) {
-      if (this.asked.size > 4096) this.asked.clear()
-      for (const id of fresh) this.asked.add(id)
+    // At most three requests per row and turn in this run, at least a minute apart. A request that wrote
+    // nothing (busy lock, failed helper) is tried again; a current reason stops the requests (it is not missing).
+    for (const key of [...this.asks.keys()]) if (!this.missingReason.includes(key)) this.asks.delete(key)
+    const due = this.missingReason.filter(key => {
+      const ask = this.asks.get(key)
+      return !ask || (ask.tries < 3 && now - ask.at >= 60_000)
+    })
+    if (installed && due.length && !this.pumping && this.written) {
+      for (const key of due) this.asks.set(key, { tries: (this.asks.get(key)?.tries ?? 0) + 1, at: now })
       this.pulse()
     }
     const byId = new Map(list.map(r => [r.id, r]))
@@ -215,7 +221,7 @@ export class AgentFeed {
           const row = parse(item.name, read(join(path, item.name)), now)
           if (row && row.status === 'unknown') {
             const found = hasReasons ? reasonOf(join(reasons, item.name), row.turns, row.updatedAt) : { current: false }
-            if (!found.current) this.missingReason.push(row.id)
+            if (!found.current) this.missingReason.push(`${row.id}:${row.turns}:${row.updatedAt}`)
             const why = unknownKind(found.reason)
             // Antigravity stopped with its answer read: the same test as core/agy-answer.ts, from fields the row has.
             const stoppedAnswer = row.provider === 'antigravity' && found.reason === 'agy_stopped' && row.answeredTurn === row.turns

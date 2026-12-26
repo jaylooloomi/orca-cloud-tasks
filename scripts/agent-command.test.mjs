@@ -473,3 +473,51 @@ test('a 1.3.0 row folder becomes the stopped answer after one refresh, with no s
   assert.equal(shown.status, 'unknown')
   assert.equal(shown.stoppedAnswer, true)
 })
+
+test('refreshReasons keeps the reason of a row that is still unknown, even when its rewrite fails', async t => {
+  const { refreshReasons } = await import('./agent-command.mjs')
+  const { linkSync } = await import('node:fs')
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'ct-keep-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'rows'))
+  mkdirSync(join(root, 'reasons'))
+  const task = { id: 'e'.repeat(32), provider: 'antigravity', status: 'unknown', turns: 1, updatedAt: 5, evidence: [{ code: 'agy_closed', at: 1, status: 'unknown' }] }
+  // The row on disk differs from the record, so a rewrite is needed; the reason is current for the row.
+  writeFileSync(join(root, 'rows', task.id + '.json'), JSON.stringify({ version: 1, id: task.id, status: 'unknown', turns: 1, updatedAt: 5, stale: true }))
+  writeFileSync(join(root, 'reasons', task.id + '.json'), JSON.stringify({ version: 2, turns: 1, updatedAt: 5, reason: 'agy_closed' }))
+  // Make the rewrite fail: the reason file has a second name, which the writer refuses.
+  linkSync(join(root, 'reasons', task.id + '.json'), join(root, 'second.link'))
+  refreshReasons(root, [task])
+  assert.equal(existsSync(join(root, 'reasons', task.id + '.json')), true)
+  // A row that cannot be read (it has a second name) keeps its reason too.
+  const other = 'f'.repeat(32)
+  writeFileSync(join(root, 'rows', other + '.json'), JSON.stringify({ version: 1, id: other, status: 'unknown', turns: 1, updatedAt: 5 }))
+  writeFileSync(join(root, 'reasons', other + '.json'), JSON.stringify({ version: 2, turns: 1, updatedAt: 5, reason: 'agy_closed' }))
+  linkSync(join(root, 'rows', other + '.json'), join(root, 'row.link'))
+  refreshReasons(root, [])
+  assert.equal(existsSync(join(root, 'reasons', other + '.json')), true)
+})
+
+test('a reason that cannot be written does not stop the row from being written', async t => {
+  const { writeFeed } = await import('./agent-command.mjs')
+  const { linkSync } = await import('node:fs')
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'ct-feed-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const id = '9'.repeat(32)
+  const task = { id, provider: 'codex', status: 'unknown', turns: 1, updatedAt: 3, evidence: [{ code: 'codex_outcome_unknown', at: 1, status: 'unknown' }] }
+  const row = { version: 1, id, provider: 'codex', createdAt: 1, updatedAt: 3, status: 'unknown', queued: false, turns: 1 }
+  mkdirSync(join(root, 'reasons'))
+  writeFileSync(join(root, 'reasons', id + '.json'), '{}')
+  linkSync(join(root, 'reasons', id + '.json'), join(root, 'second.link'))
+  assert.deepEqual(writeFeed(root, task, row), { row: true, reason: false })
+  assert.equal(JSON.parse(readFileSync(join(root, 'rows', id + '.json'), 'utf8')).status, 'unknown')
+})
+
+test('the feed and the helper read the same answer: whitespace and invisible characters are no answer', async () => {
+  const { summary } = await import('./agent-command.mjs')
+  const task = (lastReply) => ({ id: 'a'.repeat(32), provider: 'antigravity', createdAt: 1, updatedAt: 2, status: 'unknown',
+    queued: false, turns: 1, replyTurn: 1, lastReply, evidence: [{ code: 'agy_stopped', at: 1, status: 'unknown' }] })
+  assert.equal(summary(task('\u200b')).answeredTurn, undefined)
+  assert.equal(summary(task(' \t ')).answeredTurn, undefined)
+  assert.equal(summary(task('ok')).answeredTurn, 1)
+})
