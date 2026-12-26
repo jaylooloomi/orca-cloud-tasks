@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.4 (2026-12-27)
+
+- **A task with no instruction is sent as written.** 「這個請雲端處理：…」 followed by a fact or a problem is a complete request: it is sent once, without asking what to do with it. Words that only ask for cloud (「送到雲端。」) are not a task: nothing is sent and the agent asks what to send. Such a bare request can only point to your own earlier words, never to a pasted, forwarded or quoted message or to tool output. A text you give together with your own request is still sent as written, wherever it came from.
+- **A summary of a pasted message is only the summary.** The agent is told not to close it with an offer to send or forward it.
+- **Longer waits are accepted.** `cloud_wait` and `cloud_result` refused a `timeoutMs` above 30000 with `invalid_input`; a real Codex chat sent 60000. A larger whole number now counts as 30000. A negative or fractional number is still refused. This is the limit of the MCP tools; the command line of the plugin (`agent.mjs`) still accepts up to 900000.
+- **Antigravity chats may ask for permission.** A normal chat may ask before it lists the folder and before each Cloud Tasks tool. If you reject the listing, the turn can end with nothing sent and no reply: ask again and approve it.
+- Tested with stand-ins that cannot send: no real cloud task, and not the installed release inside Orca. Results per prompt and model are in the [verification log](docs/verification-log.md); limits are in the README.
+
 ## 1.3.3 (2026-12-27)
 
 - **Fix sending from a Codex chat.** In 1.3.1 and 1.3.2, on Windows, a task sent from a real Codex chat was refused with "command not found" before anything was sent. The chat's shell had a reduced PATH, so the CLI and Node were not found. Now the plugin also searches the folders of Orca's own PATH, which it publishes in the host lease. The chat's own PATH still comes first and in full: a CLI that can be started from it is the one that is started, and Orca's folders are searched only otherwise. Only folders with a full path are used, and each CLI is still checked as before: no file in the project folder, no unsafe shim, and no path from chat or tool input. The host lease stays within the size its readers accept, whatever the length of the PATH. Claude and Antigravity search the same folders; their start in a terminal of Orca did not depend on the chat's PATH.

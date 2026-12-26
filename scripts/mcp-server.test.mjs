@@ -509,3 +509,32 @@ test('the MCP server reports the version of the package it ships in', () => {
   const source = readFileSync(new URL('./mcp-server.mjs', import.meta.url), 'utf8')
   assert.deepEqual(source.match(/serverInfo: \{ name: 'cloud-tasks', version: '([^']+)' \}/).slice(1), [pkg.version])
 })
+
+test('a wait longer than the limit is accepted and shortened to it, as the schema says', async () => {
+  const seen = []
+  const call = async (command, input) => { seen.push(input.timeoutMs); return {} }
+  for (const name of ['cloud_wait', 'cloud_result']) {
+    const { description, inputSchema } = tools.find(t => t.name === name)
+    assert.equal(inputSchema.properties.timeoutMs.maximum, undefined, 'a client that checks the schema must let it through')
+    assert.match(inputSchema.properties.timeoutMs.description, /30000/)
+    assert.ok(description)
+    for (const timeoutMs of [0, 30000, 60000, Number.MAX_SAFE_INTEGER]) {
+      assert.equal((await callTool(name, { id: 'a'.repeat(32), timeoutMs }, call)).isError, false)
+    }
+    for (const timeoutMs of [-1, 1.5, '60000', null, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.equal(decode(await callTool(name, { id: 'a'.repeat(32), timeoutMs }, call)).error, 'invalid_input')
+    }
+  }
+  assert.deepEqual(seen, [0, 30000, 30000, 30000, 0, 30000, 30000, 30000])
+})
+
+test('a bare cloud request can only point to the person\'s own earlier words, in all three texts', async () => {
+  const handle = handler(async () => ({}))
+  const { instructions } = (await handle(init)).result
+  const dispatch = tools.find(t => t.name === 'cloud_dispatch').description
+  const skill = readFileSync(new URL('../skills/orca-cloud-tasks/SKILL.md', import.meta.url), 'utf8')
+  for (const text of [instructions, dispatch, skill]) {
+    assert.match(text, /in the person's own earlier words it points to/)
+    assert.doesNotMatch(text, /earlier in the chat/)
+  }
+})
