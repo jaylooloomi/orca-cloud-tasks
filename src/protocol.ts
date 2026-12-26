@@ -19,6 +19,8 @@ export interface PanelState {
   /** Codex environment setting: an id, or why there is none. Without one Codex cannot change files. */
   environment: { state: 'none' | 'invalid' | 'set'; id?: string }
   autoCheck: boolean
+  /** The owner's "Suggest cloud" switch. False when it is off or Orca cannot read it. */
+  suggest: boolean
   /** Orca could read the settings. If not, these are the last ones that it read, or the defaults. */
   settingsRead: boolean
   /** The plugin finds Node.js, which starts every task. A terminal can have another PATH and find it nevertheless. */
@@ -42,6 +44,8 @@ declare module 'orca' {
     'tasks.discardDraft': { input: { id: string }; output: Answer }
     /** An explicit press in the inline composer. Neither path nor cloud environment comes from the caller. */
     'tasks.dispatch': { input: { provider: string; prompt: string; key: string; shareWith?: string }; output: Answer<{ id: string }> }
+    /** The panel's switch. Only the owner's press sends it. Refused while the settings cannot be read. */
+    'tasks.setSuggest': { input: { on: boolean }; output: Answer }
     'tasks.receipt': { input: { key: string }; output: { id: string | null } }
     'tasks.create': { input: { provider: string; prompt: string; workspaceId: string; key: string }; output: Answer<{ id: string }> }
     /** `environment` is the Codex environment that the person saw. */

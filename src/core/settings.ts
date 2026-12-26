@@ -8,7 +8,7 @@ export type Values = Record<string, unknown>
 /** The plugin's settings in Orca (`orca.settings`) or a fake in tests. */
 export interface SettingsFile {
   get(): Promise<Values>
-  set(key: string, value: number): Promise<void>
+  set(key: string, value: number | boolean): Promise<void>
 }
 
 /** What the manifest says, and Orca answers while it cannot read the file. Anything else was read from it. */
@@ -19,6 +19,7 @@ export const DEFAULTS: Values = {
   claudeEnabled: true,
   claudeAutoCheck: true,
   antigravityEnabled: true,
+  suggestCloud: false,
   notifications: true,
   retentionDays: 7
 }
@@ -70,6 +71,12 @@ export class Settings {
     } catch {
       return { values: this.last ?? (await this.file.get()), sure: false }
     }
+  }
+
+  /** Writes one of the person's settings, and only after what they have set can be read: an unreadable file is never replaced. */
+  async set(key: string, value: number | boolean): Promise<void> {
+    await this.sure()
+    await this.file.set(key, value)
   }
 
   /** Orca's news that a setting was written or taken back. False when it is only about the plugin's own mark. */

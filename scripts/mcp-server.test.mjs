@@ -50,6 +50,7 @@ test('manifest starts the pinned server from an unrelated cwd, missing session c
   assert.deepEqual(responses.map(r => r.id), [1, 2, 3])
   assert.equal(responses[0].result.protocolVersion, '2025-06-18')
   assert.match(responses[0].result.instructions, /cloud_dispatch/)
+  assert.match(responses[0].result.instructions, /cloud_capabilities has suggest true/)
   assert.doesNotMatch(responses[0].result.instructions, /never submit it/)
   assert.deepEqual(responses[1].result.tools, tools)
   assert.equal(tools.length, 11)
@@ -311,6 +312,34 @@ test('capabilities and drafts consume no quota, reveal no session or key and can
   assert.equal((await e.call('cloud_start', task)).isError, true)
   assert.equal(e.codex.launched.length, 0)
   assert.equal(existsSync(join(e.root, 'private.json')), false)
+})
+
+test('cloud suggestions follow the switch read at each call: anything but a true switch is silent, and on carries the rule', async t => {
+  const e = fixture(t)
+  const answer = async () => decode(await e.call('cloud_capabilities', {}))
+  const set = (value) => { e.lease.suggest = value; e.publish() }
+  // Absent is what 1.2.0 wrote, and what the plugin writes while the switch is off.
+  const quiet = await answer()
+  assert.equal('suggest' in quiet || 'suggestRule' in quiet, false)
+  for (const value of [false, 'true', 1, {}, null]) {
+    set(value)
+    const silent = await answer()
+    assert.equal('suggest' in silent || 'suggestRule' in silent, false, JSON.stringify(value))
+    assert.deepEqual(silent, quiet)
+  }
+  set(true)
+  const on = await answer()
+  assert.equal(on.suggest, true)
+  assert.match(on.suggestRule, /once per piece of work/)
+  assert.match(on.suggestRule, /quota/)
+  assert.match(on.suggestRule, /explicit yes/)
+  assert.match(on.suggestRule, /no answer/)
+  assert.match(on.suggestRule, /Never suggest/)
+  assert.ok(on.suggestRule.length < 1200)
+  assert.ok(!JSON.stringify(on).includes(session))
+  assert.equal(e.codex.launched.length, 0)
+  set(false)
+  assert.deepEqual(await answer(), quiet)
 })
 
 test('chat tracking requires review and permits only the first answer in the same workspace and conversation', async t => {

@@ -256,6 +256,20 @@ describe('the worker', () => {
     assert.equal(w.calls().length, before)
   })
 
+  test('the panel sets the suggestion switch, the list shows it, and an unreadable setting is neither written nor shown on', async () => {
+    const file = settingsFile({ format: 1 })
+    const { worker } = await start({ results: file.results })
+    assert.equal((await list(worker)).suggest, false)
+    assert.deepEqual(await worker.request('tasks.setSuggest', { on: true }), { ok: true })
+    assert.equal(file.own.suggestCloud, true)
+    assert.equal((await list(worker)).suggest, true)
+    assert.deepEqual(await worker.request('tasks.setSuggest', { on: 'yes' } as never), { ok: false, code: 'task_changed' })
+    file.held = true
+    assert.deepEqual(await worker.request('tasks.setSuggest', { on: false }), { ok: false, code: 'settings_unread' })
+    assert.equal(file.own.suggestCloud, true)
+    assert.equal((await list(worker)).suggest, false)
+  })
+
   describe('when Orca cannot read the settings', () => {
     /** The titles of the notices that come when this task ends. */
     const told = async (worker: TestWorker, host: MockHost, task: Awaited<ReturnType<typeof runningTask>>): Promise<string[]> => {

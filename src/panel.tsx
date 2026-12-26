@@ -22,6 +22,8 @@ const suggestion = atom<string | null>(null)
 const sharing = atom<string | null>(null)
 const edited = atom(false)
 const available = atom<string | null>(null)
+/** The owner's "Suggest cloud" switch as last read. Kept while the settings cannot be read, and then the press is disabled. */
+const suggestOn = atom(false)
 // Persist only an opaque receipt. A reload or edit after a lost response is not a fresh dispatch.
 const requestKey = atom('pending-dispatch-key', '', { persist: 'plugin' })
 const follow = atom<{ id: string; after: number; provider: ProviderId } | null>(null)
@@ -93,6 +95,7 @@ async function refresh() {
     const stale = next.unreadable ? (read(tasks) ?? []).filter(t => !ids.has(t.id)).slice(0, next.unreadable) : []
     set(tasks, [...next.tasks, ...stale])
     set(enabled, next.settingsRead ? next.enabled : null)
+    if (next.settingsRead) set(suggestOn, next.suggest === true)
     set(failed, next.unreadable > 0)
     const incoming = next.settingsRead && !next.unreadable ? next.draftId ?? null : null
     set(available, incoming)
@@ -234,12 +237,20 @@ function compose(lang: Lang) {
     set(requestKey, '')
     return t('submitted')
   })
+  const on = read(suggestOn)
   return (
     <Stack gap="sm">
       <Box direction="row" align="center" justify="between" wrap gap="xs">
         <Heading level={2}>{t('title')}</Heading>
         {target ? <Text muted size="xs">Codex #{target.id.slice(0, 8)}</Text>
           : !provider ? <Text muted size="xs">{t('pick')}</Text> : null}
+      </Box>
+      <Box direction="row" align="center" wrap gap="xs">
+        <Button size="xs" variant={on ? 'solid' : 'outline'} disabled={locked || !settings} onPress={() => act(lang, async () =>
+          error(lang, await plugin.request('tasks.setSuggest', { on: !read(suggestOn) })))}>
+          {t('suggestSwitch') + '：' + (on ? t('suggestOn') : t('suggestOff'))}
+        </Button>
+        {on ? <Text muted size="xs">{t('suggestHint')}</Text> : null}
       </Box>
       {stale ? (
         <Box direction="row" align="center" wrap gap="xs">
