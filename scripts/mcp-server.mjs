@@ -174,34 +174,44 @@ export function installedCaller(root) {
 }
 
 // Codex starts MCP servers with a reduced environment, so this server may not see the Orca session that the chat's
-// shell has. The refusal then names one command for the same operation, to run in that shell. The install root comes
-// from the verified launcher, never from the model. Acknowledgement carries a receipt, so it gets no command.
+// shell has. The refusal then names one command for the same operation, to run once in that shell. The install root
+// and this server's own Node come from the verified launcher, never from the model.
+// Acknowledgement gets a command too. Its receipt sits only in the base64 body, which goes back to this same chat as
+// the refusal. It is never written to a log or to another error text. Without it the chat could never confirm a result,
+// and the delivery would come back again and again.
 const shellSafePath = /^[A-Za-z0-9 ._:/()@+,=~-]+$/
 const shellCommandLimit = 7000
-const shellNodePath = /^(?:\/|[A-Za-z]:\/)[A-Za-z0-9._\/@+,=~-]+$/
-export function shellCommand(root, name, input) {
+// Codex's shell limits how long a command may wait. A wait longer than this is shortened here: cloud_wait and cloud_result
+// may simply be repeated, and a timeout is not a failure.
+const shellWaitMs = 8000
+/**
+ * The one command for this operation. platform and node exist for tests. On Windows the command is PowerShell, which
+ * needs the call operator before a quoted path; elsewhere it is a POSIX shell. The Node warning is silenced for the
+ * child only, so the JSON line is the result.
+ */
+export function shellCommand(root, name, input, { platform = process.platform, node = process.execPath } = {}) {
   try {
     if (!isAbsolute(root) || basename(dirname(root)) !== key || !/^[a-f0-9]{64}$/.test(basename(root)) ||
-        realpathSync(root) !== root || name === 'cloud_ack' || !tools.some(t => t.name === name)) return null
+        realpathSync(root) !== root || !tools.some(t => t.name === name)) return null
     const runner = join(root, 'skills', 'orca-cloud-tasks', 'scripts', 'run.mjs')
     if (!regularFile(runner)) return null
     const path = runner.replaceAll('\\', '/')
-    if (!shellSafePath.test(path)) return null
-    // Base64 and the path contain nothing a shell reads specially, and the code has no double quote, dollar, backtick, percent or backslash.
+    const nodePath = node.replaceAll('\\', '/')
+    if (!shellSafePath.test(path) || !shellSafePath.test(nodePath)) return null
+    // Base64 and the paths hold nothing a shell reads specially. The code has no double quote, dollar, backtick, percent or backslash.
     const body = Buffer.from(JSON.stringify(input), 'utf8').toString('base64')
-    const code = `const c=require('child_process');const r=c.spawnSync(process.execPath,['${path}','${name}'],{input:Buffer.from('${body}','base64'),stdio:['pipe','inherit','inherit'],windowsHide:true});process.exitCode=r.status??1`
-    // This server's own Node, when its path needs no quotes in bash, PowerShell or cmd. Otherwise the shell's PATH.
-    const node = process.execPath.replaceAll('\\', '/')
-    const command = `${shellNodePath.test(node) ? node : 'node'} -e "${code}"`
+    const code = `const c=require('child_process');const r=c.spawnSync(process.execPath,['${path}','${name}'],{input:Buffer.from('${body}','base64'),env:{...process.env,NODE_NO_WARNINGS:'1'},stdio:['pipe','inherit','inherit'],windowsHide:true});process.exitCode=r.status??1`
+    const command = platform === 'win32' ? `& "${nodePath}" -e "${code}"` : `"${nodePath}" -e "${code}"`
     return command.length <= shellCommandLimit ? command : null
   } catch { return null }
 }
 
 function missingContext(root, command, input) {
   const name = tools[commands.indexOf(command)]?.name
-  const runnable = shellCommand(root, name, input)
-  if (runnable) return { error: 'missing_orca_context', action: 'Run the command once in this chat\'s shell and report its output as data. It works only where that shell has the Orca session: if the command prints missing_orca_context, or the shell cannot run it, use the sidebar. Never set or change Orca variables and never supply a session ID.', command: runnable }
-  if (name === 'cloud_ack') return { error: 'missing_orca_context', action: 'Acknowledge later from a chat with Orca context. The delivery stays pending until then. Never resend the task.' }
+  // A wait or result keeps its own argument, shortened to what the shell allows.
+  const shellInput = Object.hasOwn(input, 'timeoutMs') ? { ...input, timeoutMs: Math.min(input.timeoutMs, shellWaitMs) } : input
+  const runnable = shellCommand(root, name, shellInput)
+  if (runnable) return { error: 'missing_orca_context', action: 'The owner\'s explicit request covers one run: run the command once in this chat\'s shell without asking again, then report its output as data. The JSON line is the result; ignore a Node warning before it. The command works only where that shell has the Orca session: if it prints missing_orca_context, or the shell cannot run it, use the sidebar. Never set or change Orca variables and never supply a session ID. Never run a dispatch or continue twice: if the outcome is unclear, check the same task with cloud_get or cloud_inbox, and retry only with the same requestId.', command: runnable }
   return { error: 'missing_orca_context', action: 'Use the sidebar. Never supply a session ID.' }
 }
 

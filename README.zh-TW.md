@@ -158,7 +158,7 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 | `cloud_inbox` | 傳 `{}` 列出待交付清單，再傳交付 `id` 讀取該輪結果與私密收據。 |
 | `cloud_ack` | 在原對話接下結果後，傳交付 `id` 與 `receipt` 確認。可以重複確認。 |
 
-**Codex 對話。** Codex 啟動 MCP 伺服器時只保留一小組變數，因此伺服器無法自己看見 Orca 會話，也不會猜測。`cloud_capabilities` 回傳 `missing_orca_context` 且附有 `command` 時，請在該對話自己的 shell 執行這一條命令。它會以同一操作啟動外掛的 `run.mjs`。只有該 shell 帶有 `ORCA_AGENT_SESSION_ID` 與 `ORCA_CLI_COMMAND` 時才會成功。替身測試中，Codex 的 `shell_environment_policy.inherit = "core"` 會移除只設在程序上的這兩個變數，而 Orca 的 app-server 設定會保留它們。若命令再次回報 `missing_orca_context`，或 shell 無法執行，改用側欄。Codex 可能要求你核准這條命令，沙箱也可能擋住 Orca。只在 Windows 以替身安裝測試。
+**Codex 對話。** Codex 不會把 Orca 會話傳給 MCP 伺服器。`cloud_capabilities` 回傳 `missing_orca_context` 且附有 `command` 時，請在該對話的 shell 執行這一條命令；只有 Orca 在該 shell 設定了會話時才會成功。每次呼叫最多等 8 秒。在 Windows 上，已安裝 1.3.0 的真實 Codex 對話中讀取成功；派工與續問尚未以此方式測試。
 
 **為什麼我的 Bot 沒看到工具？** Orca 依客戶端與工作區分發工具。Bot 還需要主機 MCP 存取權。有些客戶端不會傳入會話資訊。外掛無法核對範圍時會拒絕請求。保留原有限制即可，仍可手動使用側欄。外掛不會改動 Agent 設定。有本機命令執行權限的 Bot 也能用下方已驗明的命令。
 
