@@ -332,6 +332,11 @@ test('cloud suggestions follow the switch read at each call: anything but a true
     assert.equal('suggest' in silent || 'suggestRule' in silent, false, JSON.stringify(value))
     assert.deepEqual(silent, quiet)
   }
+  // Nothing to name: no service enabled, so the suggestion is not offered at all.
+  e.lease.enabled = { codex: false, claude: false, antigravity: false }
+  set(true)
+  assert.equal('suggest' in await answer() || 'suggestRule' in await answer(), false)
+  e.lease.enabled = { codex: true, claude: true, antigravity: true }
   set(true)
   const on = await answer()
   assert.equal(on.suggest, true)

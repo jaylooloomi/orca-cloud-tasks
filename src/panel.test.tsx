@@ -608,5 +608,6 @@ test('the suggestion switch shows its state, one toggle asks the worker to chang
   readable = false
   await v.post('tasks.changed', { live: 0 })
   assert.equal(v.find(sw)?.disabled, true)
+  assert.equal(v.find(sw)?.props.checked, false, 'unreadable settings show the switch off')
   assert.deepEqual(requests, [{ on: true }], 'an unread setting is never written')
 })

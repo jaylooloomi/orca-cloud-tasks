@@ -75,8 +75,13 @@ export class Settings {
 
   /** Writes one of the person's settings, and only after what they have set can be read: an unreadable file is never replaced. */
   async set(key: string, value: number | boolean): Promise<void> {
-    await this.sure()
-    await this.file.set(key, value)
+    // Same queue as sure(): a write cannot interleave with a read that is still running.
+    const writing = this.chain.then(async () => {
+      await this.readFile()
+      await this.file.set(key, value)
+    })
+    this.chain = writing.catch(() => undefined)
+    return writing
   }
 
   /** Orca's news that a setting was written or taken back. False when it is only about the plugin's own mark. */

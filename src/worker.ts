@@ -357,7 +357,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     answer('suggest', async () => {
       if (typeof input?.on !== 'boolean' || Object.keys(input).some(k => k !== 'on')) throw new ServiceError('task_changed')
       await settings.set('suggestCloud', input.on)
-      if (feed) await syncFeed().catch(() => orca.log('Agent status unavailable'))
+      // A failed sync is reported, not shown as done: the agents may keep the old state for up to a minute.
+      if (feed) await syncFeed()
       return {}
     })
   )

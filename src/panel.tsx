@@ -95,7 +95,8 @@ async function refresh() {
     const stale = next.unreadable ? (read(tasks) ?? []).filter(t => !ids.has(t.id)).slice(0, next.unreadable) : []
     set(tasks, [...next.tasks, ...stale])
     set(enabled, next.settingsRead ? next.enabled : null)
-    if (next.settingsRead) set(suggestOn, next.suggest === true)
+    // Unreadable settings show the switch off as well as disabled: the agents are told off then.
+    set(suggestOn, !!next.settingsRead && next.suggest === true)
     set(failed, next.unreadable > 0)
     const incoming = next.settingsRead && !next.unreadable ? next.draftId ?? null : null
     set(available, incoming)
