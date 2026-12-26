@@ -160,6 +160,8 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 
 **Codex 對話。** Codex 不會把 Orca 會話傳給 MCP 伺服器。`cloud_capabilities` 回傳 `missing_orca_context` 且附有 `command` 時，請在該對話的 shell 執行這一條命令；只有 Orca 在該 shell 設定了會話時才會成功。每次呼叫最多等 8 秒。在 Windows 上，已安裝 1.3.0 的真實 Codex 對話中讀取成功。1.3.1 與 1.3.2 在對話 shell 的 PATH 不完整的環境中，從 Codex 對話送出失敗：任務在送出前就以「找不到命令」被拒絕。1.3.3 起，外掛在 Orca 自己的 PATH 中尋找 CLI 與 Node，其餘不變。續問尚未以此方式測試。
 
+**Codex shell 的 PATH。**如果 Codex 設定中的 `shell_environment_policy.set.PATH` 寫成以 `$PATH:` 開頭的字面值（例如 `'$PATH:C:\Tools'`），在 Windows 上 Codex 不會展開它。對話的 shell 就只剩這一個文字項目，`codex`、`node`、`npm` 等命令都找不到。請刪除該行，或改設完整的 PATH（不含 `$PATH`）。外掛無法修改 Codex 設定。
+
 **為什麼我的 Bot 沒看到工具？** Orca 依客戶端與工作區分發工具。Bot 還需要主機 MCP 存取權。有些客戶端不會傳入會話資訊。外掛無法核對範圍時會拒絕請求。保留原有限制即可，仍可手動使用側欄。外掛不會改動 Agent 設定。有本機命令執行權限的 Bot 也能用下方已驗明的命令。
 
 ### 請雲端 Agent 幫忙

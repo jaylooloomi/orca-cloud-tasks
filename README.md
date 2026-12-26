@@ -162,6 +162,8 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 
 **Codex chats.** Codex does not pass the Orca session to MCP servers. If `cloud_capabilities` returns `missing_orca_context` with a `command`, run that one command in the chat's shell; it has the session when Orca sets it there. It waits at most 8 seconds per call. On Windows, reading worked in a real Codex chat with the installed 1.3.0. Sending from such a chat failed in 1.3.1 and 1.3.2 on a setup where the chat's shell had a reduced PATH: the task was refused as "command not found" before anything was sent. From 1.3.3 the plugin also searches the folders of Orca's own PATH for the CLI and Node, and nothing else changes. Follow-up is not tested this way yet.
 
+**Codex shell PATH.** If your Codex configuration sets `shell_environment_policy.set.PATH` to a literal value that starts with `$PATH:` (for example `'$PATH:C:\Tools'`), Codex does not expand it on Windows. The chat's shell then gets only that one text entry, so commands such as `codex`, `node` and `npm` are not found. Remove that line, or set the full PATH without `$PATH`. This plugin cannot change the Codex configuration.
+
 [Tool schemas](scripts/mcp-server.mjs) · [Plugin manifest](orca-plugin.json) · [Optional skill for local agents](skills/orca-cloud-tasks/SKILL.md) · [Client compatibility](docs/AGENT-DISCOVERY.md)
 
 The optional skill requires separate installation and uses the same authorization checks.
