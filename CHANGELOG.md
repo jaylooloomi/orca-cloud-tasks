@@ -2,9 +2,9 @@
 
 ## 1.3.0 (unreleased)
 
-- Add the **Suggest cloud** switch, off by default, below the panel's task box and in the plugin's settings. When it is on, an agent may ask once per piece of work whether to use a cloud agent for suitable work. Only an explicit yes sends one task, through the existing dispatch path and its checks; a suggestion never sends, drafts or uses quota. Off, or unreadable settings, leave agents as in 1.2.0.
+- Add the **Suggest cloud** switch, off by default, below the panel's task box and in the plugin's settings. When it is on, an agent may ask once per piece of work whether to use a cloud agent for suitable work. Only an explicit yes sends one task, through the existing dispatch path and its checks; a suggestion never sends, drafts or uses quota. Off, or unreadable settings, leave agents as in 1.2.0: the instructions are the 1.2.0 text word for word, and the switch shows off when the settings cannot be read.
 - The plugin provides only the rule and the switch state (`cloud_capabilities` reads the switch at each call). Whether an agent asks is the agent's judgement, and the docs say so. The planned real-chat checks are in [docs/SUGGEST-CLOUD.md](docs/SUGGEST-CLOUD.md).
-- Behaviour test with real local Claude and a stand-in host (not the installed plugin): suggestions were offered in all 12 cloud-suitable prompts, none in the 24 others, and nothing was sent except one refused dispatch in the explicit-yes case. Codex and Antigravity are untested; Codex is out of quota until 2026-12-31.
+- Behaviour test with real local Claude, built-in tools on, and a stand-in host (not the installed plugin), final wording, three runs each: the six suitable prompts (S1–S6, 6 prompts, 3 runs each) were offered in 18 of 18 runs, before any local work; the eight other prompts (N1–N8, 8 prompts, 3 runs each) were never offered; with the switch off there was no offer and no mention. One reply that declined cloud (N7, 'I won't use cloud') mentioned the word in one of three runs, so the strict 'no mention' test is not met. Nothing was sent except one refused dispatch in each of the three explicit-yes runs. Codex and Antigravity are untested; Codex is out of quota until 2026-12-31. 1.3.0 is not released.
 
 ## 1.2.0 (2026-12-26)
 
