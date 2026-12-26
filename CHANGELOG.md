@@ -2,9 +2,9 @@
 
 ## 1.3.0 (unreleased)
 
-- Add the **Suggest cloud** switch, off by default, to the panel and the plugin's settings. When it is on, an agent may ask once per piece of work whether to use a cloud agent for suitable work. Only an explicit yes sends one task, through the existing dispatch path and its checks; a suggestion never sends, drafts or uses quota. Off, or unreadable settings, leave agents as in 1.2.0.
+- Add the **Suggest cloud** switch, off by default, below the panel's task box and in the plugin's settings. When it is on, an agent may ask once per piece of work whether to use a cloud agent for suitable work. Only an explicit yes sends one task, through the existing dispatch path and its checks; a suggestion never sends, drafts or uses quota. Off, or unreadable settings, leave agents as in 1.2.0.
 - The plugin provides only the rule and the switch state (`cloud_capabilities` reads the switch at each call). Whether an agent asks is the agent's judgement, and the docs say so. The planned real-chat checks are in [docs/SUGGEST-CLOUD.md](docs/SUGGEST-CLOUD.md).
-- Offline tests only so far. No real chat has been run with this version, and no cloud task was sent.
+- Behaviour test with real local Claude and a stand-in host (not the installed plugin): suggestions were offered in all 12 cloud-suitable prompts, none in the 24 others, and nothing was sent except one refused dispatch in the explicit-yes case. Codex and Antigravity are untested; Codex is out of quota until 2026-12-31.
 
 ## 1.2.0 (2026-12-26)
 
