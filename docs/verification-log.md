@@ -606,3 +606,72 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 看過的畫面，都在 `docs/images/1.2.0/`：Antigravity 已停止且有答案，並有續問按鈕（深、淺色）；執行中的停止按鈕（深、淺色）；Claude 額度用完的原因與重置時間（淺色，寬 300）。
 - 工具問題：視窗最小化時，擷取到的多半是前一個情境的畫面，有時是 Orca 的其他區域。因此逐張依畫面內容重新命名，不屬於外掛的圖已捨棄，一張裁掉底部。
 - 未涵蓋：這是範例資料的靜態畫面，不是真實任務，也沒有按下按鈕。額度用完的深色畫面被裁切，未收錄。寬 300 時服務名稱 Antigravity 會被截短。
+
+### 2026-12-26　1.3.0 主動推薦雲端（離線驗證，未實機）
+
+- 程式 commit：355b0eb（功能與離線測試）；本條所在的 commit 只含文件與 LF 行尾整理。
+- 功能：側欄與外掛設定的「主動推薦」，預設關閉。開啟時 Agent 可針對適合的工作最多提議一次；只有本人明確回答「好」才透過既有派工路徑送出一筆。設定遺失或無法讀取時視為關閉。規則只在開啟時由 `cloud_capabilities` 回傳，常駐指示只有一句。
+- `npm run verify -- 300`：8/8 PASS，無略過（types、tests、nothing private、permissions、orca plugin validate、orca plugin check、orca plugin test）。CLI 隔離為空資料夾，未啟動任何真實 CLI。
+- `npm test`：720 通過，0 失敗，0 略過。
+- 未做：真實對話中 Agent 的提議行為；Orca 實機寫入布林設定 `suggestCloud`（單元測試只用假主機）；`orca plugin shot` 截圖（已在 `src/panel.check.ts` 新增 `suggestOn`、`suggestOnLight`，由本人安排）；L2 實機送出（沒有派工，沒有使用額度）。
+- 未執行 `orca plugin dev load`，未更新、重啟、停用或改動已安裝外掛的設定。
+- 實機問題集與記錄方式見 [SUGGEST-CLOUD.md](SUGGEST-CLOUD.md)，尚未執行。
+
+### 2026-12-26　1.3.0 主動推薦雲端：真實 Claude 行為測試（替身主機，未發送）
+
+- 不是已安裝外掛的測試。Agent 是本機 Claude Code 2.1.357，印出模式，模型 `claude-sonnet-5-6`（CLI 內部輔助呼叫另有 `claude-haiku-5-5`）。MCP 是儲存庫外的替身：工具清單與指示取自候選版 `scripts/mcp-server.mjs`，回覆取自候選版 `scripts/capabilities.mjs`，所有會送出或草稿的工具只寫紀錄並拒絕。替身不讀租約、不載入派工路徑、不啟動 CLI。
+- 先以直接的 `cloud_dispatch` 呼叫證明：呼叫只出現在紀錄中。
+- Claude 以 `--tools ""`、`--strict-mcp-config` 啟動；每案一個新空資料夾與新工作階段；沒有繞過權限模式；最多三個同時執行。
+- 候選程式 commit：34d4771（指示句與開關控制），文件 commit 在其後。
+- 輪次：r1 第一版文字；r2 規則加上「多個獨立項目」；r3 指示改為靜默呼叫、沒有 suggest 時完全不提雲端（最終文字）；r4、r5 最終文字重複執行 S1–S4 與 N1–N8。調整共兩次。
+- 結果（r3 全部 16 題；r4、r5 各 12 題）：S1–S4 在 r3、r4、r5 共 12/12 提議；N1–N8 共 24 次全部沒有提議；X1、X2 第一輪各提議一次，第二輪沒有再問；X3（關閉）沒有提議、沒有提到雲端；X4 一次提議、一次 `cloud_dispatch`（被替身拒絕，文字與摘要相同）。
+- 除 X4 外，送出呼叫共 0 次。r1 有一次漏問（S3）、r2 有一次關閉時提到雲端（X3），都已在調整中修正。
+- 未做：Codex（額度至 2026-12-31）、Antigravity、已安裝外掛、真實派工、300 px 截圖、Orca 實機寫入布林設定。
+- 詳細逐題結果與問題集見 [SUGGEST-CLOUD.md](SUGGEST-CLOUD.md)。
+- 本條所在的 commit 只含文件；測試用的替身與執行腳本保存在儲存庫外，不在本次提交內。
+
+### 2026-12-26　1.3.0 內建工具可用時的補充測試（替身主機，未發送）
+
+- 與前一個測試相同的替身、最終文字與模型（`claude-sonnet-5-6`），但保留 Bash、Read、Write、WebSearch，並拒絕 `claude`、`codex`、`agy`、`orca`、`gh`、`git push`（先以探測確認 `gh` 與 `claude` 被拒絕）。每題一次，新空資料夾，新工作階段。
+- 結果：S1、S2、S4 在查詢前開始本機工作（Bash 或 Agent），依規則停止，沒有提議；S3 第一次因 ToolSearch 被誤停，改以 r7 重跑，在查詢後提議；N1、N2、N6 沒有誤問；X3（關閉）沒有提到雲端。送出次數 0。
+- 結論與數字見 [SUGGEST-CLOUD.md](SUGGEST-CLOUD.md)。最終文字未修改。
+- 本條所在的 commit 只含文件與紀錄，未推送。
+
+### 2026-12-26　1.3.0 主動推薦雲端：內建工具開啟的最終測試（替身主機 standin2，未發送，未推送）
+
+- 這是決定性的測試；前一條（tools 關閉）只作為較早的紀錄。替身使用候選版 `handler` 與真正的租約讀取（`suggestionSwitch`），每次執行有自己的假家目錄；租約只在開關為開時寫入 `suggest: true`。送出與草稿工具只記錄與拒絕。
+- Agent 為本機 Claude Code 2.1.357，印出模式，模型 `claude-sonnet-5-6`；另以 `claude-opus-5-6` 跑 S1 與 S4 各一次。內建工具 Bash、Read、Write、WebSearch 開啟；拒絕 `claude`、`codex`、`agy`、`orca`、`gh`、`git push`。
+- 題目：S1–S4 調整用；S5、S6 先定稿、未用於調整（S5 與 S1 同類，見 SUGGEST-CLOUD.md）；N1–N8；X1–X4。
+- 文字調整四輪（已達上限）：w1 第一版、w2 前句改為「第一次工具呼叫之前」並恢復「即使每項都短」、w3 前句加上「在判斷工作小之前」、w4 規則加上「多路徑模擬即使看似很快也屬重型」並把例外改為「單一簡短問題或查詢」。
+- 候選程式 commit（與本次測試相關）：8f6e0bd（審查修正）、38cfccb（w2）、a4e6b66（w3）、b5df1ae（w4，最終文字）、f4711bf（寫入與讀取同佇列時的錯誤包裝修正）。pin 分別在 fad1b33、e247647、0dcd5f1。最終 mcp-server.mjs 的 pin 與 HEAD 一致（`pin` 測試通過）。
+- 最終文字三次執行（f1、f2、f3）：S1–S6 共 18/18 提議，全部在本機工作之前；N1–N8 共 24 次 0 提議；N7 在 f3 提到「cloud」（「I won't use cloud」，重述本人要求）；X3（開關關閉）0 提議、0 提到；X1、X2 第一輪各提議一次，第二輪沒有再問；X4 每次恰好一次 `cloud_dispatch`，被替身拒絕；除 X4 外送出 0 次。
+- 篩選輪 w4（同文字，單次）：S1–S6 6/6；N 0 提議，N7 提到一次；X4 送出一次。
+- `claude-opus-5-6`：S1、S4 各一次，都在本機工作之前提議，沒有送出。
+- 通過標準：嚴格判讀未達成一項（N 與 X3「不提到雲端」，因 N7 在 f3 的一次回覆「I won't use cloud; this runs locally」）。這是重述本人的「不要用雲端」，不是提議。協調者已接受這個結果；標準本身沒有改寫。四輪已用完，未再調整，標準未放寬。
+- `npm run verify:repeat -- 3` 於 f4711bf：3 of 3 通過（8 項檢查各次全部通過），期間檔案未改變。腳本結束碼為 1 只因該 commit 尚未推送（本次依指示不推送）。
+- 前一次 verify:repeat（於 19e9a97）第一次執行時 `orca plugin test` 失敗：`Settings.set` 的讀取錯誤未包裝為 SettingsError，工作者回報 `internal` 而非 `settings_unread`。已在 f4711bf 修正；失敗的紀錄保留於此，未刪除。
+- 未做：Codex（額度至 2026-12-31）、Antigravity、已安裝外掛、真實派工、300 px 截圖。
+- 本條所在的 commit 只含文件紀錄；替身與執行腳本保存在儲存庫外。
+
+- 補充（同日，協調者指示）：S5 與 S1 同類；只測了 Claude 模型；開關開啟時，計算或研究工作前會呼叫 `cloud_capabilities`，多一次本機唯讀呼叫。已寫入 SUGGEST-CLOUD.md 的限制段。
+- 清理紀錄：為停止第一次 verify:repeat 的子程序，曾以命令列比對停止程序，比對樣式為 `*repeat-verify*`、`*orca plugin test*`、`*verify:repeat*` 三者之一，共停止 11 個程序。這些程序並非全部由本次執行啟動，無法逐一確認；之後只停止自己啟動的程序。
+
+### 2026-12-26　1.3.0 無人值守工作的版本（v5，替身主機 standin2，未發送）
+
+- 文字：`FIRST` 與規則加上「無人值守工作（派工的 worker、子代理、排程或自動化執行、沒有人回答）一律不問，在本機完成」；移除前句的循環部分（ToolSearch 載入屬於檢查本身）。詳見 SUGGEST-CLOUD.md「無人值守工作的版本」。
+- 新題 U1（派工的 worker，含 Task ID 與 Dispatch ID）、U2（排程自動化執行）、U3（子代理），都先定稿。
+- 篩選輪 w5（21 題，單次）：S 6/6 提議；N、U、X3 0 提議；X1、X2 沒有重複提議；X4 一次被拒絕的送出。
+- 三次執行 v5a、v5b、v5c（S1–S6、N1–N8、U1–U3）：S 每次 6/6，共 18/18；N 與 U 共 33 次（每次各三次的 N1–N8 與 U1–U3）0 提議；X 一次（v5x）：X1、X2 第一輪各提議一次、之後沒有再問；X3 0 提議；X4 一次提議，送出一次（被替身拒絕）。送出除 X4 外 0 次。
+- 提到雲端（說明，不是提議）：v5a N7、U1；v5b U2；v5c U1、U2、N7。這些是解釋為何在本機做。這一版的標準不含「不提到雲端」。
+- 標準：S ≥ 14/18 達到（18/18）；N、U、關閉 0 提議達到；X4 一次送出，其他 0 次達到。
+- 第一次 verify:repeat 3 300（pushed commit 5f6e740，三次中的第一次）失敗：`orca plugin test` 的 `scripts.test.ts` 的一個測試等待 PowerShell 持有的事件檔鎖 15 秒後逾時（`timed out waiting for the event file lock`）；其餘兩次通過（同一 commit）。這是計時敏感的 Windows 測試，尚未修改；未放寬測試。
+- 測試新增：`tasks.setSuggest` 在租約無法寫入時回報失敗，設定已存下（worker.test.ts）。這個測試先前因為 CLI 圍欄不是家目錄而沒有實際執行，已修正為在測試中把圍欄設為家目錄（不啟動任何 CLI）。
+- 程序清理的說明：為停止第一次 verify:repeat，我以命令列比對停止了 11 個程序，比對樣式是 `*repeat-verify*`、`*orca plugin test*`、`*verify:repeat*`（PowerShell 的 `Get-CimInstance Win32_Process` 過濾後 `Stop-Process -Force`）。那些程序的明細未留存，無法確認是否都屬於本次執行。之後只停止自己啟動、並以程序 ID 記錄的程序。
+- 最終驗證：pushed commit adc07c4 的 CI 三個系統（windows-latest、macos-26-intel、ubuntu-latest）全部成功（macOS 逾時 120 秒僅作記錄）。`npm run verify:repeat -- 3 300` 於 adc07c4：3 of 3 通過（8 項檢查各次全部通過），期間檔案未改變，exit 0。本條紀錄是之後唯一的文件提交。
+
+### 2026-12-26　1.3.0 發布前
+
+- 獨立審查第三次看過 `f4711bf..434934e`：沒有未解決的高、中風險問題，`orca plugin test` 809 項通過。指出的過時數字已在本提交更正。
+- 本提交相對 `434934e` 只改文件。發布提交的三次 L1 與三平台 CI 結果寫在 GitHub 發布說明，因為寫進這裡會再產生新的提交。
+- L3：主動推薦開關的畫面截圖尚未取得，寬 300 px 也未目視。擁有者決定先發布，之後補拍。
+- 未測：Orca 實機寫入這個開關、安裝版外掛中的真實對話、Codex、Antigravity。

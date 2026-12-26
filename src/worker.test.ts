@@ -1,6 +1,8 @@
 // The worker as Orca runs it (`orca plugin test`): Orca's mock host, the real providers, fake CLIs.
 // The home folder is replaced first, and CLIs may come from the test folder only, so no test can reach
 // your own files or a real CLI.
+import { mkdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { settings } from 'orca'
 import { afterEach, assert, describe, hostError, mockHost, mount, mountWorker, test as anyTest, type MockHost, type MockHostOptions, type TestWorker } from 'orca/testing'
 import type { TaskDetail } from './core/view'
@@ -158,7 +160,7 @@ describe('the worker', () => {
   test('starts empty, with the settings of the manifest and its item in the status bar', async () => {
     const { worker, host } = await start()
     assert.deepEqual(await worker.request('tasks.list', { locale: 'en' }), {
-      tasks: [], unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, settingsRead: true, node: true
+      tasks: [], unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, suggest: false, settingsRead: true, node: true
     })
     assert.equal(bar(host).text, 'Cloud 0')
     assert.deepEqual(worker.logs, [])
@@ -254,6 +256,39 @@ describe('the worker', () => {
     const shown = (await worker.request('tasks.get', { id: task.id })).task!
     assert.deepEqual([shown.reason?.code, shown.nextCheckAt], ['claude_checks_off', undefined])
     assert.equal(w.calls().length, before)
+  })
+
+  test('the panel sets the suggestion switch, the list shows it, and an unreadable setting is neither written nor shown on', async () => {
+    const file = settingsFile({ format: 1 })
+    const { worker } = await start({ results: file.results })
+    assert.equal((await list(worker)).suggest, false)
+    assert.deepEqual(await worker.request('tasks.setSuggest', { on: true }), { ok: true })
+    assert.equal(file.own.suggestCloud, true)
+    assert.equal((await list(worker)).suggest, true)
+    assert.deepEqual(await worker.request('tasks.setSuggest', { on: 'yes' } as never), { ok: false, code: 'task_changed' })
+    file.held = true
+    assert.deepEqual(await worker.request('tasks.setSuggest', { on: false }), { ok: false, code: 'settings_unread' })
+    assert.equal(file.own.suggestCloud, true)
+    assert.equal((await list(worker)).suggest, false)
+  })
+
+  test('a switch change that cannot be passed on to agents is reported as not done, and the setting stays as saved', async () => {
+    const file = settingsFile({ format: 1 })
+    // The agent lease is written only when the CLI folder is the home folder. This test starts no CLI.
+    const fence = process.env.CLOUD_TASKS_CLIS_WITHIN
+    process.env.CLOUD_TASKS_CLIS_WITHIN = home
+    const lease = join(home, '.orca-cloud-tasks', 'agent-v1', 'host.json')
+    try {
+      const { worker } = await start({ results: file.results })
+      // A folder where the lease file belongs makes the lease write fail. The setting is already saved.
+      rmSync(lease, { force: true })
+      mkdirSync(lease, { recursive: true })
+      assert.equal((await worker.request('tasks.setSuggest', { on: true })).ok, false)
+      assert.equal(file.own.suggestCloud, true)
+    } finally {
+      process.env.CLOUD_TASKS_CLIS_WITHIN = fence
+      rmSync(lease, { recursive: true, force: true })
+    }
   })
 
   describe('when Orca cannot read the settings', () => {

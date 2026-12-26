@@ -14,6 +14,8 @@ export interface Policy {
   enabled: Record<ProviderId, boolean>
   maxLive: number
   autoCheck: boolean
+  /** Only a true value is written. Absent means off, as in 1.2.0. */
+  suggest?: boolean
   results?: string[]
 }
 
@@ -74,7 +76,8 @@ export class AgentFeed {
     const { codex, claude, antigravity } = policy.enabled
     const body = JSON.stringify({ version: 1, entry: ENTRY, cli: bundledCli(), updatedAt: Date.now(),
       results: policy.results?.length ? policy.results : undefined,
-      enabled: { codex, claude, antigravity }, maxLive: policy.maxLive, autoCheck: policy.autoCheck })
+      enabled: { codex, claude, antigravity }, maxLive: policy.maxLive, autoCheck: policy.autoCheck,
+      ...(policy.suggest === true ? { suggest: true } : {}) })
     this.writeLease(body)
   }
 

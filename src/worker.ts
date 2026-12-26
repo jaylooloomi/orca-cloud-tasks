@@ -123,7 +123,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       (!('maxLive' in values) || values.maxLive === policy.maxLive)
     const enabled = valid ? policy.enabled : { codex: false, claude: false, antigravity: false }
     resultsAllowed = !!valid
-    feed.publish({ enabled, maxLive: policy.maxLive, autoCheck: !!valid && checksBySelf(values), results: syncResults() }, liveCount(service.list()))
+    feed.publish({ enabled, maxLive: policy.maxLive, autoCheck: !!valid && checksBySelf(values), suggest: !!valid && values?.suggestCloud === true, results: syncResults() }, liveCount(service.list()))
     const rows = feed.rows(Date.now(), !!valid && clis === 'installed').filter(row => !service.get(row.id))
     const previous = new Map(external.map(row => [row.id, row]))
     const nextDraft = pendingDraft()?.id
@@ -331,6 +331,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       enabled: o.enabled,
       environment: o.environment === INVALID_ENVIRONMENT ? { state: 'invalid' as const } : environment ? { state: 'set' as const, id: environment } : { state: 'none' as const },
       autoCheck: checksBySelf(values),
+      suggest: sure && values.suggestCloud === true,
       settingsRead: sure,
       node: hasNode()
     }
@@ -351,6 +352,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { task: plain(detail) }
 
   })
+  // The owner's switch. Unreadable settings refuse the press, so a damaged file is never written over.
+  orca.panels.handle('tasks.setSuggest', (input) =>
+    answer('suggest', async () => {
+      if (typeof input?.on !== 'boolean' || Object.keys(input).some(k => k !== 'on')) throw new ServiceError('task_changed')
+      await settings.set('suggestCloud', input.on)
+      // A failed sync is reported, not shown as done: the agents may keep the old state for up to a minute.
+      if (feed) await syncFeed()
+      return {}
+    })
+  )
   orca.panels.handle('workspaces.list', async () => {
     const { rows, hidden } = await localWorkspaces(orca)
     const focused = await orca.host.call('workspace.readContext').catch(() => null)

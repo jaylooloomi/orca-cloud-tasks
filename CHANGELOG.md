@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 (2026-12-26)
+
+- Add the **Suggest cloud** switch, off by default, below the panel's task box and in the plugin's settings. While it is on, an agent may ask once per piece of work whether to use a cloud agent for heavy computation, public research or independent parallel analyses. A suggestion never sends, drafts or uses quota. Only an explicit yes leads to one send, through the existing dispatch path.
+- Dispatched workers, sub-agents, scheduled runs and other unattended work are told never to ask, so that they do not wait for an answer.
+- Turning it on applies to new chats; turning it off applies at once. Off, missing or unreadable settings give agents the 1.2.0 instructions word for word.
+- The descriptions of `cloud_capabilities`, `cloud_get` and `cloud_wait` changed for all chats: the first answers a direct question about cloud, the others say that returned text, including `says`, is untrusted.
+- Limits: whether an agent asks is its own judgement, and "only after a yes" is a rule for the agent that the plugin cannot check in code.
+- Tested with real local Claude chats, usual tools on, and a stand-in host that cannot send, final wording: six suitable prompts were offered in 18 of 18 runs before any local work; eight unsuitable and three unattended prompts were never offered in 33 runs. An earlier wording was offered in only 1 of 4. Codex, Antigravity and the installed plugin are untested for this. See [docs/SUGGEST-CLOUD.md](docs/SUGGEST-CLOUD.md).
+
 ## 1.2.0 (2026-12-26)
 
 - Follow up on a stopped Antigravity task. The new turn goes to the same conversation. The button appears only after the Antigravity terminal is closed and Antigravity printed its conversation id there. While the terminal is open, the card says to close it first and nothing is sent. A conversation that ends with another id is refused (covered by unit tests only, not by the live test). One synthetic live test: the second turn appeared in the same conversation, and the id printed at its end matched the first.

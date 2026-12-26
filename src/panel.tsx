@@ -1,4 +1,4 @@
-import { atom, Badge, Box, Button, Code, env, Heading, Image, List, ListItem, plugin, read, Separator, set, shell, Skeleton, Stack, Text, Textarea, Toolbar, type PanelContext } from 'orca'
+import { atom, Badge, Box, Button, Code, env, Heading, Image, List, ListItem, plugin, read, Separator, set, shell, Skeleton, Stack, Switch, Text, Textarea, Toolbar, type PanelContext } from 'orca'
 import { explainFollowUp, explainState } from './core/explain'
 import { MAX_PROMPT_CHARS, PROVIDERS, type ProviderId } from './core/types'
 import { displayName, type TaskDetail, type TaskRow } from './core/view'
@@ -22,6 +22,8 @@ const suggestion = atom<string | null>(null)
 const sharing = atom<string | null>(null)
 const edited = atom(false)
 const available = atom<string | null>(null)
+/** The owner's "Suggest cloud" switch as last read. Kept while the settings cannot be read, and then the press is disabled. */
+const suggestOn = atom(false)
 // Persist only an opaque receipt. A reload or edit after a lost response is not a fresh dispatch.
 const requestKey = atom('pending-dispatch-key', '', { persist: 'plugin' })
 const follow = atom<{ id: string; after: number; provider: ProviderId } | null>(null)
@@ -93,6 +95,8 @@ async function refresh() {
     const stale = next.unreadable ? (read(tasks) ?? []).filter(t => !ids.has(t.id)).slice(0, next.unreadable) : []
     set(tasks, [...next.tasks, ...stale])
     set(enabled, next.settingsRead ? next.enabled : null)
+    // Unreadable settings show the switch off as well as disabled: the agents are told off then.
+    set(suggestOn, !!next.settingsRead && next.suggest === true)
     set(failed, next.unreadable > 0)
     const incoming = next.settingsRead && !next.unreadable ? next.draftId ?? null : null
     set(available, incoming)
@@ -193,6 +197,20 @@ function servicePicker(lang: Lang, provider: ProviderId | null) {
         ))}
       </Toolbar>
     </Box>
+  )
+}
+
+/** Below the composer, so the task box keeps its place. The switch is the owner's only way to turn suggestions on. */
+function suggestRow(lang: Lang) {
+  const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
+  const on = read(suggestOn)
+  return (
+    <Stack gap="xs">
+      <Switch label={t('suggestSwitch')} checked={on} disabled={read(busy) || !read(enabled)} onChange={checked => {
+        if (checked !== read(suggestOn)) void act(lang, async () => error(lang, await plugin.request('tasks.setSuggest', { on: checked })))
+      }} />
+      {on ? <Text muted size="xs">{t('suggestHint')}</Text> : null}
+    </Stack>
   )
 }
 
@@ -487,6 +505,7 @@ export default function Panel() {
   return (
     <Stack gap="sm">
       {compose(lang)}
+      {suggestRow(lang)}
       {error ? <Text tone="warning">{ui(lang, 'failedList')}{list?.length ? ' · ' + ui(lang, 'stale') : ''}</Text> : null}
       {error || (list && !read(enabled)) ? <Button size="sm" onPress={refresh}>{ui(lang, 'refresh')}</Button> : null}
       {!error && !list ? <Skeleton lines={2} label={ui(lang, 'loading')} /> : null}

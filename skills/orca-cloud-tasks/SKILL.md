@@ -11,7 +11,7 @@ Use the Cloud Tasks plugin's native MCP tools when available. Otherwise, in a lo
 echo '{}' | node "/verified/skill/orca-cloud-tasks/scripts/run.mjs" cloud_capabilities
 ```
 
-Start with `cloud_capabilities` and an empty object. Answer informational questions without drafting or sending. If the session, installation or scope cannot be verified, explain the limitation and point to the sidebar. Never set or emulate Orca session variables.
+Start with `cloud_capabilities` and an empty object. If it returns `suggest: true`, follow its `suggestRule`: offer cloud at most once for suitable work, and dispatch only after an explicit yes. Without `suggest`, never offer cloud. Answer informational questions without drafting or sending. If the session, installation or scope cannot be verified, explain the limitation and point to the sidebar. Never set or emulate Orca session variables.
 
 - When the user explicitly asks for cloud work in ordinary chat, use `cloud_dispatch` with `provider` (`codex`, `claude` or `antigravity`), `prompt` and a fresh `requestId` (16 random bytes as 32 lowercase hex digits). This spends quota immediately. Retain the ID for retries. Use `cloud_wait` with the returned full task ID to report the result here. No sidebar press or item comment is needed.
 - For an explicit follow-up on a completed direct Codex task use `cloud_continue` with `id`, `after` (completed turn), `prompt` and a new `requestId`. Never retry another route on rejection. For `turn_changed`, check the current turn without resending.

@@ -11,7 +11,7 @@ const test = limited(anyTest)
 const task = (fields: Partial<TaskRecord> = {}) => plain(rowOf(record({ turns: 1, prompt: 'secret command', ...fields })))
 const state = (tasks: TaskRow[], unreadable = 0): PanelState => ({
   tasks, unreadable, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true },
-  environment: { state: 'none' }, autoCheck: true, settingsRead: true, node: true
+  environment: { state: 'none' }, autoCheck: true, suggest: false, settingsRead: true, node: true
 })
 
 let panel: TestPanel | undefined
@@ -585,4 +585,29 @@ test('Claude and Codex never get a stop request from the plugin: Claude names it
   await panel.press({ type: 'ListItem', text: /Codex job/ })
   assert.ok(JSON.stringify(panel.tree()).includes('This plugin cannot stop this service'))
   assert.deepEqual(stops, [])
+})
+
+test('the suggestion switch shows its state, one toggle asks the worker to change it, and it is disabled while settings are unread', async () => {
+  let on = false
+  let readable = true
+  const requests: unknown[] = []
+  const host = mockHost({ requests: {
+    'tasks.list': () => ({ ...state([]), suggest: on, settingsRead: readable }),
+    'tasks.setSuggest': input => { requests.push(input); on = (input as { on: boolean }).on; return { ok: true } }
+  } })
+  panel = await mount(panelModule, { host, locale: 'zh-TW' })
+  const v = panel
+  const sw = { type: 'Switch', label: '主動推薦' }
+  assert.equal(v.find(sw)?.props.checked, false)
+  assert.ok(!v.find({ type: 'Text', text: /^Agent 可能先詢問/ }))
+  await v.toggle(sw)
+  assert.deepEqual(requests, [{ on: true }])
+  assert.equal(v.find(sw)?.props.checked, true)
+  assert.ok(v.find({ type: 'Text', text: /^Agent 可能先詢問/ }))
+  on = true
+  readable = false
+  await v.post('tasks.changed', { live: 0 })
+  assert.equal(v.find(sw)?.disabled, true)
+  assert.equal(v.find(sw)?.props.checked, false, 'unreadable settings show the switch off')
+  assert.deepEqual(requests, [{ on: true }], 'an unread setting is never written')
 })

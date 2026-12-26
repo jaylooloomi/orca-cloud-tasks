@@ -157,4 +157,16 @@ describe('the settings', () => {
     await unsure(settings)
     assert.deepEqual(file.writes, [])
   })
+  it('a write waits for a read that is still running, so the read cannot see it half done', async () => {
+    const { file, settings } = setup()
+    const events: string[] = []
+    const get = file.get
+    const set = file.set
+    file.get = async () => { events.push('get'); await new Promise(r => setTimeout(r, 5)); return get() }
+    file.set = async (key: string, value: unknown) => { events.push('set ' + key); return set(key, value) }
+    await Promise.all([settings.sure(), settings.set('suggestCloud', true)])
+    assert.equal(events[0], 'get')
+    assert.equal(events.at(-1), 'set suggestCloud', JSON.stringify(events))
+    assert.equal(file.own.suggestCloud, true)
+  })
 })

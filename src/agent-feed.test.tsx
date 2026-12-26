@@ -124,8 +124,14 @@ test('publishes a private lease and reads inert agent rows alongside local tasks
       await until(() => read().enabled.claude === false, 'settings')
       await person.unmount()
       assert.equal(read().autoCheck, false)
+      // The switch is written into the lease only while it is on. Off leaves the 1.2.0 lease unchanged.
+      assert.equal('suggest' in read(), false)
+      const switched = await mount({ default: () => null, setup: () => void settings.set('suggestCloud', true) }, { host })
+      await until(() => read().suggest === true, 'suggestion switch')
+      await switched.unmount()
       host.respond('settings.get', () => { throw new Error('locked') })
       await until(() => Object.values(read().enabled).every(v => v === false), 'fail closed', 16000)
+      assert.equal('suggest' in read(), false, 'an unreadable switch is off')
       assert.equal(host.callsOf('notifications.show').length, 2)
       assert.equal(host.callsOf('terminal.create').length, 0)
     } finally { await view.unmount() }
@@ -178,4 +184,24 @@ test('a linked data directory cannot redirect the lease or status reader', () =>
   catch { refused++ }
   assert.equal(refused, 2)
   assert.equal(existsSync(join(outside, 'agent-v1')), false)
+})
+
+test('the lease carries the suggestion switch only when it is on', () => {
+  const home = tempDir('suggest-')
+  Object.assign(process.env, { HOME: home, USERPROFILE: home, CLOUD_TASKS_CLIS_WITHIN: home })
+  const lease = join(home, '.orca-cloud-tasks', 'agent-v1', 'host.json')
+  const feed = new AgentFeed(home)
+  const policy = { enabled: { codex: true, claude: true, antigravity: true }, maxLive: 2, autoCheck: true }
+  const read = () => JSON.parse(readFileSync(lease, 'utf8'))
+  try {
+    feed.publish({ ...policy, suggest: true })
+    assert.equal(read().suggest, true)
+    feed.publish({ ...policy, suggest: false })
+    assert.equal('suggest' in read(), false)
+    feed.publish(policy)
+    assert.equal('suggest' in read(), false)
+    feed.publish({ ...policy, suggest: true })
+    feed.setResults(['a receipt'])
+    assert.equal(read().suggest, true, 'a receipt keeps the switch that the lease already holds')
+  } finally { feed.stop() }
 })
