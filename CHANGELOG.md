@@ -1,10 +1,10 @@
 # Changelog
 
-## 1.3.1 (unreleased)
+## 1.3.1 (2026-12-26)
 
 - Archive tasks whose status is unknown. Expanded, **Archive task** works for them, and **Archived** restores them. **Organize → Archive unknown · N** appears only when N > 0 and follows the same confirmation and filter rules as **Archive finished**. Running, starting, queued, waiting, draft and undelivered tasks cannot be archived. Archiving only moves rows: it never stops, deletes, checks or sends anything.
 - A plain re-check that changes nothing does not bring an archived task back. New progress or a follow-up does.
-- An unknown task says what is known instead of a bare **Unknown**: terminal closed, no activity for a while, result not readable, not sure it was sent, or restarted before sending. Each comes with its next step in the expanded view. Tasks started by an agent get this too; their reason is a single enumerated code in a file of its own, and rows written by 1.3.0 are refreshed by the helper. The refresh itself calls no service; the helper may also run a check that was already due, as it did before.
+- An unknown task says what is known instead of a bare **Unknown**: terminal closed, no activity for a while, result not readable, not sure it was sent, restarted before sending, stopped with an error, stopped without an answer found, follow-up not sent, or not checked automatically. Each comes with its next step in the expanded view. Tasks started by an agent get this too; their reason is a single enumerated code in a file of its own, and rows written by 1.3.0 are refreshed by the helper. The refresh itself calls no service; the helper may also run a check that was already due, as it did before.
 - **Needs attention** no longer counts an Antigravity task that stopped with its answer already in the chat. One with an undelivered result still counts. Its label and follow-up are unchanged.
 - **Suggest cloud is on by default.** After this update, agents may ask in new chats, at most once per piece of work, and nothing is sent without your yes. Turn it off in the panel or in the plugin's settings; off means agents never ask. An off you set before the update stays off. A setting that was never stored counts as on.
 - Settings that Orca cannot read or has lost, and a missing or stale agent lease, still count as off, for agents and in the panel.

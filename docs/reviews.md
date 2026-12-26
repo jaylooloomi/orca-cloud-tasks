@@ -251,3 +251,20 @@
 - 4f250db 重建未完成保留、名額與最新列，跨程序記錄連續觀察時間，Codex 未定案最多追蹤一天。新增結束程序、損壞索引、寫入不可用與晚到結果的測試。原先只驗證單程序內重建服務，另加安裝版中斷驗收。
 - 4f250db 將待交付列分頁，151 筆可跨頁，原 100 筆測試改核對四頁合計和同名列的唯一性。
 - 60f26c7 補上死亡程序鎖回收過程再度中斷和 Antigravity 追蹤已到期兩案。前者只移除空目錄，後者不再依舊排程猜測是否仍需追蹤。
+
+## 1.3.1 獨立審查第一輪（對象 `0de736e`，對照 `4a253cb`，3 中 3 低）
+
+| 編號 | 程度 | 問題 | 修正 | 測試（名稱照原文）或說明 |
+|---|---|---|---|---|
+| M1 | 中 | Antigravity 未保存答案就停止（以及 `cli_waits`）顯示裸的「狀態不明」，沒有下一步 | `e06d3a1` | 「says what is known for the codes that can end an unknown task, and leaves the rest as the plain Unknown」 |
+| M2 | 中 | 每次執行只請求一次，但 helper 在忙碌鎖下靜默放棄，1.3.0 的列之後不再補上原因 | `e06d3a1` | 「a refresh that did nothing is asked again: at most three times per row, at least a minute apart」；「a refresh that lands after a busy lock shows the reason, and then nothing more is asked」 |
+| M3 | 中 | 列檔改寫失敗時，`refreshReasons` 仍刪除仍需要的原因 | `e06d3a1` | 「refreshReasons keeps the reason of a row that is still unknown, even when its rewrite fails」 |
+| L1 | 低 | 原因檔寫入失敗時，列也寫不進去 | `e06d3a1` | 「a reason that cannot be written does not stop the row from being written」 |
+| L2 | 低 | 外掛與核心對「已有答案」的判斷不同（零寬字元等） | `e06d3a1` | 「the feed and the helper read the same answer: whitespace and invisible characters are no answer」；「has one answer test: whitespace and invisible characters are no answer」 |
+| L3 | 低 | CHANGELOG 寫「沒有服務呼叫」，但外掛觸發的 helper 可能執行本來已到期的檢查 | `e06d3a1`，只改文字 | 說明：CHANGELOG 與 TASK-HISTORY 改為「重新整理本身不呼叫服務，helper 可能執行本來已到期的檢查」。既有測試「a 1.3.0 row folder becomes … with no service call」仍通過 |
+
+修正合併於 `0c1b602`。
+
+## 1.3.1 獨立審查第二輪（對象 `0c1b602`）
+
+結果：**待審查中**（審查進行中，結果出來後在此補上發現與修正）。
