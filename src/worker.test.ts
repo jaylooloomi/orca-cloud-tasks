@@ -261,11 +261,14 @@ describe('the worker', () => {
   test('an old suggestion value left by 1.3.0 is ignored: the panel still reads its other settings', async () => {
     for (const value of [true, false]) {
       const file = settingsFile({ format: 1, suggestCloud: value })
-      const { worker } = await start({ results: file.results })
-      const state = await list(worker)
+      const { worker: one } = await start({ results: file.results })
+      const state = await list(one)
       assert.equal(state.settingsRead, true)
       assert.equal(state.unreadable, 0)
       assert.equal('suggest' in state, false)
+      // Each start replaces the shared one, so the previous worker must be stopped here.
+      await one.deactivate()
+      worker = undefined
     }
   })
 

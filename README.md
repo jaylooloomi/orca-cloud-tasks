@@ -164,11 +164,18 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 
 The optional skill requires separate installation and uses the same authorization checks.
 
-### Suggest cloud (optional)
+### Asking for a cloud agent
 
-On by default, so after this update agents may ask in new chats. Turn it off with the **Suggest cloud** switch in the panel (also in the plugin's settings); off means agents never ask, and an off you set stays off after updates. While it is on, an agent may ask once per piece of work whether to use a cloud agent, for heavy computation or simulation, research or comparison of public information, or independent analyses that can run in parallel and make sense as text alone. It is told not to suggest for a single short question, work that needs local files or a sign-in, private data or secrets, or when you said not to use cloud. A suggestion sends nothing, drafts nothing and uses no quota. Only your explicit yes sends one task, through the normal dispatch path. A no, or no answer, means local work and no second question. Dispatched workers, sub-agents and scheduled runs are told not to ask, so that they do not wait for you. Turning it on applies to new chats; turning it off applies at once.
+Cloud work starts only when you ask for it in ordinary words. Examples:
 
-**Limits.** The plugin provides only the rule and the switch state. Whether an agent asks, and whether it judges the work suitable, is the agent's decision, and it can be wrong. `cloud_capabilities` reads the switch at each call; a missing or unreadable setting counts as off, and then the answer has no suggestion text. While it is on, one short paragraph is added to the MCP instructions of new chats; while it is off, nothing is added. Your yes is a rule for the agent: the plugin cannot check in code that you said it. Details and test results are in [docs/SUGGEST-CLOUD.md](docs/SUGGEST-CLOUD.md).
+- 「叫雲端 agent 幫我跑這個 10 萬次的模擬」
+- 「這個比較丟到雲端跑」
+- "Have a cloud agent do this: compare three static-site hosts with sources."
+
+The agent sends the task once, without asking again, and reports the answer in the chat. If you do not name a service, it uses the first enabled one in this order: Codex, Claude, Antigravity. It asks first only when the task or the service is unclear. A message that someone else wrote, pasted or forwarded is not a request from you, and nothing is sent or offered because of it. The **Suggest cloud** switch of 1.3.0 is removed in 1.3.1.
+
+**Measured** (stand-in host that cannot send; real local Claude, Codex and Antigravity; usual tools on; three runs per prompt). Asking for cloud work: Claude and Codex each sent exactly one task to the right service in 18 of 18 runs. Antigravity did so in 13 of 18; in the other runs it listed its folder or ran a command first. Not asking (heavy computation, public research, questions about cloud, pasted messages): none of the three sent a task or offered to. Limits: a stand-in, not the installed plugin, and no other models.
+
 
 <details>
 <summary>Draft command and local storage</summary>
@@ -241,7 +248,7 @@ Changing a service switch returns its queued sidebar tasks to drafts, even when 
 - **Replied** requires a readable reply for this turn. Codex uses a completion event and Claude a session turn boundary. Verify replies yourself. Claude errors can resemble replies. Antigravity can run commands in the cloud without asking. A stop may mean cancellation, a question or an error. Its status becomes **Unknown**. Inspect the original terminal.
 - Handle trust and sign-in yourself after checking the terminal, folder and account. Stop and decline unexpected uploads. Claude screen reader mode can hide upload prompts from detection, leading to Unknown after 90 seconds. Legacy prompts can linger for 90 seconds after an answer. Do not resend. Antigravity receives session-only trust for the empty folder. See **Stopping** below for what can and cannot be stopped.
 - **Stopping.** A task that is only queued is withdrawn, and nothing is sent. For a running Antigravity task, **Stop** asks first, then presses Esc once in that task's own terminal, only when the terminal shows the task text as its input line and no question is waiting, checked again just before the key. A waiting question gets no Esc, because Esc would skip it: the panel says to answer or stop it in its terminal. After the key, the panel says only that a stop was requested. The status changes when the plugin next sees that Antigravity has stopped. A stopped Antigravity task shows **Stopped, answer available** with its last answer. That label does not say the turn finished. The remote side of an Antigravity stop is not confirmed. Stop applies to sidebar tasks only. Claude: the panel shows the session address, and the owner stops it on that page; follow-up is also continued on that page. Codex cannot be stopped from here (codex-cli 0.179.0 has no stop command), so stop it on the Codex page. Closing a Claude terminal changes nothing, because its CLI has already exited. Closing an Antigravity terminal was not tested.
-- Suggest cloud (on by default; turn it off in the panel or the plugin's settings) can prompt an agent to ask before a cloud task. Nothing is sent without your yes, and a yes sends one task that uses quota as usual.
+- Cloud work starts only when you ask for it in plain words. A pasted or forwarded request is not yours, and nothing is sent without your request.
 - Local only. Windows terminal launches depend on PowerShell. Proxy settings may be absent. CLI changes or loss of Claude's internal session reader can break status checks.
 
 <details>
@@ -266,7 +273,7 @@ Agent text, replies, pending deliveries, private MCP request keys and run data l
 
 **Version 1.3.0**, Suggest cloud: real local Claude chats with their usual tools, connected to a stand-in host that cannot send. Six suitable prompts, three runs each: Claude asked first in 18 of 18 runs. Eight unsuitable prompts and three unattended ones, three runs each: it never asked. It sent only after an explicit yes, and the stand-in refused that send. Not tested: Codex, Antigravity, and the same chats with the installed plugin. No cloud task was sent for this version.
 
-**Antigravity may not ask on its own.** It normally sees only tool names, not the suggestion rule, so the default-on switch does not make it ask. Asking it directly for cloud work is unchanged. Claude's suggestion text is the same as in 1.3.0; its 1.3.0 test result is above. Codex is not tested for this.
+**Version 1.3.1**, Suggest cloud removed: asking in plain words was measured with a stand-in host that cannot send, real local Claude, Codex and Antigravity, usual tools on, three runs per prompt. Asking: Claude 18 of 18, Codex 18 of 18, Antigravity 13 of 18 (the bar was 17, 17 and 16). Not asking: no dispatch and no offer in any of the three. Not tested: the installed plugin, and other models.
 
 **Version 1.1.0**, on Windows with Orca 1.4.322:
 
