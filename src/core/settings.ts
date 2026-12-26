@@ -76,11 +76,15 @@ export class Settings {
   /** Writes one of the person's settings, and only after what they have set can be read: an unreadable file is never replaced. */
   async set(key: string, value: number | boolean): Promise<void> {
     // Same queue as sure(): a write cannot interleave with a read that is still running.
-    const writing = this.chain.then(async () => {
-      await this.readFile()
-      await this.file.set(key, value)
-    })
+    const reading = this.chain.then(() => this.readFile())
+    const writing = reading.then(() => this.file.set(key, value))
     this.chain = writing.catch(() => undefined)
+    try {
+      await reading
+    } catch (err) {
+      // The same refusal as sure(): an unreadable file is never written over.
+      throw new SettingsError(String((err as Error)?.message ?? err))
+    }
     return writing
   }
 
