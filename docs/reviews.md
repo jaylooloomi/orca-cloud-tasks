@@ -279,7 +279,7 @@
 - N1 延伸（本提交）：自動檢查關閉或用完、問題仍未回答時，任務保持為「正在等你回答」，不能封存，也不再顯示為「沒有自動檢查」或「無法讀取結果」。做法是讓結束的那一筆保留 `claude_question` 與它的文字（`claude_checks_off` / `claude_checks_over` 不再蓋過問題），在 `src/providers/claude.ts` 的 `notLookedAtAgain` 與最後一次檢查中處理。狀態、已存的紀錄與狀態機不變；先前的 `shownReason`（`b32a5da`）已移除，它靠文字比對，仍有兩個漏洞：沒有文字的問題，以及檢查結束那一次才第一次看到的第二個問題。
 - 通知：問題在 `needs_input` 時已通知一次；檢查結束時，若是同一個問題，不再通知；若是檢查結束那一次才第一次看到的問題，或是不同的第二個問題，仍會通知。
 - 測試期望的改變：`does not need the person for ever when nobody would see the answer, and keeps the question` 與 `does not need the person for ever either when the automatic checks are turned off` 原本期望 `claude_checks_over` / `claude_checks_off`，現在期望 `claude_question`。原因：問題仍是該回答的事，把它標成「沒有自動檢查」是不真實的顯示。通知期望由 `['claude_question', 'claude_checks_over']` 改為 `['claude_question']`，因為同一問題只通知一次。`service.test.ts` 的「takes back that a turn has ended when a check sees that its session went on, also when no other check comes」期望的未結束通知由 1 改為 2：完成後再瀏覽器續談，若第一次看到的是未回答的問題，它也是需要處理的通知；工作中與未完成的結束仍不通知。
-- 無法讀取的頁面在問題之後：顯示為「無法讀取結果」，測試 `says that the result was not readable after a question, when the next page cannot be read`。這是真的：外掛無法得知問題是否仍在，因此不宣稱它在等。
+- 無法讀取的頁面在問題之後：顯示為「無法讀取結果」，測試 `says that the result was not readable after a question, when the next page cannot be read`。這是真的：外掛無法得知問題是否仍在，因此不宣稱它在等。（第三次審查的 H1 已推翻這個結論：問題仍保留為「正在等你回答」，見下。）
 - 第一次看到的問題、第二個問題、沒有文字的問題、檢查關閉、檢查用完、無法讀取的頁面、Agent 列：見 `providers.test.ts` 的「is still waiting for the answer when checks end」、「shows and tells a question that the last automatic check is the first to see」、「shows and tells a second question of the same turn」、「says that the result was not readable after a question」，以及 `agent-command.test.mjs` 的「the reason file of a Claude row gives the code the task ends with」。
 - N1 不再有已知限制。N2、N3 仍是上表所列的已知限制。
 
@@ -309,4 +309,49 @@
 
 修正（只改測試設定，不改 10 秒限制、斷言或 stand-in）：`scripts/orca-terminals.test.mjs` 在 Windows 測試前加入一次不計時的 PowerShell 啟動（`before`）。之後計時的等待測的是實際要測的啟動，在探測中為 0.5 秒。
 
-未修正，已知：失敗路徑仍會留下 shell，之後的清理 hook 會等到 60 秒逾時。這是測試失敗時的次要問題，修正需要改 `kit.ts` 的清理或測試的關閉方式，本次依指示未改。
+已修正（本次）：等待失敗時，測試拋錯前的 shell 由 `orca()` 回傳的 `stop()` 在 `finally` 中結束，因此清理 hook 不再等 60 秒逾時。`kit.ts` 與 10 秒限制未改。
+
+## 1.3.1 重複驗證後：「is ended when it is removed also when there is no taskkill」（`f5d63df` 第 3 輪）
+
+現象：斷言 `[isRunning(cli.pid), isRunning(cli.helper)]` 應為 `[false, false]`，實際為 `[true, false]`。這是在 `stopped` 已寫入之後立刻讀取 pid 的結果。
+
+產品做了什麼（`src/providers/scripts.ts`，`endWhenTold`）：只有在啟動器的子程序 `exit` 事件發生，且 `out.jsonl` 沒有其他程序佔用（`leftBehind`）時，才寫入 `stopped`。它不檢查 CLI 的 pid。檔案可開啟，與程序在系統中已不存在，是兩件事：程序在結束過程中會先釋放檔案 handle，程序物件仍可能在一小段時間內存在。
+
+結論：產品保證的是「啟動器的子程序已結束、輸出檔已釋放」，不是「CLI 的 pid 已不存在」。測試的斷言比產品的保證強，測試讀得太早。失敗樣本的 `[true, false]`（CLI 仍被列出，helper 已結束）與此一致。這是最可能的解釋；失敗時我沒有抓到系統的程序狀態，因此這不是已證實的機制。產品沒有錯誤地記錄 `stopped`：檔案確實已釋放。
+
+證據：
+- 單獨執行 20/20 通過。
+- 另有四個忙碌的 node 程序（以 pid 啟動，停止後確認不存在）並行，20/20 通過。
+- 加入時間紀錄，30/30 通過；每次紀錄時 CLI 的 pid 已不存在。
+- 本機 50 多次重複未重現。
+
+修正（只改測試，產品不變）：在記錄之後等待 `!isRunning(cli.pid) && !isRunning(cli.helper)`，再做原本的 `[false, false]` 斷言。「程序先結束、後記錄」的斷言保留。
+
+未做：產品註解「`stopped` 表示全部都已結束」比實際保證寬。未改程式，因為對使用者而言，檔案釋放已是需要的保證；若要改註解，另案處理。
+
+## 1.3.1 第三次審查（`f5d63df`）：未結束問題的一條規則
+
+審查報告：`review-1.3.1/REPORT-3-f5d63df.md`。本節處理 H1、H2，以及 L2 的測試期望；L1 見下。
+
+規則：`src/core/unknown.ts` 的 `reasonToShow(evidence)`。從本輪最後一筆往回看，略過沒有學到 Claude 狀態的紀錄（`claude_checks_over`、`claude_checks_off`、`claude_unreadable`、`claude_no_reader`、`claude_check_slow`）；第一筆留下的若是 `claude_question`，顯示該問題與它的文字，否則顯示最後一筆（與之前相同）。回溯在本輪開始處（`created` 或 `follow_up`）停止，因此更早一輪的問題不會被算進來。面板列、摘要的 reason、代理列的 reason 檔都使用同一個函式。
+
+| 編號 | 嚴重度 | 問題 | 修正 |
+|---|---|---|---|
+| H1 | 高 | 問題之後的讀取無法讀取，問題被換成 `claude_unreadable`，任務變成可封存 | 規則略過無法讀取的讀數，仍顯示問題；不可封存 |
+| H2 | 高（既有資料） | 1.3.0 以 `claude_checks_over` 結束在問題上，仍顯示「無法讀取結果」且可封存 | 1.3.0 紀錄的 evidence 保留了問題條目，規則直接讀取，不需要 migration |
+| L1 | 低 | 代理列還沒有 reason 檔時沒有 kind，可封存 | 未修正：沒有 reason 檔的期間仍無 kind，與第二次審查 N3 相同。讀取路徑只有 reason 檔，修正需要 helper 寫入，超出本次範圍 |
+| L2 | 低 | 「not readable after a question」測試鎖定了 H1 | 測試期望已改（見下） |
+
+改變的測試期望（都是規則的直接結果，已在本節記錄）：
+- `providers.test.ts`「says that the result was not readable after a question…」改為「keeps a question shown as waiting when the next page cannot be read, and cannot archive it」：狀態 `unknown`、代碼 `claude_unreadable`、kind `waiting_answer`，單筆與批次封存都不可封存，面板的 reason 是問題文字。
+- `providers.test.ts`「is not shown as waiting when the last check cannot read the page, even with text of its own」改為「is shown as waiting, with the question of its turn, when the last check cannot read the page」：kind 由 `unreadable` 改為 `waiting_answer`。這一條不只是 H1 所列的那種情況，也是同一條規則的結果。
+- `scripts/agent-command.test.mjs` 的 reason 測試：問題之後的 `claude_checks_over` 與 `claude_unreadable` 現在寫入 `claude_question`。
+
+新增測試：
+- `src/core/unknown.test.ts`：無法讀取之後的問題；1.3.0 紀錄（兩種 checks 代碼）；多次連續的無法讀取；問題之後的工作中、完成、錯誤（不是等待）；更早一輪的問題（不是等待）；evidence 達到上限 `MAX_EVIDENCE` 時被截掉的問題；沒有問題時顯示最後一筆。
+- `src/providers/providers.test.ts`：多次連續無法讀取後仍顯示等待，單筆與批次封存都不可封存，面板顯示問題文字；1.3.0 紀錄（兩種代碼），面板列、摘要與封存（`rowOf`、`summaryOf`、`unknownOf`）。「封存後再被找到會回來」沿用既有測試。
+- `scripts/agent-command.test.mjs`：代理列的 reason 檔（問題之後的無法讀取、checks 結束、checks 關閉，以及工作中之後的無法讀取）。
+
+未加的測試：「更早一輪的問題」在面板層沒有單獨測試，只在規則層（`unknown.test.ts`）測試；面板層需要第二輪的 follow-up，成本較高。
+
+文字：kind 標籤改為「上次看到時正在等你回答」，下一步改為「請到瀏覽器查看，若仍在詢問就回答。」（`src/i18n.ts`、CHANGELOG、docs/TASK-HISTORY.md 同步）。

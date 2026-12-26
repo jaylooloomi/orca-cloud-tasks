@@ -40,7 +40,7 @@ const WHY: Record<UnknownKind, Both> = {
   followup_unsent: ['Follow-up not sent', '續問未送出'],
   unchecked: ['Not checked automatically', '沒有自動檢查'],
   still_working: ['Still working at the last check', '上次檢查時仍在執行'],
-  waiting_answer: ['Waiting for your answer', '正在等你回答'],
+  waiting_answer: ['Was waiting for your answer when last seen', '上次看到時正在等你回答'],
   other: STATUS.unknown
 }
 
@@ -57,7 +57,7 @@ const NEXT: Record<UnknownKind, Both | undefined> = {
   unchecked: ['Automatic checks are off, so the plugin will not look again. Check the session yourself.', '自動檢查已關閉，外掛不會再查看。請自行到工作階段確認。'],
   // The plugin does not check again by itself: press check again, or open the session.
   still_working: ['The plugin does not check again by itself. Press Check now, or open the session.', '外掛不會自行再查。請按「立即檢查」，或打開這個工作階段。'],
-  waiting_answer: ['Answer it in the browser.', '請在瀏覽器裡回答。'],
+  waiting_answer: ['Check it in the browser and answer if it still asks.', '請到瀏覽器查看，若仍在詢問就回答。'],
   other: undefined
 }
 

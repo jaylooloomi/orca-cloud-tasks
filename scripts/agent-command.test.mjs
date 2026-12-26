@@ -534,6 +534,12 @@ test('the reason file of a Claude row gives the code the task ends with, the ope
   }
   // The checks end on the question itself: its code and text, as the panel shows them.
   assert.equal(reasonOf([ask, ended('red or blue?', 'claude_question')]), 'claude_question')
-  assert.equal(reasonOf([ask, ended('no access', 'claude_checks_over')]), 'claude_checks_over')
+  // The same rule as the panel: a reading that cannot be read, or checks that ended, after the question keep it.
+  assert.equal(reasonOf([ask, ended('no access', 'claude_checks_over')]), 'claude_question')
+  assert.equal(reasonOf([ask, ended('no access', 'claude_unreadable')]), 'claude_question')
+  // A 1.3.0 record that ended on the question with checks off.
+  assert.equal(reasonOf([ask, ended('red or blue?', 'claude_checks_off')]), 'claude_question')
+  // Nothing was asked in this turn, and an answer after the question is not a question.
   assert.equal(reasonOf([ended(undefined)]), 'claude_checks_off')
+  assert.equal(reasonOf([ask, { at: 3, status: 'running', code: 'claude_working' }, ended('no access', 'claude_unreadable')]), 'claude_unreadable')
 })
