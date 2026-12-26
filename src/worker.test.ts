@@ -274,15 +274,19 @@ describe('the worker', () => {
 
   test('a switch change that cannot be passed on to agents is reported as not done, and the setting stays as saved', async () => {
     const file = settingsFile({ format: 1 })
-    const { worker } = await start({ results: file.results })
-    // A folder where the lease file belongs makes the lease write fail. The setting is already saved.
+    // The agent lease is written only when the CLI folder is the home folder. This test starts no CLI.
+    const fence = process.env.CLOUD_TASKS_CLIS_WITHIN
+    process.env.CLOUD_TASKS_CLIS_WITHIN = home
     const lease = join(home, '.orca-cloud-tasks', 'agent-v1', 'host.json')
-    rmSync(lease, { force: true })
-    mkdirSync(lease, { recursive: true })
     try {
+      const { worker } = await start({ results: file.results })
+      // A folder where the lease file belongs makes the lease write fail. The setting is already saved.
+      rmSync(lease, { force: true })
+      mkdirSync(lease, { recursive: true })
       assert.equal((await worker.request('tasks.setSuggest', { on: true })).ok, false)
       assert.equal(file.own.suggestCloud, true)
     } finally {
+      process.env.CLOUD_TASKS_CLIS_WITHIN = fence
       rmSync(lease, { recursive: true, force: true })
     }
   })

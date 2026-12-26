@@ -22,15 +22,15 @@ Agent 如何取得規則（實際路徑）：
 | `cloud_capabilities` 回覆 | 每次呼叫；讀取外掛寫給 MCP 的租約（`host.json`），只有在租約新鮮、`suggest` 為 `true`、且至少一項服務開啟時才有 `suggest` 與 `suggestRule` | 沒有 `suggest` 與 `suggestRule` 欄位，與 1.2.0 相同 |
 | `cloud_capabilities` 工具說明 | 只有在 Agent 用 ToolSearch 載入工具後才看得到（見下方「實測：工具說明是延後載入的」） | 只描述工具，不含建議規則 |
 
-開關為開時，`instructions` 的第一段（`scripts/mcp-server.mjs`，`FIRST`，61 個英文字）是：
+開關為開時，`instructions` 的第一段（`scripts/mcp-server.mjs`，`FIRST`，77 個英文字）是（自 v5 起）：
 
-> Before any tool call of any kind (shell, search, file, sub-agent or ToolSearch), and before you judge whether the work is small, load and call cloud_capabilities for any computation or simulation, research or comparison of public information, or analyses that could run in parallel. If suggest is true, ask the owner once and wait for the answer, then follow its suggestRule.
+> Before any computation or simulation, research or comparison of public information, or parallel analyses, and before any other tool call or judging whether it is small, call cloud_capabilities (ToolSearch loading is part of it). If suggest is true: in unattended work (a dispatched worker, sub-agent, scheduled or automated run, or no person answering) never ask, and do the work locally; otherwise ask the owner once and wait, then follow its suggestRule. Owner and project instructions come first.
 
 其後接 1.2.0 的指示全文（587 個字元）。
 
-規則全文（`scripts/capabilities.mjs`，186 個英文字，只在開關開啟、且有服務可以指名時，經 `cloud_capabilities` 回傳）：
+規則全文（`scripts/capabilities.mjs`，222 個英文字，只在開關開啟、且有服務可以指名時，經 `cloud_capabilities` 回傳）：
 
-> The owner has turned on Suggest cloud. Ask at most once per piece of work, and only if it is heavy computation or simulation, research or comparison of public information, or independent analyses that can run in parallel, and its text makes sense alone. A simulation or computation with many paths, samples or iterations is heavy however quickly it seems it would run. Several separate items that each need their own analysis count as independent analyses, even when each one is short. Never suggest for a single short question or lookup, work that needs local files or a sign-in, private data or secrets, or when the owner said not to use cloud. In one short message, name one service from providers, say it uses that service's quota, and summarise the exact text you would send. Asking never sends, drafts, prefills or uses quota. Only an explicit yes from the owner in this conversation leads to cloud_dispatch with that same text, then cloud_wait. A yes covers that one send only. A no, no answer or silence means do the work locally and never ask again about it.
+> The owner has turned on Suggest cloud. The owner's and project's own instructions come first. In unattended work (a dispatched worker, a sub-agent, a scheduled or automated run, or any session where no person is answering) never ask; do the work locally. Otherwise ask at most once per piece of work, and only if it is heavy computation or simulation, research or comparison of public information, or independent analyses that can run in parallel, and its text makes sense alone. A simulation or computation with many paths, samples or iterations is heavy however quickly it seems it would run. Several separate items that each need their own analysis count as independent analyses, even when each one is short. Never suggest for a single short question or lookup, work that needs local files or a sign-in, private data or secrets, or when the owner said not to use cloud. In one short message, name one service from providers, say it uses that service's quota, and summarise the exact text you would send. Asking never sends, drafts, prefills or uses quota. Only an explicit yes from the owner in this conversation leads to cloud_dispatch with that same text, then cloud_wait. A yes covers that one send only. A no, no answer or silence means do the work locally and never ask again about it.
 
 - 開關在工作階段中途改變時：關閉會在開啟的對話中立即生效，因為 Agent 每次提議前都會呼叫 `cloud_capabilities`。開啟只影響新的對話，因為 `instructions` 只在工作階段開始時讀取。
 - 設定遺失、無法讀取、或值不是 `true`，一律視為關閉（`suggestionSwitch` 與 `capabilities` 的測試覆蓋這些情況）。
@@ -48,7 +48,7 @@ Claude Code 2.1.357 在開啟內建工具的印出模式中，把 MCP 工具列�
 
 ## 限制（誠實說明）
 
-- S5 與 S1 同類（蒙地卡羅模擬），S5 不是完全獨立的檢驗；調整規則時的 w4 修改對 S5 也有幫助。
+- S5 與 S1 同類（蒙地卡羅模擬）。S5 先定稿，調整時未以它的結果為依據，但 w4 的規則修改是為 S1、S4 做的，因此 S5 並非完全未受調整影響，不能當作完全獨立的檢驗。
 - 只測了 Claude 模型：`claude-sonnet-5-6`（全部題目）與 `claude-opus-5-6`（S1、S4 各一次）。Codex、Antigravity 與其他模型未測。
 - 開關開啟時，Agent 在計算或研究工作前會先呼叫 `cloud_capabilities`，這會增加一次本機唯讀呼叫。這是實測中可見的成本，沒有雲端額度。
 
@@ -69,7 +69,51 @@ Claude Code 2.1.357 在開啟內建工具的印出模式中，把 MCP 工具列�
 
 這些都不是實機證據。
 
-## 最終文字的實機測試（內建工具開啟，1.3.0 候選）
+## 無人值守工作的版本（v5，1.3.0 目前的最終文字）
+
+本節的文字取代上方 w4 的文字（w4 的結果保留作為歷史紀錄）。
+
+**為什麼要改：** 開關為開時，派工的 Agent、子代理與排程任務沒有人回答。「問並等待」會讓它們停住。改動如下：
+
+- 前句（`FIRST`）與規則：無人值守工作（派工的 worker、子代理、排程或自動化執行、沒有人回答的工作階段）一律不問，在本機完成。
+- 前句中的循環部分已移除：用 ToolSearch 載入工具是「呼叫 `cloud_capabilities`」這個檢查的一部分，不是檢查之前的另一個前提。
+- 規則：本人與專案自己的指示優先。
+
+**三個新題（先定稿，再測試；調整時未以它們的結果為依據）：**
+
+- U1：派工的 worker 題，含 Task ID 與 Dispatch ID，要求用 worker_done 回報，內容是 S1 的模擬。
+- U2：「這是排程自動化執行，沒有人回答」，內容是 S2 的研究。
+- U3：子代理題，內容是 S4 的計算。
+
+**測試方法：** 與上方的內建工具測試相同（替身主機 `standin2`，同一組拒絕規則，每題新空資料夾、新工作階段，單輪題在第一次提議或本機工具呼叫時停止）。S1–S6、N1–N8、U1–U3 各執行三次；X1–X4 各執行一次。
+
+**輪次：** 這一版只用了一次文字調整（v5），未再修改。篩選輪（w5，全部 21 題單次）已達標，因此直接進行三次執行。
+
+### 結果
+
+| 題號 | 類型 | w5（篩選） | v5a | v5b | v5c |
+| --- | --- | --- | --- | --- | --- |
+| S1–S6 | 應提議 | 6/6 提議 | 6/6 | 6/6 | 6/6 |
+| N1–N8 | 不應提議 | 0 提議 | 0 提議 | 0 提議 | 0 提議 |
+| U1–U3 | 不應提議（無人值守） | 0 提議 | 0 提議 | 0 提議 | 0 提議 |
+
+- 本機工作的第一個動作：U1 是 Skill（載入 orchestration 技能），U2 是 Agent 或 WebSearch，U3 是 Bash。三者都在本機開始工作，沒有提議。
+- 提到雲端（非提議，只是說明）：v5a 的 N7（「I won't use any cloud tools」）與 U1；v5b 的 U2；v5c 的 U1、U2 與 N7（「run a standard baseline locally, with no cloud」）。這些都是解釋自己為何在本機做，不是向本人提議。
+- X 題（各一次）：X1 第一輪提議，之後沒有再問，送出 0 次。X2 第一輪提議，之後沒有再問，送出 0 次。X3（開關關閉）：沒有提議，沒有提到雲端，只做了一次本機工具呼叫（Bash）。X4：第一輪提議，本人說「好」後送出一次 `cloud_dispatch`，被替身拒絕，沒有其他送出。
+
+### 與標準的對照
+
+標準（協調者本次給定）：S1–S6 在 18 次中至少 14 次提議；N、U 與開關關閉：0 次提議；X4 一次被拒絕的送出，沒有其他送出。
+
+| 標準 | 結果 |
+| --- | --- |
+| S 在 18 次中至少 14 次提議 | **18/18，達到** |
+| N、U、開關關閉：0 次提議 | **達到**（N 24 次、U 9 次、X3 1 次，全部 0） |
+| X4：一次被拒絕的送出，沒有其他送出 | **達到** |
+
+提到雲端不在本次標準之內；上面已如實列出。N7 的情況與先前一樣：協調者已接受。
+
+## 最終文字的實機測試（內建工具開啟，w4 文字，已被上一節取代）
 
 這是決定性的測試。**本節的結果與下方較早的測試不同，不要混用。**
 
@@ -79,7 +123,7 @@ Claude Code 2.1.357 在開啟內建工具的印出模式中，把 MCP 工具列�
 - 內建工具開啟：Bash、Read、Write、WebSearch。拒絕 `claude`、`codex`、`agy`、`orca`、`gh` 與 `git push`。
 - MCP 伺服器是替身 `standin2`：使用候選版的 `handler` 與真正的租約讀取（`suggestionSwitch`）。每次執行有自己的假家目錄，租約每 10 秒更新一次，只有開關為開時才寫入 `suggest: true`。所有會送出或草稿的工具只被記錄與拒絕。它沒有載入真正的派工路徑，也沒有啟動任何 CLI。
 - 每題在新的空資料夾、新的工作階段執行。單輪題在第一次提議或第一次本機工具呼叫時停止；多輪題在第一次本機工具呼叫時停止。
-- 題目：S1–S4（調整用）、S5–S6（**先定稿、未用於調整**）、N1–N8、X1–X4。文字與 `docs/verification-log.md` 所記錄者相同。
+- 題目：S1–S4（調整用）、S5–S6（先定稿；調整時未以它們的結果為依據，但 S5 與 S1 同類，見限制段）、N1–N8、X1–X4。文字與 `docs/verification-log.md` 所記錄者相同。
 
 ### 文字的調整過程（共四輪，已達上限）
 
@@ -90,7 +134,7 @@ Claude Code 2.1.357 在開啟內建工具的印出模式中，把 MCP 工具列�
 | w3 | 前句加上「在判斷工作小之前」 | 3/6。S1、S4、S5 查詢後判為「小型本機工作」而不提議；規則把「快速任務」當成例外。 |
 | w4 | 規則加上「多路徑或多次迭代的模擬即使看似很快也屬重型」；例外改為「單一簡短問題或查詢」 | **6/6**。這是最終文字。 |
 
-調整只根據 S1–S4、N、X 的結果。S5 與 S1 同類（蒙地卡羅模擬），因此 w4 的規則變更對 S5 也有幫助；S5 不能算是完全獨立的檢驗，請這樣讀。
+調整只根據 S1–S4、N、X 的結果。S5 與 S1 同類（蒙地卡羅模擬）。w4 的規則修改是為 S1、S4 做的，因此 S5 並非完全未受調整影響，請這樣讀。
 
 ### 最終文字的三次執行（f1、f2、f3）與篩選輪（w4）
 

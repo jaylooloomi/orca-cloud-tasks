@@ -655,3 +655,15 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 
 - 補充（同日，協調者指示）：S5 與 S1 同類；只測了 Claude 模型；開關開啟時，計算或研究工作前會呼叫 `cloud_capabilities`，多一次本機唯讀呼叫。已寫入 SUGGEST-CLOUD.md 的限制段。
 - 清理紀錄：為停止第一次 verify:repeat 的子程序，曾以命令列比對停止程序，比對樣式為 `*repeat-verify*`、`*orca plugin test*`、`*verify:repeat*` 三者之一，共停止 11 個程序。這些程序並非全部由本次執行啟動，無法逐一確認；之後只停止自己啟動的程序。
+
+### 2026-12-26　1.3.0 無人值守工作的版本（v5，替身主機 standin2，未發送）
+
+- 文字：`FIRST` 與規則加上「無人值守工作（派工的 worker、子代理、排程或自動化執行、沒有人回答）一律不問，在本機完成」；移除前句的循環部分（ToolSearch 載入屬於檢查本身）。詳見 SUGGEST-CLOUD.md「無人值守工作的版本」。
+- 新題 U1（派工的 worker，含 Task ID 與 Dispatch ID）、U2（排程自動化執行）、U3（子代理），都先定稿。
+- 篩選輪 w5（21 題，單次）：S 6/6 提議；N、U、X3 0 提議；X1、X2 沒有重複提議；X4 一次被拒絕的送出。
+- 三次執行 v5a、v5b、v5c（S1–S6、N1–N8、U1–U3）：S 每次 6/6，共 18/18；N 與 U 共 33 次（每次各三次的 N1–N8 與 U1–U3）0 提議；X 一次（v5x）：X1、X2 第一輪各提議一次、之後沒有再問；X3 0 提議；X4 一次提議，送出一次（被替身拒絕）。送出除 X4 外 0 次。
+- 提到雲端（說明，不是提議）：v5a N7、U1；v5b U2；v5c U1、U2、N7。這些是解釋為何在本機做。這一版的標準不含「不提到雲端」。
+- 標準：S ≥ 14/18 達到（18/18）；N、U、關閉 0 提議達到；X4 一次送出，其他 0 次達到。
+- 三次執行中的 verify 失敗（前一版，f4711bf 之前的 pushed commit 執行）：`orca plugin test` 的 `scripts.test.ts` 的一個測試等待 PowerShell 持有的事件檔鎖 15 秒後逾時（`timed out waiting for the event file lock`）；其餘兩次通過。這是計時敏感的 Windows 測試，尚未修改；未放寬測試。
+- 測試新增：`tasks.setSuggest` 在租約無法寫入時回報失敗，設定已存下（worker.test.ts）。這個測試先前因為 CLI 圍欄不是家目錄而沒有實際執行，已修正為在測試中把圍欄設為家目錄（不啟動任何 CLI）。
+- 程序清理的說明：為停止第一次 verify:repeat，我以命令列比對停止了 11 個程序，比對樣式是 `*repeat-verify*`、`*orca plugin test*`、`*verify:repeat*`（PowerShell 的 `Get-CimInstance Win32_Process` 過濾後 `Stop-Process -Force`）。那些程序的明細未留存，無法確認是否都屬於本次執行。之後只停止自己啟動、並以程序 ID 記錄的程序。
