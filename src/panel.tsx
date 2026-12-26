@@ -1,4 +1,5 @@
-import { atom, Badge, Box, Button, Code, env, Heading, Image, List, ListItem, plugin, read, Separator, set, Skeleton, Stack, Text, Textarea, Toolbar, type PanelContext } from 'orca'
+import { atom, Badge, Box, Button, Code, env, Heading, Image, List, ListItem, plugin, read, Separator, set, shell, Skeleton, Stack, Text, Textarea, Toolbar, type PanelContext } from 'orca'
+import { explainFollowUp, explainState } from './core/explain'
 import { MAX_PROMPT_CHARS, PROVIDERS, type ProviderId } from './core/types'
 import { displayName, type TaskDetail, type TaskRow } from './core/view'
 import { langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang } from './i18n'
@@ -10,6 +11,8 @@ const enabled = atom<PanelState['enabled'] | null>(null)
 const failed = atom(false)
 const busy = atom(false)
 const notice = atom('')
+/** The stop that the person has been asked to confirm, for the expanded task. Nothing is sent before the second press. */
+const asking = atom<'stop' | 'withdraw' | null>(null)
 const expanded = atom<string | null>(null)
 const detail = atom<TaskDetail | null | undefined>(undefined)
 const service = atom<ProviderId | null>(null)
@@ -21,7 +24,7 @@ const edited = atom(false)
 const available = atom<string | null>(null)
 // Persist only an opaque receipt. A reload or edit after a lost response is not a fresh dispatch.
 const requestKey = atom('pending-dispatch-key', '', { persist: 'plugin' })
-const follow = atom<{ id: string; after: number } | null>(null)
+const follow = atom<{ id: string; after: number; provider: ProviderId } | null>(null)
 const replies = atom<Record<string, string>>({})
 let revision = 0
 let opened = 0
@@ -44,7 +47,9 @@ async function showDetail(row?: TaskRow) {
 }
 
 function canAsk(row: TaskRow) {
-  return row.panel && row.provider === 'codex' && row.status === 'done' && row.turns > 0 && row.answeredTurn === row.turns
+  // The core decides (core/followup.ts offersFollowUp): a finished Codex turn, or a stopped Antigravity turn that
+  // has its answer or an unsent continuation. Antigravity never has status done, so this does not test for it.
+  return row.panel && row.followUp === true && row.turns > 0
 }
 
 function emptyComposer(selected: ProviderId | null = null) {
@@ -139,6 +144,7 @@ function error(lang: Lang, result: Answer) {
     case 'no_workspace': return ui(lang, 'unsafe')
     case 'service_disabled': case 'settings_unread': return ui(lang, 'unavailable')
     case 'task_changed': case 'turn_changed': case 'not_done': return ui(lang, 'changed')
+    case 'cli_open': return ui(lang, 'closeCliFirst')
     case 'prompt_size': case 'prompt_characters': case 'prompt_is_session': case 'prompt_is_command': return ui(lang, 'invalid')
     default: return ui(lang, 'uncertain')
   }
@@ -194,7 +200,7 @@ function compose(lang: Lang) {
   const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
   const settings = read(enabled)
   const target = read(follow)
-  const provider = target ? 'codex' : read(service)
+  const provider = target ? target.provider : read(service)
   const source = target ? null : read(suggestion)
   const shareWith = source ? read(sharing) : null
   const waiting = read(available)
@@ -208,7 +214,7 @@ function compose(lang: Lang) {
     if (!ready || !provider || target !== read(follow)) return t('changed')
     if (target) {
       if (value !== read(replies)[slot]) return t('changed')
-      const result = await plugin.request('tasks.followUp', { ...target, text: value })
+      const result = await plugin.request('tasks.followUp', { id: target.id, after: target.after, text: value })
       if (!result.ok) return error(lang, result)
       set(replies, { ...read(replies), [slot]: '' })
       set(follow, null)
@@ -291,7 +297,7 @@ function compose(lang: Lang) {
           : <Box grow minWidth={0}><Text muted size="xs">{t('textOnly')}</Text></Box>}
         <Box shrink={false}>
           <Button size="sm" icon="cloud" variant="solid" tone="accent" disabled={!ready || locked} onPress={send}>
-            {locked ? t('sending') : target ? t('followSend') : t('send')}
+            {locked ? t('sending') : target ? t(target.provider === 'antigravity' ? 'followSendAgy' : 'followSend') : t('send')}
           </Button>
         </Box>
       </Box>
@@ -316,6 +322,7 @@ async function toggle(task: TaskRow) {
   const active = read(expanded) === task.id ? undefined : task
   set(expanded, active?.id ?? null)
   set(notice, '')
+  set(asking, null)
   await showDetail(active)
 }
 
@@ -335,7 +342,7 @@ function details(row: TaskRow, lang: Lang) {
     const match = (read(tasks) ?? []).filter(r => r.provider === row.provider && r.id.startsWith(short))
     return (
       <Stack gap="xs">
-        {row.pendingDelivery ? <Text size="sm">{statusText(lang, row.status, row.queued)} · {t('delivering')} × {row.pendingDelivery}</Text> : null}
+        {row.pendingDelivery ? <Text size="sm">{statusText(lang, row.status, row.queued, row.stoppedAnswer)} · {t('delivering')} × {row.pendingDelivery}</Text> : null}
         <Text muted size="sm">{row.pendingDelivery ? t('recover') : t('agent')}</Text>
         {match.length === 1 && /^[a-f0-9]{32}$/.test(row.id)
           ? <Text size="sm">{[t('query'), SERVICE_NAMES[row.provider] + ' #' + short, t('notAgain')].join(' ').trim()}</Text>
@@ -348,10 +355,16 @@ function details(row: TaskRow, lang: Lang) {
   const current = d.status === 'done' && d.turns === d.replyTurn && d.answeredTurn === d.turns
   const locked = read(busy)
   const redundant = current && d.reply && (d.reason?.code === 'codex_done' || d.reason?.code === 'claude_turn_ended')
+  // Antigravity never reaches done: a stopped agent shows its last answer, labelled as not confirmed finished.
+  const state = explainState(d, current, !!redundant)
+  const followLine = explainFollowUp(d)
   return (
     <Stack gap="sm">
-      {d.reason && !redundant ? <Text size="sm">{reasonText(lang, d.reason.code, d.reason.because)}</Text> : null}
-      {current && d.reply ? <Text>{answerText(d.reply)}</Text> : null}
+      {state === 'stopped' ? <Text size="sm">{ui(lang, 'agyStoppedAnswer')}</Text> : state === 'reason' ? <Text size="sm">{reasonText(lang, d.reason!.code, d.reason!.because)}</Text> : null}
+      {d.reason?.code === 'claude_stopped' && d.reason.detail ? <Text size="sm">{d.reason.detail}</Text> : null}
+      {followLine === 'close_cli' ? <Text size="sm">{t('closeCliFirst')}</Text> : followLine === 'no_id' ? <Text size="sm">{t('noConversationId')}</Text> : null}
+      {followLine === 'claude_link' ? <Text size="sm">{t('claudeNoFollowUp')} {d.link}</Text> : null}
+      {(current || state === 'stopped') && d.reply ? <Text>{answerText(d.reply)}</Text> : null}
       <Box direction="row" wrap gap="xs">
         {d.hasTerminal ? <Button size="sm" disabled={locked} onPress={() => act(lang, async () => {
           const result = await plugin.request('tasks.focus', { id: d.id, after: d.turns })
@@ -362,9 +375,9 @@ function details(row: TaskRow, lang: Lang) {
               error(lang, await plugin.request('tasks.check', { id: d.id })))}>
               {t(d.provider === 'claude' ? 'quota' : 'check')}
             </Button> : null}
-        {current && canAsk(row) && d.can.followUp
+        {canAsk(row) && d.can.followUp
           ? <Button size="xs" icon="agent" variant="ghost" disabled={locked} onPress={() => {
-              set(follow, { id: d.id, after: d.turns })
+              set(follow, { id: d.id, after: d.turns, provider: d.provider })
               set(expanded, null)
               set(notice, '')
               void showDetail()
@@ -376,6 +389,48 @@ function details(row: TaskRow, lang: Lang) {
           set(requestKey, '')
           set(notice, t('restored'))
         }}>{t('restore')}</Button> : null}
+      </Box>
+      {stopPanel(lang, d, locked)}
+    </Stack>
+  )
+}
+
+/**
+ * Only what the service allows. A stop is never shown as done here: the status says so when the CLI reports it, and
+ * a page is opened for the owner, who stops it there. A queued task that was not sent is only withdrawn.
+ */
+function stopPanel(lang: Lang, d: TaskDetail, locked: boolean) {
+  const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
+  if (d.stop === undefined) return null
+  if (d.stop === 'owner') return <Text muted size="sm">{t('stopOwner')}</Text>
+  if (d.stop === 'terminal') return <Text muted size="sm">{t('stopInTerminal')}</Text>
+  if (d.stop === 'page') {
+    const link = d.link
+    return (
+      <Stack gap="xs">
+        <Text size="sm">{t('stopPage')}</Text>
+        {link ? <Button size="sm" variant="outline" disabled={locked} onPress={() => void shell?.openExternal(link)}>{t('stopOpen')}</Button> : null}
+      </Stack>
+    )
+  }
+  const mode = d.stop === 'withdraw' ? 'withdraw' : 'stop'
+  if (read(asking) !== mode) {
+    return <Button size="sm" variant="outline" disabled={locked} onPress={() => set(asking, mode)}>{t(mode)}</Button>
+  }
+  return (
+    <Stack gap="xs">
+      <Text size="sm">{t(mode === 'withdraw' ? 'withdrawAsk' : 'stopAsk')}</Text>
+      <Box direction="row" wrap gap="xs">
+        <Button size="sm" disabled={locked} onPress={() => {
+          set(asking, null)
+          void act(lang, async () => {
+            if (mode === 'withdraw') return error(lang, await plugin.request('tasks.forget', { id: d.id })) || ''
+            const result = await plugin.request('tasks.stop', { id: d.id, after: d.turns })
+            if (!result.ok) return error(lang, result)
+            return result.sent ? t('stopRequested') : t('stopNotSent')
+          })
+        }}>{t(mode === 'withdraw' ? 'withdrawConfirm' : 'stopConfirm')}</Button>
+        <Button size="sm" variant="ghost" disabled={locked} onPress={() => set(asking, null)}>{t('keepRunning')}</Button>
       </Box>
     </Stack>
   )
@@ -389,7 +444,7 @@ function priority(t: TaskRow): number {
 
 function status(t: TaskRow, lang: Lang) {
   if (t.pendingDelivery) return <Badge tone="warning">{ui(lang, 'delivering')}</Badge>
-  const text = statusText(lang, t.status, t.queued)
+  const text = statusText(lang, t.status, t.queued, t.stoppedAnswer)
   switch (t.status) {
     case 'needs_input': return <Badge tone="warning">{ui(lang, 'waiting')}</Badge>
     case 'starting':
@@ -403,7 +458,7 @@ function status(t: TaskRow, lang: Lang) {
           : <Text muted size="xs">{ui(lang, 'ended')}</Text>
       }
   }
-  return <Text muted size="xs">{statusText(lang, 'unknown')}</Text>
+  return <Text muted size="xs">{statusText(lang, 'unknown', false, t.stoppedAnswer)}</Text>
 }
 
 function defaultName(task: TaskRow) {

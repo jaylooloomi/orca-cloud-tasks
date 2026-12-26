@@ -1,7 +1,10 @@
 // What the panel gets to see of a task. Long texts stay out of the list, because Orca draws at most
 // 512 KiB in one panel; the details of one task have them in full.
+import { stoppedWithAnswer } from './agy-answer'
+import { offersFollowUp } from './followup'
 import { clip, type Evidence, type ProviderId, type TaskRecord, type TaskStatus } from './types'
 import { scrub } from './private'
+import { stopWay, type StopWay } from './stop'
 
 const TITLE_CHARS = 160
 const REASON_CHARS = 200
@@ -30,12 +33,16 @@ export interface TaskSummary {
   checkedAt?: number
   nextCheckAt?: number
   can: { check: boolean; followUp: boolean; open: boolean }
+  /** How this task can be stopped, if at all. Never a claim that it stopped. */
+  stop?: StopWay
 }
 
 export interface TaskDetail extends TaskSummary {
   /** True only when the original terminal is still bound to a panel task. */
   hasTerminal?: true
   canRestore?: true
+  /** Why a stopped task has no follow-up here: see TaskService.followUpNote. */
+  followUpNote?: 'close_cli' | 'no_id'
   prompt: string
   workspacePath: string
   reply?: string
@@ -61,13 +68,20 @@ export function taskLabel(value: unknown, prompt: string): string | undefined {
   return label
 }
 
-export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'panel' | 'shortTitle' | 'answeredTurn' | 'status' | 'queued' | 'createdAt' | 'updatedAt' | 'turns'> & { pendingDelivery?: number }
+export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'panel' | 'shortTitle' | 'answeredTurn' | 'status' | 'queued' | 'createdAt' | 'updatedAt' | 'turns'> & {
+  pendingDelivery?: number
+  /** A stopped Antigravity agent whose answer was read. Only this flag goes to the list, never the text. */
+  stoppedAnswer?: true
+  /** Only the follow-up flag goes to the list (core/followup.ts). */
+  followUp?: true
+}
 
 /** Explicit allowlist for tasks.list. A new detail field must never reach the panel by default. */
 export function rowOf(t: TaskRecord): TaskRow {
   return {
     id: t.id,
     ...(t.panel === true ? { panel: true as const } : {}),
+    ...(offersFollowUp(t) ? { followUp: true as const } : {}),
     provider: t.provider,
     shortTitle: taskLabel(t.shortTitle, t.prompt),
     answeredTurn: typeof t.lastReply === 'string' && /[^\s\p{C}]/u.test(t.lastReply) ? t.replyTurn : undefined,
@@ -75,13 +89,15 @@ export function rowOf(t: TaskRecord): TaskRow {
     queued: t.queued,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
-    turns: t.turns
+    turns: t.turns,
+    ...(stoppedWithAnswer({ provider: t.provider, status: t.status, reason: t.evidence.at(-1), reply: t.lastReply, replyTurn: t.replyTurn, turns: t.turns }) ? { stoppedAnswer: true as const } : {})
   }
 }
 
 export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): TaskSummary {
   const environment = t.status === 'pending' && !t.queued ? draftEnvironment : t.environment
   const last = t.evidence.at(-1)
+  const stop = stopWay(t)
   return {
     ...rowOf(t),
     title: clip(t.prompt.replace(/\s+/g, ' ').trim(), TITLE_CHARS),
@@ -91,10 +107,11 @@ export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): 
     reason: last?.detail === undefined ? last : { ...last, detail: clip(last.detail, REASON_CHARS) },
     ...(t.provider === 'codex' && environment ? { environment } : {}),
     checkedAt: t.checks?.lastAt,
+    ...(stop ? { stop } : {}),
     nextCheckAt: t.checks?.nextAt,
     can: {
       check: t.status !== 'pending' && t.runDir !== undefined,
-      followUp: t.provider === 'codex' && t.status === 'done' && t.cloudId !== undefined,
+      followUp: offersFollowUp(t),
       open: t.terminalId !== undefined || (t.provider === 'antigravity' && t.cloudId !== undefined)
     }
   }

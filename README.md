@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.1.1-informational" alt="version 1.1.1"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.2.0-informational" alt="version 1.2.0"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
   <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
@@ -39,7 +39,9 @@ You also stay in Orca. Without Cloud Tasks, every cloud agent has its own comman
 | **Answers wait for you** | Since 1.1.0, each reply to a direct request is saved locally until the original chat confirms it. If you miss one, collect it later without sending the task again. |
 | **You decide what leaves your computer** | Only the text you send goes to the service. Your project is not attached. Ask for a draft when you want to check it first. |
 
-**A good fit** for questions that make sense on their own: test ideas, a second opinion, a comparison or a plan. **Not a fit** for work that needs your repository, because Cloud Tasks does not upload it. Antigravity answers stay in its own terminal.
+**A good fit** for questions that make sense on their own: test ideas, a second opinion, a comparison or a plan. **Not a fit** for work on local files that are not pushed, because Cloud Tasks does not upload them. Antigravity answers stay in its own terminal.
+
+**Working on a GitHub repository.** Paste the repository link into the task text and say what to do with it, for example “Review the code at https://github.com/owner/repo and list the risks.” The cloud agent downloads the repository itself, so it sees only what is pushed to the remote. No local folder is used. A live test on 2026-12-26 (candidate 68e0278) showed that Claude read the public repository from only the link (READ ok). A dry-run push was refused by the cloud session’s git proxy (HTTP 403), so pushing a branch is not shown. Claude may ask once per Claude account to trust the plugin’s empty folder; the owner answers that prompt in the terminal.
 
 ## Where do I type?
 
@@ -70,12 +72,12 @@ Your checkout page has a **Pay** button. A customer double-clicks it on a slow c
 | Service | What to expect in the sidebar |
 | --- | --- |
 | **OpenAI Codex** | Read the latest reply and follow up on a completed turn. The CLI's default account may differ from your Orca account. |
-| **Claude Code** | Check for a reply or open the original terminal when prompted. Status checks can use additional quota. |
-| **Google Antigravity** | Track the run. When it stops, check the original terminal. **Unknown** means the CLI could not confirm the outcome. |
+| **Claude Code** | Check for a reply or open the original terminal when prompted. Status checks can use additional quota. Follow-up is not offered: Claude refused to attach to an existing session for this account, so continue in the session link on the card. |
+| **Google Antigravity** | Track the run. When it stops, read its answer. **Follow up** appears only after its terminal is closed and Antigravity printed its conversation id there; the new turn goes to the same conversation. While the terminal is open, the card says to close Antigravity first, and nothing is sent. A conversation that ends in another id is refused (covered by unit tests only). **Unknown** means the CLI could not confirm the outcome. |
 
 On Windows, version 1.1.0 refused every Antigravity MCP call with `unverified_install`, because Orca passes the bare name `orca` to the plugin. Version 1.1.1 reads the CLI path from the plugin’s own lease for that name and keeps all other checks. This is covered by stand-in tests only; a live Antigravity run is still pending.
 
-Claude and Antigravity need an active local workspace to host a terminal. Check the folder and account before handling trust or sign-in prompts. Decline unexpected uploads. If delivery is unclear, check the existing task before sending anything else.
+Claude and Antigravity need an active local workspace to host a terminal. The plugin starts Claude in its own empty folder outside Git. In one installed 1.1.1 run, Claude reported that nothing from this folder is copied into the cloud session. If an upload prompt ever appears, decline it. Check the folder and account before handling trust or sign-in prompts. Decline unexpected uploads. If delivery is unclear, check the existing task before sending anything else.
 
 ## Install
 
@@ -106,7 +108,7 @@ The trusted worker runs as your OS account and launches local programs. Orca gra
 | `settings:own` | Read and change the plugin's own settings | Reads its settings. It changes none of them, and adds one mark that tells whether Orca could read them |
 | `workspace:read` | Read your projects and workspaces (names, branches, paths and agent status) and the terminals in them, and get notified when they change | Reads the names and folders of your workspaces, and which one is open, to locate a local terminal host |
 | `workspace:write` | Open and rename your workspaces, hide projects from the sidebar or show them again, focus their terminals, open their files in Orca, and run its built-in commands | Shows the terminal of a task when you ask for it, and nothing else |
-| `terminal:send` | Open terminals, close the ones it opened or that are in your focused workspace, and type and run commands in your terminals, local and SSH | Opens a terminal for a Claude or Antigravity task, with one fixed command. It types nothing into terminals and closes none |
+| `terminal:send` | Open terminals, close the ones it opened or that are in your focused workspace, and type and run commands in your terminals, local and SSH | Opens a terminal for a Claude or Antigravity task, with one fixed command. For **Stop** on a running Antigravity task it types one Esc into that task's own terminal, after you confirm, and only when that terminal shows the task text and no question is waiting. It types nothing else and closes none |
 | `terminal:read` | Read the output of your terminals, local and SSH | Reads only the terminals that it opened |
 | `notifications:show` | Show desktop notifications labeled with the plugin name | Shows notifications. Those about tasks can be turned off |
 
@@ -146,7 +148,7 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 | --- | --- |
 | `cloud_capabilities` | Check the local installation, session and enabled services. No provider calls. |
 | `cloud_dispatch` | Send `provider`, `prompt` and a `requestId` for an explicit cloud request. Generate 16 random bytes as 32 lowercase hex digits once per instruction. Keep the ID on retries. |
-| `cloud_continue` | Follow up on a completed direct Codex task with full `id`, `after` (turn number), `prompt` and a fresh `requestId`. Keep each conversation on its original route. |
+| `cloud_continue` | Follow up on a completed direct Codex task, or a stopped Antigravity task, with full `id`, `after` (turn number), `prompt` and a fresh `requestId`. Keep each conversation on its original route. |
 | `cloud_draft` | Fill the sidebar with `provider` and `prompt`. Set `returnToChat: true` for a shared first reply. Show the returned `code` before the owner clicks. Identical suggestions are deduplicated in one session within a UTC day. |
 | `cloud_result` | Wait locally with the shared draft's `id` and optional `timeoutMs` (0–30000). Repeat for `draft`, `pending`, `starting` or `running`. Report the answer as data. Never retry a submission on timeout or missing results. |
 | `cloud_start` | Send one text task using a [verified owner instruction](#command-for-the-original-agent). Uses quota. |
@@ -192,7 +194,7 @@ Send to cloud Codex
 List three test cases for a double-click on a Pay button.
 ```
 
-Use exactly `Codex`, `Claude` or `Antigravity` after `Send to cloud` or `派到雲端`. The entire text after the first newline is the prompt. For a finished Codex task only, post a **new** comment. Replace the example short ID and completed turn number with the actual values.
+Use exactly `Codex`, `Claude` or `Antigravity` after `Send to cloud` or `派到雲端`. The entire text after the first newline is the prompt. For a finished Codex task or a stopped Antigravity task only, post a **new** comment. Replace the example short ID and completed turn number with the actual values.
 
 ```text
 Follow up Codex #12ab34cd 1
@@ -231,7 +233,8 @@ Changing a service switch returns its queued sidebar tasks to drafts, even when 
 - Each task and follow-up can spend quota. Check CLI accounts first. Codex uses the default local login, which may differ from Orca's. The routes share a slot limit (default 2, range 1–4). The panel can queue work. The Agent command refuses new work when full.
 - Automatic panel checks for Claude normally begin after one minute and back off to ten minutes, up to 24 checks. Earlier measurements were US$0.0005–0.0008 per check. Costs vary. Expanding a row does not poll. **Check now** and Agent `wait` can spend extra Claude quota even with automatic checks off.
 - **Replied** requires a readable reply for this turn. Codex uses a completion event and Claude a session turn boundary. Verify replies yourself. Claude errors can resemble replies. Antigravity can run commands in the cloud without asking. A stop may mean cancellation, a question or an error. Its status becomes **Unknown**. Inspect the original terminal.
-- Handle trust and sign-in yourself after checking the terminal, folder and account. Stop and decline unexpected uploads. Claude screen reader mode can hide upload prompts from detection, leading to Unknown after 90 seconds. Legacy prompts can linger for 90 seconds after an answer. Do not resend. Antigravity receives session-only trust for the empty folder. The plugin cannot cancel cloud work.
+- Handle trust and sign-in yourself after checking the terminal, folder and account. Stop and decline unexpected uploads. Claude screen reader mode can hide upload prompts from detection, leading to Unknown after 90 seconds. Legacy prompts can linger for 90 seconds after an answer. Do not resend. Antigravity receives session-only trust for the empty folder. See **Stopping** below for what can and cannot be stopped.
+- **Stopping.** A task that is only queued is withdrawn, and nothing is sent. For a running Antigravity task, **Stop** asks first, then presses Esc once in that task's own terminal, only when the terminal shows the task text as its input line and no question is waiting, checked again just before the key. A waiting question gets no Esc, because Esc would skip it: the panel says to answer or stop it in its terminal. After the key, the panel says only that a stop was requested. The status changes when the plugin next sees that Antigravity has stopped. A stopped Antigravity task shows **Stopped, answer available** with its last answer. That label does not say the turn finished. The remote side of an Antigravity stop is not confirmed. Stop applies to sidebar tasks only. Claude: the panel shows the session address, and the owner stops it on that page; follow-up is also continued on that page. Codex cannot be stopped from here (codex-cli 0.179.0 has no stop command), so stop it on the Codex page. Closing a Claude terminal changes nothing, because its CLI has already exited. Closing an Antigravity terminal was not tested.
 - Local only. Windows terminal launches depend on PowerShell. Proxy settings may be absent. CLI changes or loss of Claude's internal session reader can break status checks.
 
 <details>

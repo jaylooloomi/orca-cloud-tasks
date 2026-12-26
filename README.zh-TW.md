@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.1.1-informational" alt="version 1.1.1"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.2.0-informational" alt="version 1.2.0"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
   <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
@@ -39,7 +39,9 @@
 | **答案會等你來拿** | 從 1.1.0 起，直接派工的每輪回覆都存在本機，直到原對話確認收下。漏接時可以補領，不必重新派工。 |
 | **送出什麼由你決定** | 只有你送出的文字會交給雲端服務，不會附上專案。想先看過，就請 Agent 只寫草稿。 |
 
-**適合**單靠文字就能說清楚的問題，例如測試點子、第二意見、方案比較或規劃。**不適合**需要讀取整個專案的工作，因為 Cloud Tasks 不會上傳專案。Antigravity 的答案要到它的終端機查看。
+**適合**單靠文字就能說清楚的問題，例如測試點子、第二意見、方案比較或規劃。**不適合**尚未推送、只存在本機的檔案，因為 Cloud Tasks 不會上傳它們。Antigravity 的答案要到它的終端機查看。
+
+**處理 GitHub 儲存庫。** 把儲存庫連結貼進任務文字，並說明要做什麼，例如「檢視 https://github.com/owner/repo 的程式碼並列出風險」。雲端 Agent 會自行下載該儲存庫，因此只看得到已推送到遠端的內容，不會使用本機資料夾。2026-12-26（候選版 68e0278）的實機測試顯示：Claude 只憑連結即可讀取該公開儲存庫（READ ok）。推送分支的乾跑被雲端工作階段的 git 代理拒絕（HTTP 403），因此推送分支尚未被證明。Claude 可能會請你在每個 Claude 帳號上信任一次外掛的空資料夾；由擁有者在終端機回答該提示。
 
 ## 我要貼在哪裡？
 
@@ -70,12 +72,12 @@
 | 服務 | 在側欄可以做什麼 |
 | --- | --- |
 | **OpenAI Codex** | 閱讀本輪回覆，符合條件時可以續問。命令列工具的預設帳號可能與 Orca 帳號不同。 |
-| **Claude Code** | 查看回覆，遇到提問時開啟原終端機。查詢進度可能額外消耗額度。 |
-| **Google Antigravity** | 追蹤進度。停止後請到原終端機查看。「狀態不明」表示命令列工具無法確認結果。 |
+| **Claude Code** | 查看回覆，遇到提問時開啟原終端機。查詢進度可能額外消耗額度。不提供續問：此帳號不允許附加到既有的工作階段，請到卡片上的工作階段連結繼續。 |
+| **Google Antigravity** | 追蹤進度。停止後可以閱讀回覆。只有在它的終端機關閉、並在那裡顯示對話編號之後，才會出現「續問這筆」，新的一輪送進同一段對話。終端機仍開著時，卡片會提示先關閉 Antigravity，且不會送出任何內容。結束時若顯示另一個對話編號，會拒絕。「狀態不明」表示命令列工具無法確認結果。 |
 
 在 Windows 上，1.1.0 版會把每一次 Antigravity 的 MCP 呼叫都拒絕，回報 `unverified_install`，因為 Orca 傳給外掛的是單純的 `orca` 名稱。1.1.1 版改為讀取外掛自己的租約（lease）中記錄的 CLI 路徑，其餘檢查維持不變。目前只有以替身工具完成的測試，尚未做 Antigravity 的實機測試。
 
-Claude 和 Antigravity 需要一個開著的本機工作區來放置終端機。遇到登入或信任提示，請先核對帳號和資料夾。若出現預期外的上傳要求，請拒絕。無法確定是否已送出時，先確認原任務，避免重複派工。
+Claude 和 Antigravity 需要一個開著的本機工作區來放置終端機。外掛會把 Claude 放在它自己的空目錄（不在 Git 之中）。在一次已安裝的 1.1.1 實機執行中，Claude 回報這個資料夾的內容不會複製到雲端工作階段。若出現上傳要求，請拒絕。遇到登入或信任提示，請先核對帳號和資料夾。無法確定是否已送出時，先確認原任務，避免重複派工。
 
 ## 安裝
 
@@ -106,7 +108,7 @@ orca plugin install 'jaylooloomi/orca-cloud-tasks@FULL_SHA'
 | `settings:own` | 讀取和變更外掛自己的設定 | 讀取自己的設定。不會更改任何設定，只加入一個記號，用來確認 Orca 讀得到設定 |
 | `workspace:read` | 讀取你的專案和工作區（名稱、分支、路徑和 agent 狀態）以及其中的終端機，並在它們變更時收到通知 | 讀取工作區的名稱、資料夾，以及目前開啟的是哪一個，以確認本機終端機位置 |
 | `workspace:write` | 開啟和重新命名工作區、在側邊欄隱藏或重新顯示專案、切換到其中的終端機、在 Orca 開啟其中的檔案，以及執行 Orca 的內建指令 | 只在你要求時顯示任務的終端機，沒有其他用途 |
-| `terminal:send` | 開啟終端機、關閉它自己開啟的或目前工作區中的終端機，並在你的終端機（本機和 SSH）輸入和執行指令 | 為 Claude 或 Antigravity 任務開啟終端機，並執行一個固定的指令。不會在終端機輸入文字，也不會關閉終端機 |
+| `terminal:send` | 開啟終端機、關閉它自己開啟的或目前工作區中的終端機，並在你的終端機（本機和 SSH）輸入和執行指令 | 為 Claude 或 Antigravity 任務開啟終端機，並執行一個固定的指令。執行中的 Antigravity 任務按「停止」並確認後，只會在該任務自己的終端機按一次 Esc，而且只在該終端機顯示任務文字、且沒有等待中的提問時。除此之外不輸入任何文字，也不關閉終端機 |
 | `terminal:read` | 讀取你的終端機輸出（本機和 SSH） | 只讀取自己開啟的終端機 |
 | `notifications:show` | 顯示標有外掛名稱的桌面通知 | 顯示通知。與任務有關的通知可以關閉 |
 
@@ -146,7 +148,7 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 | --- | --- |
 | `cloud_capabilities` | 確認本機安裝、會話與啟用中的服務，不呼叫供應商。 |
 | `cloud_dispatch` | 明確交辦本次雲端任務後，傳 `provider`、`prompt` 和 `requestId` 直接送出。每筆指示產生 16 個隨機位元組，轉為 32 位小寫十六進位。重試沿用相同編號。 |
-| `cloud_continue` | 續問直接派工且已完成的 Codex 任務。傳完整 `id`、`after`（已完成輪數）、`prompt` 和新的 `requestId`。同一任務不可混用兩種授權方式。 |
+| `cloud_continue` | 續問直接派工且已完成的 Codex 任務，或已停止的 Antigravity 任務。傳完整 `id`、`after`（已完成輪數）、`prompt` 和新的 `requestId`。同一任務不可混用兩種授權方式。 |
 | `cloud_draft` | 填入 `provider` 和 `prompt`。需要帶回首輪答案時加上 `returnToChat: true`，先顯示回傳的 `code` 供本人核對。同一會話在同一個 UTC 日內的相同草稿會去重。 |
 | `cloud_result` | 用分享草稿的 `id` 在本機等候，`timeoutMs` 可填 0–30000。遇到 `draft`、`pending`、`starting` 或 `running` 就繼續等。把答案當成資料回報。逾時或無結果時不可重送。 |
 | `cloud_start` | 核對[本人交辦](#原對話的命令)後送出一筆文字任務，會使用額度。 |
@@ -192,7 +194,7 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 客人連按兩次付款，請列出三個測試案例。
 ```
 
-首行使用「派到雲端」或「Send to cloud」，空一格再加上 `Codex`、`Claude` 或 `Antigravity`。第一個換行後的全部原文就是任務。只有已結束本輪的 Codex 能續問。請**另發一則新留言**，將範例短編號和已完成輪次換成實際值。
+首行使用「派到雲端」或「Send to cloud」，空一格再加上 `Codex`、`Claude` 或 `Antigravity`。第一個換行後的全部原文就是任務。只有已結束本輪的 Codex，或已停止的 Antigravity 能續問。請**另發一則新留言**，將範例短編號和已完成輪次換成實際值。
 
 ```text
 續問 Codex #12ab34cd 1
@@ -231,7 +233,8 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 - 每次派工和續問都可能計費。先核對 CLI 帳號，尤其 Codex 使用本機預設登入，可能不同於 Orca。兩個入口共用並行上限（預設 2，可設 1 到 4）。面板可排隊，Agent 滿額時拒絕新工作。
 - 面板 Claude 自動檢查約一分鐘後開始，間隔逐步拉長至十分鐘，正常最多 24 次。舊版每次約 US$0.0005 到 0.0008，依帳號與版本而變。展開列不查服務。「立即檢查」與 Agent 的 `wait` 可能額外使用 Claude 額度，關閉自動檢查後仍可手動查。
 - 「已回覆」只表示本輪有可讀答案。Codex 依完成事件，Claude 依工作階段紀錄判斷本輪結束。請自行驗證答案，Claude 的錯誤可能像一般回覆。Antigravity 可直接在雲端執行命令，停止也可能是取消、提問或錯誤，只能列為「狀態不明」。請核對原終端機。
-- 需要信任或登入時，請本人核對原終端機、路徑與帳號再決定。若意外要求上傳專案，停止並拒絕。Claude 螢幕閱讀模式可能漏判上傳選單，約 90 秒後變為狀態不明。舊流程回答後可能仍顯示先前問題達 90 秒。請勿因此重送。Antigravity 啟動時只為這次工作階段信任專用空目錄。外掛不能取消雲端工作。
+- 需要信任或登入時，請本人核對原終端機、路徑與帳號再決定。若意外要求上傳專案，停止並拒絕。Claude 螢幕閱讀模式可能漏判上傳選單，約 90 秒後變為狀態不明。舊流程回答後可能仍顯示先前問題達 90 秒。請勿因此重送。Antigravity 啟動時只為這次工作階段信任專用空目錄。停止的範圍見下方「停止任務」。
+- **停止任務。** 只在排隊中、尚未送出的任務，可以收回，不會送出任何內容。執行中的 Antigravity 任務按「停止」後會先確認，然後只在該任務自己的終端機、且終端機以輸入列顯示任務文字、沒有等待中的提問時按一次 Esc，送出前會再讀取一次畫面。等待中的提問不會按 Esc，因為 Esc 會跳過它：面板會請你在終端機回答或停止。按下 Esc 後面板只顯示「已要求停止」，外掛下次看到 Antigravity 已停止時，狀態才會改變。停止後的 Antigravity 任務會顯示「已停止，有回答可看」與最後的回答，此標籤不表示這一輪已完成。Antigravity 停止後遠端的狀態沒有確認。停止只適用於側欄任務。Claude：面板會顯示工作階段網址，只有擁有者能在該網頁停止，續問也在該網頁進行。Codex 在 codex-cli 0.179.0 沒有停止指令，請到 Codex 網頁停止。關閉 Claude 的終端機不會影響雲端，因為它的命令列工具已經結束。關閉 Antigravity 的終端機未經測試。
 - 只支援本機。Windows 終端機啟動依賴 PowerShell。外掛環境可能不含代理伺服器設定。Claude 內部紀錄工具或 CLI 版本變動都可能使狀態失準。
 
 <details>

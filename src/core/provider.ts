@@ -54,6 +54,8 @@ export interface Provider {
   observe(task: TaskRecord, options: LookOptions): Promise<Observation | undefined>
   /** True for a task that is not live and has to be looked at all the time nevertheless. */
   watches?(task: TaskRecord): boolean
+  /** True while the CLI that holds this task's conversation may still be open (or cannot be shown to be closed). */
+  busy?(task: TaskRecord): boolean
   /** Shows the task's terminal, or resumes the conversation in a new one. */
   open?(task: TaskRecord): Promise<{ result: OpenResult; patch?: Partial<TaskRecord> }>
 }

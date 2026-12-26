@@ -50,6 +50,8 @@ declare module 'orca' {
     /** `after`: the number of turns that the person saw. A repeated request starts no second one. */
     'tasks.followUp': { input: { id: string; text: string; after: number }; output: Answer }
     'tasks.open': { input: { id: string }; output: Answer<{ result: OpenResult }> }
+    /** Presses Esc in the task's own terminal, if the service has a running turn there. `sent`: the terminal accepted it. */
+    'tasks.stop': { input: { id: string; after: number }; output: Answer<{ sent: boolean }> }
     /** Focus only. Do not resume a stopped session. */
     'tasks.focus': { input: { id: string; after: number }; output: Answer }
     /** `warned`: the person has read that the task may keep running. `draft`: they discard a draft, and were asked nothing. */

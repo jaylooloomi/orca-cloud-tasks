@@ -1,6 +1,7 @@
 // All texts the plugin shows, in English and Traditional Chinese. The panel follows Orca's language
 // (zh* is Traditional Chinese) and tells the worker, which cannot read it. Text from a vendor is
 // shown as received. The types make sure that no code lacks a text in either language.
+import { stoppedWithAnswer } from './core/agy-answer'
 import type { ProviderId, ReasonCode, TaskRecord, TaskStatus } from './core/types'
 
 export type Lang = 'en' | 'zh-TW'
@@ -26,7 +27,9 @@ const STATUS: Record<TaskStatus | 'queued', Both> = {
   unknown: ['Unknown', '狀態不明']
 }
 
-export function statusText(lang: Lang, status: TaskStatus, queued = false): string {
+export function statusText(lang: Lang, status: TaskStatus, queued = false, stoppedAnswer = false): string {
+  // Only an Antigravity stop with its answer (core/agy-answer.ts). The stored status stays unknown.
+  if (status === 'unknown' && stoppedAnswer) return pick(lang, ['Stopped, answer available', '已停止，有答案'])
   return pick(lang, STATUS[status === 'pending' && queued ? 'queued' : status] ?? STATUS.unknown)
 }
 
@@ -142,6 +145,10 @@ const REASON: Record<ReasonCode, Both> = {
     'The terminal no longer shows this conversation. The remote agent may still be working.',
     '終端機已不再顯示這段對話，遠端 agent 可能仍在執行。'
   ],
+  agy_other_conversation: [
+    'Antigravity ended in another conversation than the one that was continued. Open its terminal to see which one.',
+    'Antigravity 結束時顯示的是另一個對話，不是續問的那個。請開啟終端機查看。'
+  ],
   agy_not_reopened: [
     'The conversation could not be opened again. Its new terminal shows why. What was sent before is not affected.',
     '無法重新開啟這段對話，原因請看新的終端機。先前送出的內容不受影響。'
@@ -188,6 +195,13 @@ const UI = {
   follow: ['Follow up', '續問這筆'],
   followLabel: ['Follow-up', '續問內容'],
   followSend: ['Ask Codex again', '續問 Codex'],
+  followSendAgy: ['Send to Antigravity again', '再次續問 Antigravity'],
+  closeCliFirst: ['To follow up here, close Antigravity in its terminal first.', '要在這裡續問，請先在終端機關閉 Antigravity。'],
+  noConversationId: [
+    'Antigravity did not print its conversation id when it closed, so follow-up is not offered here. Open its terminal to continue by hand.',
+    'Antigravity 關閉時沒有顯示對話編號，這裡無法續問。請開啟終端機手動繼續。'
+  ],
+  claudeNoFollowUp: ['Claude cannot take a follow-up here. Continue in its session:', 'Claude 無法在此續問，請到該工作階段繼續：'],
   same: ['Same cloud task', '沿用原任務'],
   cancel: ['Cancel follow-up', '取消續問'],
   inspect: ['Open original terminal', '開啟原終端機'],
@@ -208,9 +222,26 @@ const UI = {
   keep: ['Keep your current draft first.', '請先保留或清空目前的草稿。'],
   restored: ['Draft restored. Nothing was sent.', '已帶回草稿，尚未送出。'],
   quota: ['Check now (uses quota)', '立即檢查（消耗額度）'],
+  stop: ['Stop', '停止'],
+  stopAsk: ['Stop this turn? Esc is sent once to its terminal. The status changes only when the plugin next sees that Antigravity has stopped.', '要停止這一輪嗎？會在它的終端機按一次 Esc。外掛下次看到 Antigravity 已停止時，狀態才會改變。'],
+  stopConfirm: ['Confirm stop', '確認停止'],
+  keepRunning: ['Keep running', '繼續執行'],
+  stopRequested: ['Stop requested. The status changes when the plugin next sees that Antigravity has stopped.', '已要求停止。外掛下次看到 Antigravity 已停止時，狀態才會改變。'],
+  stopInTerminal: ['Antigravity is waiting for an answer. Answer it or stop it in its terminal. The plugin does not send Esc here, because Esc would skip the question.', 'Antigravity 正在等你回答。請在它的終端機回答或停止；外掛在這裡不會按 Esc，因為 Esc 會跳過這個問題。'],
+  stopNotSent: ['Not sent: the terminal does not show this task now, so nothing was typed.', '未送出：終端機目前看不到這個任務，因此沒有輸入任何內容。'],
+  stopPage: ['Open the Claude page and stop it there. Only the owner can stop it there; closing this terminal does not.', '請開啟 Claude 頁面並在那裡停止。只有擁有者能在那裡停止；關閉這個終端機不會停止。'],
+  stopOpen: ['Open the Claude page', '開啟 Claude 頁面'],
+  stopOwner: ['This plugin cannot stop this service. Stop it on the service\'s own page. Closing a terminal does not stop it.', '本外掛無法停止這個服務。請到該服務的網頁停止。關閉終端機不會停止它。'],
+  withdraw: ['Withdraw', '收回'],
+  withdrawAsk: ['Withdraw this queued task? Nothing has been sent, so nothing is stopped in the cloud.', '要收回這個排隊中的任務嗎？尚未送出，雲端沒有任何東西會被停止。'],
+  withdrawConfirm: ['Confirm withdraw', '確認收回'],
   check: ['Check now', '立即檢查'],
   unavailableDetail: ['Details unavailable. Reopen to retry.', '無法讀取詳情，請收合再展開。'],
   waitingReply: ['Reading details…', '讀取詳情中…'],
+  agyStoppedAnswer: [
+    'Stopped, answer available. The terminal does not confirm that the turn is finished.',
+    '已停止，有回答可看。終端機無法確認這一輪是否已完成。'
+  ],
   title: ['Cloud Tasks', '雲端任務'],
   loading: ['Loading tasks', '正在載入任務'],
   historyTasks: ['Tasks', '任務'],
@@ -270,13 +301,18 @@ export const worker = {
       `${live} running (${waiting} waiting for you), ${queued} queued. The list is in the Cloud Tasks panel.`,
       `執行中 ${live} 個（其中 ${waiting} 個需要你處理），排隊 ${queued} 個。清單在「Cloud Tasks」面板。`
     ]),
-  notice: (lang: Lang, { provider, status, evidence }: TaskRecord): { title: string; body: string } => {
+  notice: (lang: Lang, record: TaskRecord): { title: string; body: string } => {
+    const { provider, status, evidence } = record
     const name = `Cloud Tasks · ${SERVICE_NAMES[provider]}`
     const task = pick(lang, ['See the Cloud Tasks panel.', '請在「雲端任務」查看進度。'])
     const { code, because } = evidence.at(-1)!
     // The status alone would not say what to do, or would tell of the turn before.
     if (status === 'unknown' || code === 'follow_up_not_sent') {
-      return { title: name, body: [reasonText(lang, code, because), adviceText(lang, code, true), task].filter(Boolean).join('\n') }
+      const answered = stoppedWithAnswer({ provider, status, reason: evidence.at(-1), reply: record.lastReply, replyTurn: record.replyTurn, turns: record.turns })
+      return {
+        title: answered ? `${name}: ${statusText(lang, 'unknown', false, true)}` : name,
+        body: [reasonText(lang, code, because), adviceText(lang, code, true), task].filter(Boolean).join('\n')
+      }
     }
     return { title: `${name}: ${statusText(lang, status)}`, body: task }
   }

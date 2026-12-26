@@ -36,8 +36,8 @@ export interface AntigravityOptions extends TerminalOptions {
 
 export class AntigravityProvider implements Provider {
   readonly id = 'antigravity' as const
-  /** The person goes on in the terminal, which stays open. */
-  readonly supportsFollowUp = false
+  /** A new turn opens the same conversation again (core/followup.ts). The person may also go on in the terminal. */
+  readonly supportsFollowUp = true
   private readonly now: () => number
   /** Tasks whose agent had stopped at the last look, after which work, and when that was reported first. */
   private readonly stops = new Map<string, { worked?: number; reportedAt?: number }>()
@@ -63,7 +63,8 @@ export class AntigravityProvider implements Provider {
       statusLine: { type: 'command', command: `node ${quotePath(recorder)}`, stack_with_default: true },
       trustedWorkspaces: [neutral]
     }
-    const resume = how.prompt === 'none' && task.cloudId ? [`--conversation=${task.cloudId}`] : []
+    // A follow-up is a turn sent to the conversation that was opened again, never a new one.
+    const resume = (how.prompt === 'none' || task.followUp !== undefined) && task.cloudId ? [`--conversation=${task.cloudId}`] : []
     const script = runs.create(
       dir,
       { cli: 'agy', args: ['--remote-agent', '--settings', join(dir, 'settings.json'), ...resume], env: QUIET_START, cwd: neutral, textOnly: task.panel, ...how },
@@ -91,7 +92,9 @@ export class AntigravityProvider implements Provider {
     const access = runs.access(task)
     if (access !== 'usable') return access === 'unusable' ? { status: 'unknown', code: 'files_unusable' } : undefined
     const run = runs.read(task, now)
-    const resumed = this.reopenedAt(task) !== undefined
+    // A follow-up runs in a conversation that was opened again, like a reopened one.
+    const resumed = this.reopenedAt(task) !== undefined || task.followUp !== undefined
+    const turnText = task.followUp ?? task.prompt
     // Its text was sent long ago, so a conversation that cannot be opened again has not failed.
     if (run.notStarted) return resumed ? { status: 'unknown', code: 'agy_not_reopened' } : { status: 'failed', ...run.notStarted }
     if (!run.launcher) {
@@ -106,7 +109,7 @@ export class AntigravityProvider implements Provider {
     const question = agyQuestion(rows)
     const { seen, ours, worked } = decideAntigravity({ states: run.states, resumed, ended, live: isLive(task.status), asks: question, now, awakeSince })
     if (!ended && question === undefined && seen?.status !== 'needs_input') {
-      const asks = agyAsks(rows, task.prompt, { begun, resumed })
+      const asks = agyAsks(rows, turnText, { begun, resumed })
       if (asks !== undefined) return { status: 'needs_input', code: 'terminal_asks', detail: asks }
     }
     if (!seen) return this.silence.after(task, now, awakeSince, 'agy_silent')
@@ -124,12 +127,30 @@ export class AntigravityProvider implements Provider {
       stop.reportedAt ??= reportedAt(task, worked) ?? now
       // Not when it goes on, or shows another conversation, while the screen is read.
       const same = runs.read(task, now).states.at(-1)?.s === run.states.at(-1)?.s
-      if (ours && worked !== undefined && since(stop.reportedAt, now) < READ_FOR_MS && same) reply = agyReply(rows, task.prompt)
+      if (ours && worked !== undefined && since(stop.reportedAt, now) < READ_FOR_MS && same) reply = agyReply(rows, turnText)
     }
-    const cloudId = ours && run.exit && task.cloudId === undefined ? agyResumeId(rows) : undefined
+    // A follow-up must end in the conversation it continued. Another one means that its answer is not ours.
+    const printed = ours && run.exit ? agyResumeId(rows) : undefined
+    if (task.followUp !== undefined && task.cloudId !== undefined && printed !== undefined && printed !== task.cloudId)
+      return { status: 'unknown', code: 'agy_other_conversation' }
+    const cloudId = printed !== undefined && task.cloudId === undefined ? printed : undefined
     // An answer that cannot be read takes the place of the one before it: that is no longer the newest.
     const patch = { ...(reply === undefined ? {} : { lastReply: reply || undefined }), ...(cloudId ? { cloudId } : {}) }
     return { ...seen, patch }
+  }
+
+  /**
+   * A second CLI on the same conversation would be started beside an open one. Counted busy also when the run
+   * files cannot be read: then the CLI cannot be shown to be closed.
+   */
+  busy(task: TaskRecord): boolean {
+    const now = this.now()
+    const opened = this.reopenedAt(task)
+    if (this.options.runs.access(task) !== 'usable') return true
+    const run = this.options.runs.read(task, now)
+    // Opened again, but its launcher has not reported yet: the CLI may be starting (as in open()).
+    const starting = opened !== undefined && !run.launcher && !run.notStarted && since(opened, now) < LAUNCH_DEADLINE_MS
+    return run.alive || starting
   }
 
   /** The person can go on in the terminal, and the exit of the CLI prints the id. */
@@ -138,7 +159,9 @@ export class AntigravityProvider implements Provider {
     const run = this.options.runs.read(task, now)
     const opened = this.reopenedAt(task)
     if (run.alive || (opened !== undefined && since(opened, now) < LAUNCH_DEADLINE_MS)) return true
-    return run.exit !== undefined && task.cloudId === undefined && since(run.exit.at, now) < EXIT_WATCH_MS
+    // A follow-up's end is read too: its id must be the one that was continued.
+    const wanted = task.cloudId === undefined || task.followUp !== undefined
+    return run.exit !== undefined && wanted && since(run.exit.at, now) < EXIT_WATCH_MS
   }
 
   async open(task: TaskRecord): Promise<{ result: OpenResult; patch?: Partial<TaskRecord> }> {

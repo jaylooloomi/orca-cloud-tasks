@@ -1,5 +1,6 @@
 // TaskService: the rules for creating, confirming, starting, observing and removing tasks.
 // It has no Orca or Node imports, so every rule here is tested with fake providers.
+import { canContinue, offersFollowUp } from './followup'
 import { promptProblem, type PromptProblem } from './prompt'
 import { taskLabel } from './view'
 import { LaunchError, type Observation, type OpenResult, type Provider } from './provider'
@@ -19,6 +20,7 @@ export type ServiceErrorCode =
   | 'settings_changed'
   | 'not_supported'
   | 'not_done'
+  | 'cli_open'
   | 'turn_changed'
   | 'task_changed'
   | 'busy'
@@ -108,7 +110,13 @@ export const NOT_SENT: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
 ])
 
 /** The finished turn before it stays as it was. */
-const unsentFollowUp = ({ code, detail }: Reason): Observation => ({ status: 'done', code: 'follow_up_not_sent', because: code, detail })
+// Codex: the finished turn before it stays as it was. Antigravity: the stopped one does, and it stays unknown.
+const unsentFollowUp = (t: TaskRecord, { code, detail }: Reason): Observation => ({
+  status: t.provider === 'antigravity' ? 'unknown' : 'done',
+  code: 'follow_up_not_sent',
+  because: code,
+  detail
+})
 
 export class TaskService {
   private readonly now: () => number
@@ -236,8 +244,10 @@ export class TaskService {
       if (!this.deps.providers[t.provider].supportsFollowUp) throw new ServiceError('not_supported')
       if (isThere(t)) return undefined
       if (t.turns !== after) throw new ServiceError('turn_changed')
-      if (t.status !== 'done' || !t.cloudId) throw new ServiceError('not_done')
-      if (t.panel && (t.replyTurn !== t.turns || !t.lastReply?.trim())) throw new ServiceError('not_done')
+      // A second CLI beside an open one would be a second start of the same conversation. Nothing is sent then.
+      if (this.busy(t)) throw new ServiceError('cli_open')
+      if (!canContinue(t)) throw new ServiceError('not_done')
+      if (t.panel && !offersFollowUp(t)) throw new ServiceError('not_done')
       if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
       if (liveCount(this.list()) >= options.maxLive) throw new ServiceError('busy')
       this.refuseWhenFull()
@@ -246,6 +256,25 @@ export class TaskService {
     this.changed()
     if (started) await this.launch(started, prompt)
     return this.require(id)
+  }
+
+  /** True while the CLI of this task's conversation may still be open. Never closes or types into it. */
+  busy(t: TaskRecord): boolean {
+    return this.deps.providers[t.provider].busy?.(t) === true
+  }
+
+  /**
+   * Why a stopped task has no follow-up button, in words the panel can say: the CLI is still open, or no id was
+   * printed when it closed. Undefined when there is nothing to say.
+   */
+  followUpNote(t: TaskRecord): 'close_cli' | 'no_id' | undefined {
+    // Only a stopped turn, or an unsent follow-up of one: a running or waiting CLI is working, and the owner must not be told to close it.
+    const code = t.evidence.at(-1)?.code
+    if (t.provider !== 'antigravity' || t.status !== 'unknown' || (code !== 'agy_stopped' && code !== 'follow_up_not_sent')) return undefined
+    // A reopened CLI counts first: it is still open even when the id is on record.
+    if (this.busy(t)) return 'close_cli'
+    if (canContinue(t)) return undefined
+    return 'no_id'
   }
 
   /** The person asked to look now. Returns what was seen, also when it changes nothing. */
@@ -292,7 +321,7 @@ export class TaskService {
       return undefined
     })
     if (!found) return undefined
-    const seen = before.turns > 1 && found.status === 'failed' && NOT_SENT.has(found.code) ? unsentFollowUp(found) : found
+    const seen = before.turns > 1 && found.status === 'failed' && NOT_SENT.has(found.code) ? unsentFollowUp(before, found) : found
     const stored = await this.deps.store.mutate(() => {
       const cur = current()
       if (!cur) return undefined
@@ -438,7 +467,7 @@ export class TaskService {
         if (t.status !== 'starting') continue
         const unsent = this.deps.providers[t.provider].withdraw(t)
         const found: Observation =
-          unsent && t.turns > 1 ? unsentFollowUp({ code: 'restart_unsent' }) : { status: 'unknown', code: unsent ? 'restart_unsent' : 'restart_unconfirmed' }
+          unsent && t.turns > 1 ? unsentFollowUp(t, { code: 'restart_unsent' }) : { status: 'unknown', code: unsent ? 'restart_unsent' : 'restart_unconfirmed' }
         this.deps.store.put(transition(t, found.status, found, this.now()))
       }
     })
@@ -526,7 +555,7 @@ export class TaskService {
         err instanceof LaunchError ? err.reason : { code: 'launch_failed', detail: String((err as Error)?.message ?? err) }
       unsent = provider.withdraw(task) || (err instanceof LaunchError && err.nothingStarted)
       if (!unsent) ended = { status: 'unknown', code: 'launch_unclear', detail: reason.detail }
-      else ended = task.turns > 1 ? unsentFollowUp(reason) : { status: 'failed', ...reason }
+      else ended = task.turns > 1 ? unsentFollowUp(task, reason) : { status: 'failed', ...reason }
     }
     const save = async (): Promise<void> => {
       const next = await this.deps.store.mutate(() => {

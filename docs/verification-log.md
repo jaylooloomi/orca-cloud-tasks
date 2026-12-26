@@ -552,3 +552,57 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 
 - Windows、Orca 1.4.322、Node 24.13。新跨輪測試在舊實作無法執行背景查詢。初版曾在背景和前景同時查詢時鎖定，也把會話識別碼寫入任務資料庫。現已分離地址，背景遇忙延後。原 100 筆同時展開測試在新分頁只看見 30 筆，改驗四頁 30、30、30、10 筆完整可讀。
 - 4f250db 在隔離目錄以 orca plugin test 重跑面板、Agent 摘要與兩組整合測試，36 項通過。60f26c7 以 node --test scripts/mcp-server.test.mjs 測 13 項通過，包含私庫暫時拒讀、單次通知失敗、原對話未確認、跨輪及停用測試。這些測試使用模擬主機。正式安裝版的完整 SHA、三輪、三平台及雲端驗收結果另見 [1.1.0 發版紀錄](https://github.com/jaylooloomi/orca-cloud-tasks/releases/tag/v1.1.0)。
+
+### 2026-12-26　Antigravity 完成訊號探測（未送出任務）
+
+- Windows、Orca 1.4.322、agy 1.6.4。沒有送出任何任務，沒有使用額度。
+- agy 1.6.4 的程式含 OSC 7501 狀態回報（idle、working、done、blocked、error）。Orca 的程式狀態協定也列出同樣的狀態（`shared/program-status/protocol.js`）。agy 1.6.4 仍寫明 `--remote-agent does not support --print yet`。
+- 以合成序列 `ESC]7501;state=done` 測試：Orca 終端機的 `terminal read`（預設與 `--screen`）都看不到，讀取會去掉跳脫序列。`terminal show`、`terminal list` 沒有程式狀態欄位，`worktree ps` 只為結構化的 Agent 列出程式狀態。外掛只使用 `terminal.create`、`terminal.read`、`terminal.focus`。因此外掛讀不到 done 訊號，這是 Orca 的限制，不是 agy 的限制。
+- 外掛以 `AGY_CLI_OSC7501=off` 啟動 agy，因此 agy 不會送出這個序列。改為 on 會讓 Orca 的查詢回覆在輸入框留下殘字（見前文事實 I），所以不改。
+- 未測：`--remote-agent` 會話在一輪結束時是否送出 done。這需要實際送出一輪，且即使送出，外掛也讀不到。
+- 因此 Antigravity 仍不標示為 done。停下來且已讀到回答時，面板改顯示「已停下來。下方是最後看到的回答；終端機無法確認這一輪是否已完成」，狀態仍為狀態不明（`src/core/agy-answer.ts`、`src/panel.tsx`）。原對話的結果仍只在 done 時傳回，回答不會交給原對話。
+- 驗證：`src/core/agy-answer.test.ts` 5 項；`npm test` 671 項全過；`tsconfig.core.json` 與 `tsconfig.json` 型別檢查通過。`src/panel.test.tsx` 需要 `orca plugin test` 才能執行，本次未執行。面板的實機截圖尚未取得。
+
+### 2026-12-26　1.2.0 候選版的實機記錄（合成文字、空白信任資料夾）
+
+這一節是探索性的實機觀察，不是正式的 L2 紀錄：沒有逐項的提交編號、指令、證據檔與失敗原因，依 docs/VERIFICATION.md 的紀錄規則不算正式結果。已知條件：Windows、Orca 1.4.322、agy 1.6.4、codex-cli 0.179.0、Claude Code 的本機執行檔。命令形式只記概要（派工一次，之後以印出的編號續問），不含任何編號或本機路徑。來源是 1.2.0 審查時共享的實機筆記（findings 檔）。每項列出已觀察與未觀察的部分；CHANGELOG 與 README 中依賴這些觀察的說法，以本節的未驗證項為準。
+
+- Antigravity 續問（2 次送出，同一對話）：第一次新建對話，結束時印出對話編號；第二次以同一編號送出新的一輪，終端機歷史顯示兩輪，結束時印出的編號與第一次相同。已驗證：同一對話續接，且沒有另開第二個對話。未驗證：面板按鈕的實際點擊，以及雲端端的續問結果。
+- Antigravity Esc（1 次送出）：執行中的 `--remote-agent` 一輪收到 Esc，畫面顯示 `Interrupted · What should Antigravity CLI do instead?`，之後 20 秒沒有進展。已驗證：畫面文字。未驗證：遠端是否真的中止（沒有獨立確認）。外掛不讀取這個字。停止後外掛儲存的狀態是否改變，沒有實機觀察到（未記錄為已驗證）。
+- Antigravity 關閉終端機後的「無編號」提示：未測（沒有第二次送出）。
+- Codex 停止：未送出（額度已用完，依 Codex CLI 於 2026-12-26 的訊息，2026-12-31 06:48 UTC 重置；這是該訊息的內容，未獨立核對，才能再測）。依 `codex exec --help`、`codex --help`（codex-cli 0.179.0）：沒有停止指令，`exec --cloud` 沒有停止選項。結論是只能在 Codex 網頁停止。未實測。
+- Claude 停止：依 `claude --help` 與 `claude stop --help`，`stop` 的說明是「停止背景工作階段」（以 `--bg` 啟動），未提及 `--cloud` 工作階段。未以雲端編號測試。執行檔內有內部名稱，未作為命令使用。
+- Claude 續問：`--cloud=<既有編號>` 在本帳號回答不允許附加到既有工作階段（見前文事實，2026-12-24 的實測）。本次以合成編號再試兩次，伺服器在建立前拒絕；未以真實工作階段重測。
+- 本機資料夾啟動 Claude（共 4 次啟動，腳本沒有回答任何提示）：外掛的空資料夾與 Git 副本啟動後，畫面依序出現「Trust this folder?」與「Upload this repository to Anthropic?」。腳本沒有回答；第二次的信任提示依協調者說明由擁有者在終端機回答，之後出現上傳提示，依擁有者要求停止測試。四次都沒有建立雲端工作階段，GitHub 上也沒有新的分支或 PR。未驗證：安裝 Claude GitHub App 後是否仍會上傳（第三次安裝後仍出現上傳提示，原因不明）。
+- 含 GitHub 連結的任務（第四次啟動）：在外掛空資料夾，5 秒時出現「Trust this folder?」。未驗證：雲端讀取儲存庫，以及推送分支的乾跑。這兩項仍待實機測試。
+- Claude 帳號用量上限（2026-12-26 實機看見，同一批紀錄）：雲端工作階段碰到 5 小時上限，頁面多了一列 `[turn stopped or failed <時間> UTC]`，前一列 `[Claude <時間> UTC]` 是上限訊息與重設時間。已驗證：頁面文字的格式，讀取器依此判為失敗（claude_stopped），並保留該訊息作為原因、不當作答案。未驗證：面板與 `cloud_wait` 的實際畫面（只有單元測試），以及 1.1.1 的既有任務在下一次檢查時是否自動恢復（只依程式推定）。
+- 已安裝的 1.1.1（不是 1.2.0 提交），2026-12-26 06:08：該帳號已信任這個資料夾。外掛從自己的空資料夾派出一個 Claude 任務，文字含一個 GitHub 連結。沒有出現信任或上傳提示，雲端工作階段已建立，Claude 印出：「This folder is not a git repository, so the cloud session starts empty: nothing from this folder is copied into it.」工作階段在做任何工作前碰到 5 小時上限即停止。已觀察：上述提示文字，以及沒有上傳提示。未驗證：連結是否被雲端讀取（工作前即停止）、其他資料夾條件下的行為，以及 1.2.0 提交的同一流程。
+
+### 2026-12-26　1.2.0 候選版 68e0278 的實機測試（Claude 與 Antigravity）
+
+- 程式：提交 `68e0278`，Windows，Node 24.13.0。測試以一次性腳本（不在儲存庫中）直接匯入候選版的 TaskService 與各 provider，不是已安裝的 1.1.1。沒有載入候選版為開發外掛：`orca plugin dev load` 會覆蓋同鍵的已安裝外掛，因此未執行。
+- 送出次數：共 3 次，無重送。Claude 1 次（連結測試加 L2 挑戰），Antigravity 2 次（新任務，以及一次續問）。
+- 送出前的準備：兩支腳本先以假 CLI 乾跑。Antigravity 乾跑通過；Claude 乾跑的 L2 項目通過，連結行的項目失敗，是因為假 CLI 只回兩行，這是預期的。另以唯讀的終端機檢查確認：開在擁有者個人帳號的 profile 資料夾的終端機，實際使用該資料夾（只記錄「相符」，未記錄路徑）。
+- 帳號：Claude 使用個人帳號的 profile（未切換 Orca 的作用中帳號；作用中的 Claude 帳號仍是公司帳號）。Antigravity 使用作用中的帳號，未切換。
+- Claude 的啟動資料夾是該 profile 已信任的空目錄 `jobs/empty`，**不是側欄的資料夾**。
+  - 結果：狀態為 done，原因 claude_turn_ended。L2 通過：回覆含 Linux 與隨機值的前 12 位元。回覆共六行，第 1 行 1.1.1、第 3 行 READ ok，第 5 行 Linux。
+  - 推送：第 4 行是 dry-run 推送的失敗，git 代理回 HTTP 403，原因是該儲存庫不在工作階段的授權集中。**推送未通過。** 驅動程式的推送檢查寫得太寬（只要有 push 字樣即通過），因此誤判為通過；此處更正。
+  - 狀態過程中出現：「This folder is not a git repository, so the cloud session starts empty: nothing from this folder is copied into it.」與 1.1.1 的紀錄相同。狀態從未要求人工回答；未逐一目視終端機畫面。
+- Antigravity（新任務加續問，同一對話）：
+  - 第一輪：running → unknown（agy_stopped），回覆含 Linux 與正確值；從未出現 done。
+  - 關閉終端機（送出 /exit）後取得對話編號；續問經 TaskService.followUp 送出，對話編號相同，turns 為 2。
+  - 續問的回覆含新值與第一輪的值（要求重述第一輪的 12 個字元，通過）。
+  - 結論：4 項檢查全部通過。
+- 未涵蓋（誠實列出）：
+  - Esc 停止與停止按鈕：本輪沒有執行中的任務可停，且送出次數已用完，未實測。
+  - Codex：1.2.0 未實機測試。額度已用完，依 Codex CLI 於 2026-12-26 的訊息，2026-12-31 06:48 UTC 重置。
+  - 推送分支：未通過（見上）。
+  - L3 截圖：本輪未取得，同日稍後以範例資料補拍（見下一節）。候選版的面板需要載入為開發外掛，會覆蓋已安裝的外掛，因此未載入。可行的做法：獨立的 Orca 環境，或 1.2.0 正式更新後再截圖。
+  - 個人帳號的 5 小時用量上限：未確認。找不到唯讀的用量查詢方式（`orca account list` 只列出帳號），因此不確定該帳號目前的用量。
+
+### 2026-12-26　1.2.0 新狀態的畫面截圖（L3，範例資料）
+
+- 做法：匯出 `8a35ea7` 的副本，用 `orca plugin shot . --scenario` 由 Orca 1.4.322 畫出，沒有載入開發外掛，也沒有動到已安裝的外掛與任務。副本只改兩處：`panel.check.ts` 加上範例情境，`panel.tsx` 的 `expanded` 初始值設成範例任務，讓它一開始就展開。供應商 CLI 限制在空資料夾，沒有派工。
+- 看過的畫面，都在 `docs/images/1.2.0/`：Antigravity 已停止且有答案，並有續問按鈕（深、淺色）；執行中的停止按鈕（深、淺色）；Claude 額度用完的原因與重置時間（淺色，寬 300）。
+- 工具問題：視窗最小化時，擷取到的多半是前一個情境的畫面，有時是 Orca 的其他區域。因此逐張依畫面內容重新命名，不屬於外掛的圖已捨棄，一張裁掉底部。
+- 未涵蓋：這是範例資料的靜態畫面，不是真實任務，也沒有按下按鈕。額度用完的深色畫面被裁切，未收錄。寬 300 時服務名稱 Antigravity 會被截短。
