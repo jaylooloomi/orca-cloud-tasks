@@ -19,14 +19,9 @@ const examples = [
 function scene(tasks: PanelState['tasks'], theme: 'dark' | 'light' = 'dark', unreadable = 0) {
   const state: PanelState = {
     tasks, unreadable, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true },
-    environment: { state: 'none' }, autoCheck: true, suggest: false, settingsRead: true, node: true
+    environment: { state: 'none' }, autoCheck: true, settingsRead: true, node: true
   }
   return { theme, requests: { 'tasks.list': state } }
-}
-
-function suggestOn(theme: 'dark' | 'light' = 'dark') {
-  const { requests } = scene(examples, theme)
-  return { theme, requests: { 'tasks.list': { ...requests['tasks.list'], suggest: true } } }
 }
 
 function suggestion() {
@@ -45,8 +40,6 @@ export default defineCheck({
   tasks: scene(examples),
   tasksLight: scene(examples, 'light'),
   unreadable: scene([], 'dark', 1),
-  suggestOn: suggestOn(),
-  suggestOnLight: suggestOn('light'),
   // Unknown rows: what is known about each, and the one stopped with its answer (no longer counted as needing attention).
   unknown: scene([
     sample('10', '核對匯出檔案', { status: 'unknown', provider: 'antigravity', turns: 1, replyTurn: 1, lastReply: 'Sample answer',

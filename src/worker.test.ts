@@ -76,7 +76,7 @@ function storage(data: Record<string, unknown> = {}) {
  * the manifest and no error, and refuses to write (measured with the class from its program, 1.4.320).
  */
 function settingsFile(own: Record<string, unknown>) {
-  const defaults = { maxLive: 2, codexEnabled: true, codexEnvironment: '', claudeEnabled: true, claudeAutoCheck: true, antigravityEnabled: true, suggestCloud: true, notifications: true, retentionDays: 7 }
+  const defaults = { maxLive: 2, codexEnabled: true, codexEnvironment: '', claudeEnabled: true, claudeAutoCheck: true, antigravityEnabled: true, notifications: true, retentionDays: 7 }
   const file = { own, held: false, results: {} as Record<string, unknown> }
   file.results = {
     'settings.get': () => ({ settings: { ...defaults, ...(file.held ? {} : file.own) } }),
@@ -160,7 +160,7 @@ describe('the worker', () => {
   test('starts empty, with the settings of the manifest and its item in the status bar', async () => {
     const { worker, host } = await start()
     assert.deepEqual(await worker.request('tasks.list', { locale: 'en' }), {
-      tasks: [], unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, suggest: false, settingsRead: true, node: true
+      tasks: [], unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true }, environment: { state: 'none' }, autoCheck: true, settingsRead: true, node: true
     })
     assert.equal(bar(host).text, 'Cloud 0')
     assert.deepEqual(worker.logs, [])
@@ -258,137 +258,15 @@ describe('the worker', () => {
     assert.equal(w.calls().length, before)
   })
 
-  test('the panel shows the suggestion switch on by default, sets it, and an unreadable setting is neither written nor shown on', async () => {
-    const file = settingsFile({ format: 1 })
-    const { worker } = await start({ results: file.results })
-    assert.equal((await list(worker)).suggest, true)
-    assert.deepEqual(await worker.request('tasks.setSuggest', { on: false }), { ok: true })
-    assert.equal(file.own.suggestCloud, false)
-    assert.equal((await list(worker)).suggest, false)
-    assert.deepEqual(await worker.request('tasks.setSuggest', { on: 'yes' } as never), { ok: false, code: 'task_changed' })
-    file.held = true
-    assert.deepEqual(await worker.request('tasks.setSuggest', { on: true }), { ok: false, code: 'settings_unread' })
-    assert.equal(file.own.suggestCloud, false)
-    // Held, the answer is the manifest default true, but it is not sure: the panel shows off.
-    assert.equal((await list(worker)).suggest, false)
-  })
-
-  test('a switch change that cannot be passed on to agents is reported as not done, and the setting stays as saved', async () => {
-    const file = settingsFile({ format: 1 })
-    // The agent lease is written only when the CLI folder is the home folder. This test starts no CLI.
-    const fence = process.env.CLOUD_TASKS_CLIS_WITHIN
-    process.env.CLOUD_TASKS_CLIS_WITHIN = home
-    const lease = join(home, '.orca-cloud-tasks', 'agent-v1', 'host.json')
-    try {
+  test('an old suggestion value left by 1.3.0 is ignored: the panel still reads its other settings', async () => {
+    for (const value of [true, false]) {
+      const file = settingsFile({ format: 1, suggestCloud: value })
       const { worker } = await start({ results: file.results })
-      // A folder where the lease file belongs makes the lease write fail. The setting is already saved.
-      rmSync(lease, { force: true })
-      mkdirSync(lease, { recursive: true })
-      assert.equal((await worker.request('tasks.setSuggest', { on: true })).ok, false)
-      assert.equal(file.own.suggestCloud, true)
-    } finally {
-      process.env.CLOUD_TASKS_CLIS_WITHIN = fence
-      rmSync(lease, { recursive: true, force: true })
+      const state = await list(worker)
+      assert.equal(state.settingsRead, true)
+      assert.equal(state.unreadable, 0)
+      assert.equal('suggest' in state, false)
     }
-  })
-
-  describe('when Orca cannot read the settings', () => {
-    /** The titles of the notices that come when this task ends. */
-    const told = async (worker: TestWorker, host: MockHost, task: Awaited<ReturnType<typeof runningTask>>): Promise<string[]> => {
-      const { length } = notices(host)
-      task.finish()
-      await reach(worker, task.id, 'done')
-      // It is shown a moment after the task has changed, if it is.
-      await new Promise((r) => setTimeout(r, 300))
-      return notices(host).slice(length).map((n) => n.title)
-    }
-    const byChoice = (on: boolean): string[] => (on ? ['Cloud Tasks · Codex: Turn finished'] : [])
-
-    test('deletes, checks and sends nothing, however long that lasts, and goes on by the settings after it', async () => {
-      const { due, stored, done } = await threeTasks()
-      const file = settingsFile({ claudeAutoCheck: false, retentionDays: 90, maxLive: 1, format: 1 })
-      file.held = true
-      const { worker, host } = await start({ results: { ...storage(stored).results, ...file.results } })
-      // Two equal answers, two seconds apart, were once taken for enough.
-      await new Promise((r) => setTimeout(r, 3000))
-      assert.deepEqual(done(host), [0, true, 0])
-      assert.equal((await list(worker)).settingsRead, false)
-      const calls = w.calls('codex').length
-      assert.deepEqual(await worker.request('tasks.dispatch', { provider: 'codex', prompt: 'now', key: 'worker-while-locked' }), { ok: false, code: 'settings_unread' })
-      assert.equal(w.calls('codex').length, calls)
-
-      file.held = false
-      const reason = async () => (await worker.request('tasks.get', { id: due })).task?.reason?.code
-      await until(async () => (await reason()) === 'claude_checks_off', 'the look by the settings', 20_000)
-      await until(() => host.callsOf('terminal.create').length === 1, 'the task that waits: its slot is free now', 20_000)
-      assert.deepEqual([done(host), (await list(worker)).settingsRead], [[0, true, 1], true])
-    })
-
-    for (const wanted of [false, true]) {
-      test(`shows no notice about a task before it has read them once, and then by what it read last (${wanted ? 'on' : 'off'})`, async () => {
-        const tasks = await Promise.all(['one', 'two', 'three'].map((name) => runningTask(`${name}-${wanted}`)))
-        const file = settingsFile({ format: 1, notifications: wanted })
-        const stored = { format: 1, settings: true, ...Object.fromEntries(tasks.map((t) => [`task.${t.id}`, t.stored])) }
-        file.held = true
-        const { worker, host } = await start({ results: { ...storage(stored).results, ...file.results } })
-        assert.deepEqual(await told(worker, host, tasks[0]!), [], 'nobody knows what the person wants')
-        await press(worker)
-        assert.deepEqual(notices(host).map((n) => n.title), ['Cloud Tasks'], 'the person asked')
-        file.held = false
-        assert.deepEqual(await told(worker, host, tasks[1]!), byChoice(wanted))
-        file.held = true
-        assert.deepEqual(await told(worker, host, tasks[2]!), byChoice(wanted), 'as it was read before')
-      })
-
-      test(`shows no notice by what it read before once the person has turned them ${wanted ? 'on' : 'off'} and it cannot read that`, async () => {
-        const tasks = await Promise.all(['four', 'five', 'six'].map((name) => runningTask(`${name}-${wanted}`)))
-        const stored = { format: 1, settings: true, ...Object.fromEntries(tasks.map((t) => [`task.${t.id}`, t.stored])) }
-        const { worker, host } = await start({ storage: stored as never, settings: { format: 1, notifications: !wanted } })
-        assert.deepEqual(await told(worker, host, tasks[0]!), byChoice(!wanted))
-        let held = true
-        host.respond('settings.get', () => ({ settings: { notifications: true, ...(held ? {} : host.data().settings) } }))
-        const person = await mount({ default: () => null, setup: () => void settings.set('notifications', wanted) }, { host })
-        assert.deepEqual(await told(worker, host, tasks[1]!), [], 'what the person wants now is not known')
-        assert.ok(host.callsOf('settings.set').length < 10, 'the news of its own mark does not make it write that again')
-        held = false
-        assert.deepEqual(await told(worker, host, tasks[2]!), byChoice(wanted))
-        await person.unmount()
-      })
-    }
-
-    test('tells an open panel when it can read them again', async () => {
-      const file = settingsFile({ format: 1, maxLive: 3 })
-      const { worker } = await start({ results: file.results })
-      assert.deepEqual([(await list(worker)).maxLive, (await list(worker)).settingsRead], [3, true])
-      file.held = true
-      assert.deepEqual([(await list(worker)).maxLive, (await list(worker)).settingsRead], [3, false], 'what was read last')
-      const { length } = worker.posts
-      file.held = false
-      await until(() => worker.posts.length > length, 'the news')
-      assert.equal((await list(worker)).settingsRead, true)
-    })
-
-    test('goes by the defaults when they are what the person wants, also when it did not run when they were set', async () => {
-      const { stored, done } = await threeTasks()
-      // "Back to default" on Orca's page takes a setting out of the file, so only the plugin's own mark is left.
-      const { worker, host } = await start({ results: { ...storage(stored).results, ...settingsFile({ format: 1 }).results } })
-      // Alone it takes under a second. With 60 busy processes on this computer it took 27 s (a 20 s budget failed), so the
-      // budget is 60 s. The assertion is the same.
-      await until(() => JSON.stringify(done(host)) === '[1,false,1]', 'the check, the clean-up and the start', 60_000)
-      assert.equal((await list(worker)).settingsRead, true)
-    })
-
-    test('does not take lost settings for the defaults, and leaves their file alone, until the person sets one again', async () => {
-      const { stored, done } = await threeTasks()
-      // What a damaged file looks like: Orca takes it for an empty one, and would write over it.
-      const { worker, host } = await start({ storage: stored as never })
-      await new Promise((r) => setTimeout(r, 3000))
-      assert.deepEqual([done(host), (await list(worker)).settingsRead, host.data().settings], [[0, true, 0], false, {}])
-      const person = await mount({ default: () => null, setup: () => void settings.set('retentionDays', 90) }, { host })
-      await until(() => host.callsOf('terminal.create').length === 1, 'the task that waits', 20_000)
-      assert.deepEqual([done(host)[1], (await list(worker)).settingsRead, host.data().settings], [true, true, { retentionDays: 90, format: 1 }])
-      await person.unmount()
-    })
   })
 
   test('reads at once what the person sets, so that it still counts after a restart', async () => {

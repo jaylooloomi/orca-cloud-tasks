@@ -19,7 +19,6 @@ export const DEFAULTS: Values = {
   claudeEnabled: true,
   claudeAutoCheck: true,
   antigravityEnabled: true,
-  suggestCloud: true,
   notifications: true,
   retentionDays: 7
 }
@@ -104,7 +103,8 @@ export class Settings {
     const { news } = this
     let values = await this.file.get()
     if (!(MARK in values)) {
-      const wasRead = Object.entries(values).some(([key, value]) => value !== DEFAULTS[key])
+      // Only the keys this version knows count. A value left over from an older version does not make a file read.
+      const wasRead = Object.entries(values).some(([key, value]) => key in DEFAULTS && value !== DEFAULTS[key])
       if (!wasRead && !this.setSince && (await this.wereMarked())) throw new Error('Orca cannot read the settings of this plugin, or has lost them')
       // Refused while Orca cannot read the file. It would write over a damaged one, which it takes for empty.
       await this.file.set(MARK, 1)
