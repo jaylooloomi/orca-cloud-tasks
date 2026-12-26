@@ -39,6 +39,8 @@ const WHY: Record<UnknownKind, Both> = {
   stopped_no_answer: ['Stopped, no answer found', '已停止，沒有取得答案'],
   followup_unsent: ['Follow-up not sent', '續問未送出'],
   unchecked: ['Not checked automatically', '沒有自動檢查'],
+  still_working: ['Still working at the last check', '上次檢查時仍在執行'],
+  waiting_answer: ['Waiting for your answer', '正在等你回答'],
   other: STATUS.unknown
 }
 
@@ -53,6 +55,9 @@ const NEXT: Record<UnknownKind, Both | undefined> = {
   stopped_no_answer: ['Open its terminal to see what it did. The plugin cannot tell whether it finished.', '請開啟它的終端機，看它做了什麼。外掛無法判斷是否已完成。'],
   followup_unsent: ['Nothing was handed to the service. The turn before it is unchanged.', '沒有交給服務，前一輪的結果不受影響。'],
   unchecked: ['Automatic checks are off, so the plugin will not look again. Check the session yourself.', '自動檢查已關閉，外掛不會再查看。請自行到工作階段確認。'],
+  // The plugin does not check again by itself: press check again, or open the session.
+  still_working: ['The plugin does not check again by itself. Press Check now, or open the session.', '外掛不會自行再查。請按「立即檢查」，或打開這個工作階段。'],
+  waiting_answer: ['Answer it in the browser.', '請在瀏覽器裡回答。'],
   other: undefined
 }
 

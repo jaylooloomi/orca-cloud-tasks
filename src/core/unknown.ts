@@ -2,15 +2,16 @@
 // The table is exhaustive on purpose: a new reason code fails to compile until someone decides its kind.
 import type { ReasonCode } from './types'
 
-export const UNKNOWN_KINDS = ['closed', 'silent', 'error', 'unreadable', 'unsent', 'unchecked', 'restart', 'stopped_no_answer', 'followup_unsent', 'other'] as const
+export const UNKNOWN_KINDS = ['closed', 'silent', 'error', 'unreadable', 'unsent', 'unchecked', 'restart', 'stopped_no_answer', 'followup_unsent', 'still_working', 'waiting_answer', 'other'] as const
 export type UnknownKind = typeof UNKNOWN_KINDS[number]
 
 // `other` (no text of its own) is used only for codes that cannot be the last reason of an unknown task:
 // created, confirmed, slot_free, follow_up (transitions, status pending or starting); node_missing, launcher_silent,
 // launch_failed, cli_missing, cli_shim, cli_start_failed, folder_missing, unsafe_path (refused before sending: failed);
-// terminal_asks, claude_question, agy_question (needs_input); codex_running, claude_working, claude_created,
-// agy_working (running or starting); codex_done, claude_turn_ended (done); codex_refused, codex_turn_failed,
-// claude_not_started, claude_stopped (failed). Each of them was checked against the code that sets its status.
+// terminal_asks, agy_question (needs_input); codex_running, claude_created, agy_working (running or starting);
+// codex_done, claude_turn_ended (done); codex_refused, codex_turn_failed, claude_not_started, claude_stopped (failed).
+// claude_working and claude_question are not in this list: a manual check that leaves a Claude task unknown keeps
+// its code (providers/claude.ts, the check with no automatic check after it), so each has a kind of its own.
 const KIND: Record<ReasonCode, UnknownKind> = {
   created: 'other',
   confirmed: 'other',
@@ -46,8 +47,10 @@ const KIND: Record<ReasonCode, UnknownKind> = {
   codex_other_task: 'unreadable',
   claude_not_started: 'other',
   claude_created: 'other',
-  claude_working: 'other',
-  claude_question: 'other',
+  // Still running at the last check, and nobody checks again by itself.
+  claude_working: 'still_working',
+  // Its question is open. It is not archived: see unknownOf in core/history.ts.
+  claude_question: 'waiting_answer',
   claude_turn_ended: 'other',
   claude_stopped: 'other',
   claude_turn_error: 'error',

@@ -6,11 +6,13 @@ import { delimiter, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { asAtStart, memoryKv, record, type MemoryKv } from '../core/fakes'
+import { PAGE, stamp, unknownOf, history } from '../core/history'
 import { scrub } from '../core/private'
 import { ENDED, STARTS } from '../core/screen'
 import type { Provider } from '../core/provider'
 import { TaskService, type Options } from '../core/service'
 import { StorageError, TaskStore } from '../core/store'
+import { rowOf } from '../core/view'
 import { plain, PROVIDERS, type ProviderId, type TaskRecord, type TaskStatus } from '../core/types'
 import { AntigravityProvider } from './antigravity'
 import { ClaudeProvider } from './claude'
@@ -860,6 +862,36 @@ describe('claude', () => {
     assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'claude_working'])
     await s.service.check(id)
     assert.equal(s.task(id).status, 'done')
+  })
+
+  it('says that a manual check found the Claude task still working, and that it can be archived', async () => {
+    const s = await setup({ check: scripted(WORKING).check, autoCheck: false })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'unknown')
+    await s.service.check(id)
+    const row = rowOf(s.task(id))
+    assert.deepEqual([row.status, last(s.task(id)).code, row.unknownKind], ['unknown', 'claude_working', 'still_working'])
+    assert.equal(unknownOf(row), true)
+  })
+
+  it('does not archive a Claude task that a manual check found waiting for the answer, and brings it back from the archive', async () => {
+    const s = await setup({ check: scripted(ASKING).check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await goOn(s, id, 1)
+    s.auto.on = false
+    await s.service.tick()
+    const before = rowOf(s.task(id))
+    assert.deepEqual([before.status, before.unknownKind], ['unknown', 'unchecked'])
+    const marks = [stamp(before)]
+    assert.equal(history([{ task: before }], marks, true, 'all', null, PAGE).visible.length, 1, 'archived while nobody checks it')
+    await s.service.check(id)
+    const after = rowOf(s.task(id))
+    assert.deepEqual([after.status, last(s.task(id)).code, after.unknownKind], ['unknown', 'claude_question', 'waiting_answer'])
+    assert.equal(stamp(after), stamp(before), 'the stamp does not change with the code')
+    assert.equal(unknownOf(after), false)
+    const view = history([{ task: after }], marks, false, 'all', null, PAGE)
+    assert.deepEqual([view.visible.length, view.archivedCount], [1, 0])
   })
 
   it('does not stay running when the automatic checks are turned off later', async () => {

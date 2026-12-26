@@ -13,9 +13,10 @@ export function group(row: TaskRow): 'attention' | 'active' | 'ended' {
   return 'attention'
 }
 
-/** Unknown, and nothing is pending, running or waiting for an answer. Only these may be archived as unknown. */
+/** Unknown, and nothing is pending, running or waiting for an answer. Only these may be archived as unknown.
+ * A Claude task whose question is open is waiting for the person, so it is never one of these. */
 export function unknownOf(row: TaskRow): boolean {
-  return row.status === 'unknown' && !row.pendingDelivery && group(row) === 'attention'
+  return row.status === 'unknown' && !row.pendingDelivery && row.unknownKind !== 'waiting_answer' && group(row) === 'attention'
 }
 
 /** A stopped Antigravity whose answer is already in the chat: it needs nothing from the person. */

@@ -46,7 +46,12 @@ it('says what is known for the codes that can end an unknown task, and leaves th
   // Never the last reason of an unknown task: transitional, running, waiting, done, failed or refused at launch.
   for (const code of ['created', 'confirmed', 'slot_free', 'follow_up', 'node_missing', 'launcher_silent', 'launch_failed',
     'cli_missing', 'cli_shim', 'cli_start_failed', 'folder_missing', 'unsafe_path', 'terminal_asks', 'codex_running',
-    'codex_done', 'codex_refused', 'codex_turn_failed', 'claude_not_started', 'claude_created', 'claude_working',
-    'claude_question', 'claude_turn_ended', 'claude_stopped', 'agy_working', 'agy_question'] as const)
+    'codex_done', 'codex_refused', 'codex_turn_failed', 'claude_not_started', 'claude_created',
+    'claude_turn_ended', 'claude_stopped', 'agy_working', 'agy_question'] as const)
     assert.equal(unknownKind(code), 'other', code)
+})
+
+it('says that a Claude task is still working, or waits for the answer, when a manual check leaves it unknown', () => {
+  assert.equal(unknownKind('claude_working'), 'still_working')
+  assert.equal(unknownKind('claude_question'), 'waiting_answer')
 })

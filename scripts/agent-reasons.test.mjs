@@ -127,3 +127,16 @@ test('a refresh that lands after a busy lock shows the reason, and then nothing 
   assert.equal(feed.pulses, 1)
   feed.stop()
 })
+
+test('a Claude row that a manual check left unknown says that it is still working, or waits for the answer', t => {
+  const { dir, root } = home(t)
+  const now = Date.now()
+  row(root, 1, now, { provider: 'claude' })
+  reason(root, 1, { version: 2, turns: 2, updatedAt: now, reason: 'claude_working' })
+  row(root, 2, now, { provider: 'claude' })
+  reason(root, 2, { version: 2, turns: 2, updatedAt: now, reason: 'claude_question' })
+  const shown = Object.fromEntries(new AgentFeed(dir).rows(now).map(r => [r.id.slice(-1), r]))
+  assert.equal(shown['1'].unknownKind, 'still_working')
+  assert.equal(shown['2'].unknownKind, 'waiting_answer')
+  assert.equal(JSON.stringify(shown).includes('claude_question'), false)
+})
