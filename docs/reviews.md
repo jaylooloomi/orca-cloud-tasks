@@ -265,6 +265,15 @@
 
 修正合併於 `0c1b602`。
 
-## 1.3.1 獨立審查第二輪（對象 `0c1b602`）
+## 1.3.1 獨立審查第二輪（對象 `0c1b602`，1 中 2 低、1 項文字）
 
-結果：**待審查中**（審查進行中，結果出來後在此補上發現與修正）。
+| 編號 | 程度 | 問題 | 修正 | 測試（名稱照原文）或說明 |
+|---|---|---|---|---|
+| N1 | 中 | 手動檢查後 Claude 任務仍是「狀態不明」：保留「仍在執行」或「等待回答」的原因，前者顯示裸的「狀態不明」，後者可被封存 | `7007f2a`，狀態邏輯不變，只改顯示與封存 | 「says that a manual check found the Claude task still working, and that it can be archived」；「does not archive a Claude task that a manual check found waiting for the answer, and brings it back from the archive」；「a Claude row that a manual check left unknown says that it is still working, or waits for the answer」；「never archives a task that waits for an answer, and brings an archived one back when a check finds it waiting」 |
+| N2 | 低 | 每次 `pump` 在命令鎖下讀取全部列檔，3000 筆約 652 毫秒；前景指令等鎖最多 10 秒 | 不修，已知限制 | 無程式變更。列不會被修剪，數量增加時耗時會增加 |
+| N3 | 低 | 每列原因最多請求三次、相隔至少一分鐘；忙碌鎖持續超過約兩分鐘時，直到列變更或外掛重新載入前，仍顯示裸的「狀態不明」 | 不修，已知限制 | TASK-HISTORY 寫明「每列最多要求三次」，與程式相符 |
+| N5 | nit | `docs/SUGGEST-CLOUD.md` 標題仍寫 1.3.0；CHANGELOG 未列 `stopped_no_answer`、`followup_unsent` | 同一份文件提交 | 標題改為 1.3.0 測試、1.3.1 起預設開啟；CHANGELOG 已列全部原因 |
+
+- 第二輪另列的 N4（第一輪的 L3，只改文字）不變。
+- 未設定過開關的舊使用者，更新後預設為開啟：這是擁有者的決定（見 CHANGELOG），不是缺陷。
+- N1 還剩一個情況沒有改：自動檢查次數用完或關閉後，原本等待回答的 Claude 任務會顯示為「沒有自動檢查」或「無法讀取結果」，仍可封存。這來自狀態邏輯（`src/providers/claude.ts` 的 `notLookedAtAgain`），依指示未改，待擁有者決定。
