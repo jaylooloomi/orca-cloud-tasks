@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.2.0-informational" alt="version 1.2.0"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.0-informational" alt="version 1.3.0"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
   <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
@@ -160,6 +160,12 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 
 **為什麼我的 Bot 沒看到工具？** Orca 依客戶端與工作區分發工具。Bot 還需要主機 MCP 存取權。有些客戶端不會傳入會話資訊。外掛無法核對範圍時會拒絕請求。保留原有限制即可，仍可手動使用側欄。外掛不會改動 Agent 設定。有本機命令執行權限的 Bot 也能用下方已驗明的命令。
 
+### 主動推薦雲端（選用）
+
+預設關閉，只有你能開啟，開關在側欄的「主動推薦」（外掛設定中也有）。開啟後，Agent 可以針對同一件工作最多問你一次，是否改用雲端 Agent：適合的情況是大量運算或模擬、研究或比較公開資訊，或可平行進行、只靠文字就能完成的獨立分析。遇到快速任務、需要本機檔案或登入、私人資料或密碼，或你說過不要用雲端時，不會提議。提議本身不送出、不產生草稿，也不耗用額度。只有你明確回答「好」，才會透過一般派工路徑送出一筆任務。回答「不要」或沒有回答，就在本機完成，也不會再問。
+
+**限制。** 外掛只提供規則與開關狀態。Agent 是否提議、是否判斷工作適合，由 Agent 自己決定，可能出錯。`cloud_capabilities` 每次呼叫都會讀取開關；設定遺失或無法讀取時視為關閉，回覆中也不會有提議文字。MCP 說明中有一句簡短的話會載入每個對話。細節與計畫中的實機檢查見 [docs/SUGGEST-CLOUD.md](docs/SUGGEST-CLOUD.md)。
+
 [工具參數定義](scripts/mcp-server.mjs) · [外掛清單檔](orca-plugin.json) · [本機 Agent 選用技能](skills/orca-cloud-tasks/SKILL.md) · [客戶端相容性](docs/AGENT-DISCOVERY.md)
 
 選用技能需另行安裝，仍須通過相同的授權檢查。
@@ -235,6 +241,7 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 - 「已回覆」只表示本輪有可讀答案。Codex 依完成事件，Claude 依工作階段紀錄判斷本輪結束。請自行驗證答案，Claude 的錯誤可能像一般回覆。Antigravity 可直接在雲端執行命令，停止也可能是取消、提問或錯誤，只能列為「狀態不明」。請核對原終端機。
 - 需要信任或登入時，請本人核對原終端機、路徑與帳號再決定。若意外要求上傳專案，停止並拒絕。Claude 螢幕閱讀模式可能漏判上傳選單，約 90 秒後變為狀態不明。舊流程回答後可能仍顯示先前問題達 90 秒。請勿因此重送。Antigravity 啟動時只為這次工作階段信任專用空目錄。停止的範圍見下方「停止任務」。
 - **停止任務。** 只在排隊中、尚未送出的任務，可以收回，不會送出任何內容。執行中的 Antigravity 任務按「停止」後會先確認，然後只在該任務自己的終端機、且終端機以輸入列顯示任務文字、沒有等待中的提問時按一次 Esc，送出前會再讀取一次畫面。等待中的提問不會按 Esc，因為 Esc 會跳過它：面板會請你在終端機回答或停止。按下 Esc 後面板只顯示「已要求停止」，外掛下次看到 Antigravity 已停止時，狀態才會改變。停止後的 Antigravity 任務會顯示「已停止，有回答可看」與最後的回答，此標籤不表示這一輪已完成。Antigravity 停止後遠端的狀態沒有確認。停止只適用於側欄任務。Claude：面板會顯示工作階段網址，只有擁有者能在該網頁停止，續問也在該網頁進行。Codex 在 codex-cli 0.179.0 沒有停止指令，請到 Codex 網頁停止。關閉 Claude 的終端機不會影響雲端，因為它的命令列工具已經結束。關閉 Antigravity 的終端機未經測試。
+- 主動推薦雲端（預設關閉）可能讓 Agent 在派工前先問你。未經你明確回答「好」不會送出；回答「好」則照常送出一筆、耗用額度。
 - 只支援本機。Windows 終端機啟動依賴 PowerShell。外掛環境可能不含代理伺服器設定。Claude 內部紀錄工具或 CLI 版本變動都可能使狀態失準。
 
 <details>
@@ -256,6 +263,8 @@ Agent 的 `agent-v1/private.json` 與 `agent-v1/jobs` 另存原文、結果、�
 3. 等程序全部結束，先檢查連結與其他資料，再只清除家目錄 `.orca-cloud-tasks` 中的外掛資料。Orca 不知道這個資料夾，所以解除安裝後它仍會留著。
 
 ## 測試情況
+
+**1.3.0 版**（目前只有離線測試）：開關、設定檔快照、`cloud_capabilities` 回覆與側欄開關的單元及整合測試。真實對話中 Agent 的行為尚未測試，本版也沒有送出任何雲端任務。
 
 **1.1.0 版**，在 Windows 的 Orca 1.4.322 實測：
 

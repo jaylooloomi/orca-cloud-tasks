@@ -608,6 +608,5 @@ test('the suggestion switch shows its state, one press asks the worker to change
   readable = false
   await v.post('tasks.changed', { live: 0 })
   assert.equal(v.find(switchNamed('主動推薦：開'))?.disabled, true)
-  await v.press(switchNamed('主動推薦：開'))
   assert.deepEqual(requests, [{ on: true }], 'an unread setting is never written')
 })

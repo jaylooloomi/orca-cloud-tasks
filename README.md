@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.2.0-informational" alt="version 1.2.0"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.0-informational" alt="version 1.3.0"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
   <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
@@ -164,6 +164,12 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 
 The optional skill requires separate installation and uses the same authorization checks.
 
+### Suggest cloud (optional)
+
+Off by default. Only you turn it on, with the **Suggest cloud** switch in the panel (also in the plugin's settings). When it is on, an agent may ask once per piece of work whether to use a cloud agent, for heavy computation or simulation, research or comparison of public information, or independent analyses that can run in parallel and make sense as text alone. It never suggests for quick tasks, work that needs local files or a sign-in, private data or secrets, or when you said not to use cloud. A suggestion sends nothing, drafts nothing and uses no quota. Only your explicit yes sends one task, through the normal dispatch path. A no, or no answer, means local work and no second question.
+
+**Limits.** The plugin provides only the rule and the switch state. Whether an agent asks, and whether it judges the work suitable, is the agent's decision, and it can be wrong. `cloud_capabilities` reads the switch at each call; a missing or unreadable setting counts as off, and then the answer has no suggestion text. One short sentence about this is loaded into every chat's MCP instructions. Details and the planned real-chat checks are in [docs/SUGGEST-CLOUD.md](docs/SUGGEST-CLOUD.md).
+
 <details>
 <summary>Draft command and local storage</summary>
 
@@ -235,6 +241,7 @@ Changing a service switch returns its queued sidebar tasks to drafts, even when 
 - **Replied** requires a readable reply for this turn. Codex uses a completion event and Claude a session turn boundary. Verify replies yourself. Claude errors can resemble replies. Antigravity can run commands in the cloud without asking. A stop may mean cancellation, a question or an error. Its status becomes **Unknown**. Inspect the original terminal.
 - Handle trust and sign-in yourself after checking the terminal, folder and account. Stop and decline unexpected uploads. Claude screen reader mode can hide upload prompts from detection, leading to Unknown after 90 seconds. Legacy prompts can linger for 90 seconds after an answer. Do not resend. Antigravity receives session-only trust for the empty folder. See **Stopping** below for what can and cannot be stopped.
 - **Stopping.** A task that is only queued is withdrawn, and nothing is sent. For a running Antigravity task, **Stop** asks first, then presses Esc once in that task's own terminal, only when the terminal shows the task text as its input line and no question is waiting, checked again just before the key. A waiting question gets no Esc, because Esc would skip it: the panel says to answer or stop it in its terminal. After the key, the panel says only that a stop was requested. The status changes when the plugin next sees that Antigravity has stopped. A stopped Antigravity task shows **Stopped, answer available** with its last answer. That label does not say the turn finished. The remote side of an Antigravity stop is not confirmed. Stop applies to sidebar tasks only. Claude: the panel shows the session address, and the owner stops it on that page; follow-up is also continued on that page. Codex cannot be stopped from here (codex-cli 0.179.0 has no stop command), so stop it on the Codex page. Closing a Claude terminal changes nothing, because its CLI has already exited. Closing an Antigravity terminal was not tested.
+- Suggest cloud (off by default) can prompt an agent to ask before a cloud task. Nothing is sent without your yes, and a yes sends one task that uses quota as usual.
 - Local only. Windows terminal launches depend on PowerShell. Proxy settings may be absent. CLI changes or loss of Claude's internal session reader can break status checks.
 
 <details>
@@ -256,6 +263,8 @@ Agent text, replies, pending deliveries, private MCP request keys and run data l
 3. Check for unrelated data and links first. After all processes exit, remove only plugin data from the folder `.orca-cloud-tasks` in your home folder. Orca does not know it, so uninstalling leaves it there.
 
 ## What has been tested
+
+**Version 1.3.0** (offline only so far): unit and integration tests for the switch, the lease, the capabilities answer and the panel toggle. Agent behaviour with real chats is not tested yet, and no cloud task was sent for this version.
 
 **Version 1.1.0**, on Windows with Orca 1.4.322:
 

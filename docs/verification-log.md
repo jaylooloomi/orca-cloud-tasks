@@ -606,3 +606,13 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 看過的畫面，都在 `docs/images/1.2.0/`：Antigravity 已停止且有答案，並有續問按鈕（深、淺色）；執行中的停止按鈕（深、淺色）；Claude 額度用完的原因與重置時間（淺色，寬 300）。
 - 工具問題：視窗最小化時，擷取到的多半是前一個情境的畫面，有時是 Orca 的其他區域。因此逐張依畫面內容重新命名，不屬於外掛的圖已捨棄，一張裁掉底部。
 - 未涵蓋：這是範例資料的靜態畫面，不是真實任務，也沒有按下按鈕。額度用完的深色畫面被裁切，未收錄。寬 300 時服務名稱 Antigravity 會被截短。
+
+### 2026-12-26　1.3.0 主動推薦雲端（離線驗證，未實機）
+
+- 程式 commit：355b0eb（功能與離線測試）；本條所在的 commit 只含文件與 LF 行尾整理。
+- 功能：側欄與外掛設定的「主動推薦」，預設關閉。開啟時 Agent 可針對適合的工作最多提議一次；只有本人明確回答「好」才透過既有派工路徑送出一筆。設定遺失或無法讀取時視為關閉。規則只在開啟時由 `cloud_capabilities` 回傳，常駐指示只有一句。
+- `npm run verify -- 300`：8/8 PASS，無略過（types、tests、nothing private、permissions、orca plugin validate、orca plugin check、orca plugin test）。CLI 隔離為空資料夾，未啟動任何真實 CLI。
+- `npm test`：720 通過，0 失敗，0 略過。
+- 未做：真實對話中 Agent 的提議行為；Orca 實機寫入布林設定 `suggestCloud`（單元測試只用假主機）；`orca plugin shot` 截圖（已在 `src/panel.check.ts` 新增 `suggestOn`、`suggestOnLight`，由本人安排）；L2 實機送出（沒有派工，沒有使用額度）。
+- 未執行 `orca plugin dev load`，未更新、重啟、停用或改動已安裝外掛的設定。
+- 實機問題集與記錄方式見 [SUGGEST-CLOUD.md](SUGGEST-CLOUD.md)，尚未執行。

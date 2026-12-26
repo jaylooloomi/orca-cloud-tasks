@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 (unreleased)
+
+- Add the **Suggest cloud** switch, off by default, to the panel and the plugin's settings. When it is on, an agent may ask once per piece of work whether to use a cloud agent for suitable work. Only an explicit yes sends one task, through the existing dispatch path and its checks; a suggestion never sends, drafts or uses quota. Off, or unreadable settings, leave agents as in 1.2.0.
+- The plugin provides only the rule and the switch state (`cloud_capabilities` reads the switch at each call). Whether an agent asks is the agent's judgement, and the docs say so. The planned real-chat checks are in [docs/SUGGEST-CLOUD.md](docs/SUGGEST-CLOUD.md).
+- Offline tests only so far. No real chat has been run with this version, and no cloud task was sent.
+
 ## 1.2.0 (2026-12-26)
 
 - Follow up on a stopped Antigravity task. The new turn goes to the same conversation. The button appears only after the Antigravity terminal is closed and Antigravity printed its conversation id there. While the terminal is open, the card says to close it first and nothing is sent. A conversation that ends with another id is refused (covered by unit tests only, not by the live test). One synthetic live test: the second turn appeared in the same conversation, and the id printed at its end matched the first.
