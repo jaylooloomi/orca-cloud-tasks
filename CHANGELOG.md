@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.5 (2026-12-27)
+
+- **Fix lost answers from Antigravity chats.** On Windows, when an Antigravity chat sent a Codex task by running a command, the task was cut off the moment that command ended, and it came back as unknown (`codex_ended_early`) with no answer. Antigravity runs each command in a Windows job object that ends every process in it when the command ends, detached ones too (measured). The local launcher for a Codex task sent by an agent is now started by the running plugin, which is not in that job. This covers the command route and the MCP tools.
+- **If the plugin does not start it, nothing is sent.** The command waits up to 8 seconds. Then it takes the text back and reports the task as not sent (`sent: false`).
+- **A run that is cut off says so.** If the launcher vanishes without recording how Codex ended, and no cloud task was named, the task says that the local run was cut off and that the cloud may or may not have received it (`codex_cut_off`). It is never sent again automatically.
+- **What the CLI now gets.** For these tasks the Codex CLI has Orca's environment, with `PATH`, the home folder variables, `VOLTA_HOME`, and the proxy and certificate variables taken from the chat's command. Other variables set only in that chat are no longer passed on. A Codex chat whose sandbox limits its commands does not limit the CLI through this route.
+- Sidebar tasks, Claude tasks and Antigravity cloud tasks start as before.
+- A task that was already lost stays as it is. Look at Codex before you send it again.
+- Tested with stand-ins that cannot send: no real cloud task, and not the installed release inside Orca. macOS was not tested.
+
 ## 1.3.4 (2026-12-27)
 
 - **A task with no instruction is sent as written.** 「這個請雲端處理：…」 followed by a fact or a problem is a complete request: it is sent once, without asking what to do with it. Words that only ask for cloud (「送到雲端。」) are not a task: nothing is sent and the agent asks what to send. Such a bare request can only point to your own earlier words, never to a pasted, forwarded or quoted message or to tool output. A text you give together with your own request is still sent as written, wherever it came from.

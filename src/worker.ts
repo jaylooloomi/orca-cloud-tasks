@@ -1,6 +1,7 @@
 // The plugin's worker: connects the TaskService to Orca and answers the panel. The rules are in
 // src/core; this file only adapts Orca's API to them.
 import { AgentFeed } from './agent-feed'
+import { serveStarts } from './agent-starts'
 import { AgentDraftSlot } from './agent-draft'
 import { publishResults } from './agent-result'
 import { isLive } from './core/state'
@@ -290,6 +291,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (feed) background('lease', syncFeed())
     background('settings', loaded().then(() => settings.read()).then(changed))
   })
+  const stopStarts = feed && serveStarts(join(homedir(), '.orca-cloud-tasks', 'agent-v1'))
   const pulse = feed && setInterval(() => background('lease', syncFeed()), 10_000)
   const ticker = setInterval(look, TICK_MS)
   const cleaner = setInterval(clean, CLEAN_UP_MS)
@@ -297,6 +299,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     stopped = true
     if (pulse) clearInterval(pulse)
     feed?.stop()
+    stopStarts?.()
     clearInterval(ticker)
     clearInterval(cleaner)
     claudeChecks.stop()

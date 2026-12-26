@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 const { execute, pump } = await import('./agent-command.mjs')
 const { AgentFeed } = await import('../src/agent-feed.ts')
 const { world, nodeOnly, WINDOWS } = await import('../src/providers/fixtures/kit.ts')
+const { serveStarts } = await import('../src/agent-starts.ts')
 
 const session = '01234567-89ab-4cde-1234-123456789012'
 const enabled = { codex: true, claude: true, antigravity: true }
@@ -50,6 +51,8 @@ async function scenario(t, clis) {
   const orcaPath = [w.bin, nodeOnly(), ...(WINDOWS ? [join(process.env.SystemRoot, 'System32')] : ['/usr/bin', '/bin'])]
   process.env.PATH = orcaPath.join(delimiter)
   new AgentFeed(home).publish({ enabled, maxLive: 4, autoCheck: true })
+  // As the running plugin does.
+  t.after(serveStarts(root))
   // The chat's shell: the broken PATH, and nothing else that matters here.
   process.env.PATH = BROKEN_PATH
   const options = { home, session, run: orca }

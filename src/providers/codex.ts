@@ -35,6 +35,11 @@ export interface CodexOptions {
   /** Starts Node. Looked up on PATH. */
   node?: string
   env?: NodeJS.ProcessEnv
+  /**
+   * The agent command's way to start: the running plugin starts the launcher, because a chat can end every process
+   * of its command (see agent-starts.ts). Resolves to false when no launcher has shown itself.
+   */
+  start?: (dir: string, env: NodeJS.ProcessEnv) => Promise<boolean>
   now?: () => number
 }
 
@@ -58,13 +63,15 @@ export class CodexProvider implements Provider {
     // No terminal here, but the "node" of a version manager can hand this path to cmd.exe without quotes.
     refuseUnsafe(dir)
     const script = runs.create(dir, { cli: 'codex', args, prompt: 'stdin', cwd: runs.ensureNeutral(), textOnly: task.panel }, prompt)
-    // The Agent command knows its Node executable. Detach the launcher in the first spawn:
-    // on Windows the command can exit and take a non-detached helper with it before it runs.
-    // The desktop worker still needs the helper to resolve Node through version managers.
-    const direct = this.options.node === process.execPath
-    const child = spawn(this.options.node ?? 'node', [script, direct ? 'alone' : 'detach'], {
-      cwd: dir, env, stdio: 'ignore', windowsHide: true, detached: direct
-    })
+    if (this.options.start) {
+      // Taking the text back proves that nothing was sent. It fails when a launcher has the text after all.
+      if (!(await this.options.start(dir, env)) && runs.withdraw(task)) {
+        throw new LaunchError({ code: 'launch_failed', detail: 'the running Cloud Tasks plugin did not start it' }, true)
+      }
+      return {}
+    }
+    // Through a helper, which resolves Node through version managers.
+    const child = spawn(this.options.node ?? 'node', [script, 'detach'], { cwd: dir, env, stdio: 'ignore', windowsHide: true })
     await new Promise<void>((resolve, reject) => {
       child.once('spawn', resolve)
       child.once('error', (err: NodeJS.ErrnoException) =>

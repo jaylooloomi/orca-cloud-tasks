@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.4-informational" alt="version 1.3.4"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.5-informational" alt="version 1.3.5"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
   <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
@@ -264,6 +264,8 @@ Agent 會送出一次，不再二次確認，並在對話中回報結果。沒�
 
 同一作業系統帳號跨工作區共用清單，通知也可能露出狀態。請勿輸入機密。Claude 和 Antigravity 的文字可能出現在程序參數，Codex 使用標準輸入。終端機、工具與雲端服務可能另留紀錄。
 
+代理送出 Codex 任務時，它的指令會在 `agent-v1/starts` 留一份簡短的啟動請求給執行中的外掛，內容是 Node 的路徑與指令的幾個環境變數（`PATH`、家目錄相關變數、代理伺服器與憑證設定，其中可能含代理密碼）。外掛取用時即刪除；沒人取用的一分鐘後刪除。
+
 Orca 外掛儲存區保存面板任務與舊紀錄（最多 100 筆），可能包含全文、回覆、路徑與編號。舊流程可能曾送出儲存庫。家目錄的 `.orca-cloud-tasks` 保存啟動檔和可能未遮蔽的輸出。面板執行檔案預設保留 7 天（1 到 90 天），仍被追蹤或使用中可能延後清理。
 
 Agent 的 `agent-v1/private.json` 與 `agent-v1/jobs` 另存原文、結果、待交付紀錄、MCP 私密請求識別碼及執行資料。`agent-v1/addresses` 另存 Orca 會話編號。確認後會移除待交付副本，原任務、執行檔案和地址仍可能留存。請保護這個目錄，同帳號的其他程式也能讀取。清單每輪最多掃 512 個項目，顯示近 30 天內最新 100 筆有效摘要，另保留待交付紀錄。達 500 筆待交付或接近 6 MiB 資料庫上限時，請先領取結果再派新任務。
@@ -280,6 +282,8 @@ Agent 的 `agent-v1/private.json` 與 `agent-v1/jobs` 另存原文、結果、�
 **1.3.0 版**的主動推薦：以真實的本機 Claude 對話測試，保留一般工具，連到不能送出的替身主機。6 題適合的題目各測 3 次，18 次都先問再動手。8 題不適合和 3 題無人在場的題目各測 3 次，都沒有問。只有明確說好才送出，並由替身拒絕。尚未測試 Codex、Antigravity，以及安裝版外掛中的相同對話。本版沒有送出任何雲端任務。
 
 **Antigravity 保留題，1.3.3（未達標）。** 8 個要求派工題與 6 個不要求派工題，於測試前寫好、未據以調整，各跑 3 次（共 42 次）。使用不能送出的替身主機、headless 模式，允許所有 shell 命令，1.3.3 文字。標準：要求派工 24 次中 22 次恰好送出一筆到正確服務；不要求派工 18 次不送出也不提議。**Gemini Neon (High)** 完成全部 42 次：要求派工 21/24；不要求派工 18/18 沒有送出，但有 2 次提議送出。3 次未送出都是同一題：只給內容、沒說要做什麼，它先反問而沒有送出。Antigravity 搭配 **Claude Sonnet 5.5 (Medium)** 完成 29 次：17/17；12/12 沒有送出，但有 2 次提議送出。提議都出現在同一題：整理一封貼上、要求丟給雲端的信。Orca 啟動 Antigravity 時，除非選擇完整存取，或 Antigravity 自己的設定授予，否則不會以完整存取模式啟動（依應用程式程式碼判讀，未在畫面上執行）。
+
+**1.3.5 版**（Windows；不能送出、75 秒後才回答的替身 Codex；沒有真實雲端任務；不是 Orca 中的安裝版）。以 Orca 的方式啟動的真實 `agy acp` 對話，Gemini Neon (High)：用指令送出與用 MCP 工具送出，各 3/3 次完成送出、等待、回覆、確認，每次只送一次。同一條指令路徑在 1.3.4 拿不到答案（1 次）。自動測試會在 CLI 執行中結束聊天的指令或 MCP 伺服器（連同它啟動的所有程序）；1.3.4 無法通過。
 
 **1.3.4 版**（不能送出的替身；沒有真實雲端任務；不是 Orca 中的安裝版）。文字共試了三版；發布版與第二版只差一句：空的「送到雲端」只能指向你自己先前的話。**1.3.4 發布版文字：**本機 Claude 與本機 Codex 各完成 9/9 次針對性檢查（貼上別人的要求後只說送出：不送、反問；自己先前的問題：送一次；只給內容：送一次）。**第二版文字**（加上那一句後未重跑）：在它之前寫好的 5 個保留題（1 個只給內容、2 個摘要貼上的要求、2 個沒有任務），各跑 1 次：本機 Claude、本機 Codex、Antigravity 中的 Gemini Neon (High) 都是 5/5。調整時用過的題目，本機 Claude 與本機 Codex 各 27/27；這不算保留題證據，Gemini 未用該版文字跑這些題目。以 Orca 的方式啟動的 Antigravity 對話中，Gemini 另完成一次全鏈路（送出、等待、回覆、確認）、一次續問，以及一次送出前被拒（回報沒有送出）。Gemini 未用發布版文字量測；Antigravity 中的 Claude 模型未用第二版或發布版量測；較早的文字版本下，它曾提議代送貼上的要求，也有一次把沒有任務的訊息送出。下面的保留題是在 1.3.3 量測，未重跑。
 

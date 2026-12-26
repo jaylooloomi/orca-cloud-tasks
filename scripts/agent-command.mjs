@@ -23,6 +23,7 @@ import { ClaudeChecks } from '../src/providers/claude-check.ts'
 import { AntigravityProvider } from '../src/providers/antigravity.ts'
 import { cliSource } from '../src/providers/clis.ts'
 import { OrcaTerminals } from './orca-terminals.mjs'
+import { agentLauncher, requestStart } from '../src/agent-starts.ts'
 import { verifiedSource } from './mcp-server.mjs'
 import { capabilities } from './capabilities.mjs'
 
@@ -99,14 +100,12 @@ export class PrivateRuns extends RunFolders {
     // The launcher looks for the CLI in its own PATH first, then in the folders that Orca's PATH had.
     args[1] = { ...args[1], textOnly: true, ...(this.host.path?.length ? { hostPath: this.host.path } : {}) }
     const file = super.create(...args)
-    const body = readFileSync(file, 'utf8')
     // Pin the path independently of run.json. A terminal can start well after the request.
-    writeFileSync(file, "'use strict'\nconst agentCwd = " + JSON.stringify(this.empty) +
-      "\nfor(const k of Object.keys(process.env))if(/^(ORCA_|GIT_|OLDPWD$|INIT_CWD$|NODE_OPTIONS$)/i.test(k))delete process.env[k]\n" + body)
+    writeFileSync(file, agentLauncher(this.empty))
     return file
   }
 }
-function providers(base, run, place, host, empty) {
+function providers(root, base, run, place, host, empty) {
   const clis = cliSource()
   const runs = new PrivateRuns(base, clis, empty, host)
   const env = { ...process.env }
@@ -124,7 +123,7 @@ function providers(base, run, place, host, empty) {
     return terminal.handle
   }
   return {
-    codex: new CodexProvider({ runs, env, node: process.execPath }),
+    codex: new CodexProvider({ runs, env, start: (dir, own) => requestStart(root, dir, own) }),
     claude: new ClaudeProvider({ runs, port, env: terminal, originalOnly: true, autoCheck: () => host.autoCheck, check: new ClaudeChecks(clis).run }),
     antigravity: new AntigravityProvider({ runs, port, env: terminal })
   }
@@ -547,7 +546,7 @@ async function step(cmd, input, options, root) {
   // Keep provider observations across polling steps while reloading committed state under the lock.
   options.currentHost = host
   if (!options.providers) {
-    options.providers = providers(base, options.run, place, { get autoCheck() { return options.currentHost.autoCheck }, get path() { return options.currentHost.path } }, empty)
+    options.providers = providers(root, base, options.run, place, { get autoCheck() { return options.currentHost.autoCheck }, get path() { return options.currentHost.path } }, empty)
     for (const adapter of Object.values(options.providers)) {
       const observe = adapter.observe.bind(adapter)
       adapter.observe = (task, look) => observe(task, { ...look, awakeSince: options.awakeSince })
@@ -660,6 +659,9 @@ async function step(cmd, input, options, root) {
     publishSlots(root, 'agent', liveCount(service.list()))
     const feed = writeFeed(root, task, row)
     if (!feed.row || !feed.reason) result.feedUnavailable = true
+  }
+  if (last?.code === 'codex_cut_off') {
+    result.action = 'The local run was cut off. The cloud may or may not have received the task. Tell the owner exactly that, ask them to look at Codex, and do not send it again.'
   }
   const pending = Object.values(db.inbox ?? {}).findLast(d => d.taskId === id && d.turn === turns && d.owner === owner &&
     d.tool === !!options.tool && d.status === status && d.reply === reply)

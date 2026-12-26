@@ -169,6 +169,8 @@ test('a Codex task survives the exit of the Bot command that started it', async 
     if (prior === undefined) delete process.env.CLOUD_TASKS_CLIS_WITHIN
     else process.env.CLOUD_TASKS_CLIS_WITHIN = prior
   })
+  // As the running plugin does: it starts the launcher.
+  t.after((await import('../src/agent-starts.ts')).serveStarts(root))
   // Only our CLI is on PATH and the launcher also checks its real path.
   const windows = process.platform === 'win32'
   const fake = join(bin, windows ? 'fake.js' : 'codex')
@@ -263,9 +265,16 @@ test('stdin CLI, no ambient Orca or user home, mocked local CLI and no actual te
     "import { EventEmitter } from 'node:events'",
     "child.spawn = (exe, args, opts) => {",
     "  if (exe !== process.execPath || args[1] !== 'alone' || !opts.detached || Object.keys(opts.env).some(k => /^ORCA_/i.test(k))) throw Error('bad launch')",
+    // A Codex launcher says that it is there.
+    "  if (/-[12]$/.test(opts.cwd)) appendFileSync(opts.cwd + '/events.jsonl', JSON.stringify({ type: 'launcher', command: 'fake' }) + '\\n')",
     "  const fake = new EventEmitter(); fake.unref = () => {}; queueMicrotask(() => fake.emit('spawn')); return fake",
     "}",
-    'syncBuiltinESMExports()'
+    'syncBuiltinESMExports()',
+    "import { appendFileSync } from 'node:fs'",
+    // The running plugin's part, in this process: these calls are synchronous.
+    'await import(' + JSON.stringify(new URL('./agent-runtime.mjs', import.meta.url).href) + ')',
+    'const { serveStarts } = await import(' + JSON.stringify(new URL('../src/agent-starts.ts', import.meta.url).href) + ')',
+    'serveStarts(' + JSON.stringify(root) + ')'
   ].join('\n'))
   const agyCwd = mkdtempSync(join(home, 'agy-'))
   function invoke(cmd, input) {

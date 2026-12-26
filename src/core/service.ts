@@ -86,6 +86,7 @@ const LOOK_YOURSELF: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'cli_waits',
   'cli_no_session',
   'codex_ended_early',
+  'codex_cut_off',
   'codex_outcome_unknown',
   'claude_turn_error',
   'claude_no_answer',
