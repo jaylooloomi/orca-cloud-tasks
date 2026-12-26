@@ -1,11 +1,12 @@
 import './agent-runtime.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-const { execute } = await import('./agent-command.mjs')
+const { execute, pump, writeReason } = await import('./agent-command.mjs')
+const { AgentFeed } = await import('../src/agent-feed.ts')
 const { FakeProvider } = await import('../src/core/fakes.ts')
 
 test('local caller, one launch, current answer only, scoped retrieval and disabled host', async t => {
@@ -420,4 +421,125 @@ test('cloud_wait on a Claude turn stopped by the account limit: failed, its word
   const stopped = await execute('wait', { id, key, timeoutMs: 0 }, options)
   assert.deepEqual([stopped.status, stopped.reason, stopped.says, stopped.reply], ['failed', 'claude_stopped', LIMIT, undefined])
   assert.equal(stopped.timedOut, undefined)
+})
+
+test('an unknown task writes its enumerated reason and its turn to reasons/, and no other status keeps one', async t => {
+  const { writeReason } = await import('./agent-command.mjs')
+  const { mkdtempSync: mk } = await import('node:fs')
+  const reasons = mk(join(tmpdir(), 'reasons-'))
+  t.after(() => rmSync(reasons, { recursive: true, force: true }))
+  const file = join(reasons, 'a'.repeat(32) + '.json')
+  const task = (status, code, turns = 2) => ({ id: 'a'.repeat(32), status, turns, updatedAt: 9, evidence: code ? [{ code, at: 1, status }] : [] })
+  writeReason(reasons, task('unknown', 'agy_stopped'))
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { version: 2, turns: 2, updatedAt: 9, reason: 'agy_stopped' })
+  writeReason(reasons, task('unknown', 'a sentence the person never saw'))
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { version: 2, turns: 2, updatedAt: 9 })
+  writeReason(reasons, task('done', 'codex_done'))
+  assert.equal(existsSync(file), false)
+})
+
+test('reasons with no row, or whose row is no longer unknown, are removed; an unknown row the record does not know gets a marker only', async t => {
+  const { refreshReasons } = await import('./agent-command.mjs')
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'ct-sweep-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'rows'))
+  const orphan = 'c'.repeat(32), kept = 'd'.repeat(32)
+  writeFileSync(join(root, 'rows', kept + '.json'), JSON.stringify({ version: 1, id: kept, status: 'unknown', turns: 3, updatedAt: 7 }))
+  mkdirSync(join(root, 'reasons'))
+  writeFileSync(join(root, 'reasons', orphan + '.json'), JSON.stringify({ version: 2, turns: 1, updatedAt: 1, reason: 'agy_closed' }))
+  refreshReasons(root, [])
+  assert.equal(existsSync(join(root, 'reasons', orphan + '.json')), false)
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'reasons', kept + '.json'), 'utf8')), { version: 2, turns: 3, updatedAt: 7 })
+  refreshReasons(root, [{ id: kept, status: 'done', turns: 3, updatedAt: 8, provider: 'codex', evidence: [] }])
+  assert.equal(existsSync(join(root, 'reasons', kept + '.json')), false)
+})
+
+test('a 1.3.0 row folder becomes the stopped answer after one refresh, with no service call', async t => {
+  const { home, root } = sandbox(t)
+  const agy = new FakeProvider('antigravity')
+  agy.seen = { status: 'unknown', code: 'agy_stopped', patch: { lastReply: 'ANSWER' } }
+  const options = { home, session, run: fakeOrca, providers: { codex: new FakeProvider('codex'), claude: new FakeProvider('claude'), antigravity: agy } }
+  const key = 'd'.repeat(32)
+  const { id } = await execute('dispatch', { provider: 'antigravity', prompt: 'first', requestId: '4'.repeat(32), key }, options)
+  assert.equal((await execute('wait', { id, key, timeoutMs: 7000 }, options)).reply, 'ANSWER')
+  // What 1.3.0 left behind: the row without any reason, and no reasons folder.
+  rmSync(join(root, 'reasons'), { recursive: true, force: true })
+  let calls = 0
+  const observe = agy.observe.bind(agy)
+  agy.observe = (...args) => { calls++; return observe(...args) }
+  await pump({ home, installHash: 'b'.repeat(64), run: fakeOrca, now: Date.now() })
+  assert.equal(calls, 0, 'the refresh makes no service call')
+  const shown = new AgentFeed(home).rows(Date.now()).find(r => r.id === id)
+  assert.equal(shown.status, 'unknown')
+  assert.equal(shown.stoppedAnswer, true)
+})
+
+test('refreshReasons keeps the reason of a row that is still unknown, even when its rewrite fails', async t => {
+  const { refreshReasons } = await import('./agent-command.mjs')
+  const { linkSync } = await import('node:fs')
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'ct-keep-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'rows'))
+  mkdirSync(join(root, 'reasons'))
+  const task = { id: 'e'.repeat(32), provider: 'antigravity', status: 'unknown', turns: 1, updatedAt: 5, evidence: [{ code: 'agy_closed', at: 1, status: 'unknown' }] }
+  // The row on disk differs from the record, so a rewrite is needed; the reason is current for the row.
+  writeFileSync(join(root, 'rows', task.id + '.json'), JSON.stringify({ version: 1, id: task.id, status: 'unknown', turns: 1, updatedAt: 5, stale: true }))
+  writeFileSync(join(root, 'reasons', task.id + '.json'), JSON.stringify({ version: 2, turns: 1, updatedAt: 5, reason: 'agy_closed' }))
+  // Make the rewrite fail: the reason file has a second name, which the writer refuses.
+  linkSync(join(root, 'reasons', task.id + '.json'), join(root, 'second.link'))
+  refreshReasons(root, [task])
+  assert.equal(existsSync(join(root, 'reasons', task.id + '.json')), true)
+  // A row that cannot be read (it has a second name) keeps its reason too.
+  const other = 'f'.repeat(32)
+  writeFileSync(join(root, 'rows', other + '.json'), JSON.stringify({ version: 1, id: other, status: 'unknown', turns: 1, updatedAt: 5 }))
+  writeFileSync(join(root, 'reasons', other + '.json'), JSON.stringify({ version: 2, turns: 1, updatedAt: 5, reason: 'agy_closed' }))
+  linkSync(join(root, 'rows', other + '.json'), join(root, 'row.link'))
+  refreshReasons(root, [])
+  assert.equal(existsSync(join(root, 'reasons', other + '.json')), true)
+})
+
+test('a reason that cannot be written does not stop the row from being written', async t => {
+  const { writeFeed } = await import('./agent-command.mjs')
+  const { linkSync } = await import('node:fs')
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'ct-feed-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const id = '9'.repeat(32)
+  const task = { id, provider: 'codex', status: 'unknown', turns: 1, updatedAt: 3, evidence: [{ code: 'codex_outcome_unknown', at: 1, status: 'unknown' }] }
+  const row = { version: 1, id, provider: 'codex', createdAt: 1, updatedAt: 3, status: 'unknown', queued: false, turns: 1 }
+  mkdirSync(join(root, 'reasons'))
+  writeFileSync(join(root, 'reasons', id + '.json'), '{}')
+  linkSync(join(root, 'reasons', id + '.json'), join(root, 'second.link'))
+  assert.deepEqual(writeFeed(root, task, row), { row: true, reason: false })
+  assert.equal(JSON.parse(readFileSync(join(root, 'rows', id + '.json'), 'utf8')).status, 'unknown')
+})
+
+test('the feed and the helper read the same answer: whitespace and invisible characters are no answer', async () => {
+  const { summary } = await import('./agent-command.mjs')
+  const task = (lastReply) => ({ id: 'a'.repeat(32), provider: 'antigravity', createdAt: 1, updatedAt: 2, status: 'unknown',
+    queued: false, turns: 1, replyTurn: 1, lastReply, evidence: [{ code: 'agy_stopped', at: 1, status: 'unknown' }] })
+  assert.equal(summary(task('\u200b')).answeredTurn, undefined)
+  assert.equal(summary(task(' \t ')).answeredTurn, undefined)
+  assert.equal(summary(task('ok')).answeredTurn, 1)
+})
+
+test('the reason file of a Claude row gives the code the task ends with, the open question included', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'reason-question-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const id = '0'.repeat(31) + '5'
+  const ask = { at: 1, status: 'needs_input', code: 'claude_question', detail: 'red or blue?' }
+  const ended = (detail, code = 'claude_checks_off') => ({ at: 2, status: 'unknown', code, ...(detail === undefined ? {} : { detail }) })
+  const reasonOf = evidence => {
+    writeReason(dir, { id, status: 'unknown', turns: 1, updatedAt: 5, evidence })
+    return JSON.parse(readFileSync(join(dir, id + '.json'), 'utf8')).reason
+  }
+  // The checks end on the question itself: its code and text, as the panel shows them.
+  assert.equal(reasonOf([ask, ended('red or blue?', 'claude_question')]), 'claude_question')
+  // The same rule as the panel: a reading that cannot be read, or checks that ended, after the question keep it.
+  assert.equal(reasonOf([ask, ended('no access', 'claude_checks_over')]), 'claude_question')
+  assert.equal(reasonOf([ask, ended('no access', 'claude_unreadable')]), 'claude_question')
+  // A 1.3.0 record that ended on the question with checks off.
+  assert.equal(reasonOf([ask, ended('red or blue?', 'claude_checks_off')]), 'claude_question')
+  // Nothing was asked in this turn, and an answer after the question is not a question.
+  assert.equal(reasonOf([ended(undefined)]), 'claude_checks_off')
+  assert.equal(reasonOf([ask, { at: 3, status: 'running', code: 'claude_working' }, ended('no access', 'claude_unreadable')]), 'claude_unreadable')
 })

@@ -12,13 +12,17 @@ export interface StoppedView {
   turns: number
 }
 
+/** The one test for "has an answer", shared by the core and the helper. Only whitespace and invisible characters are no answer. */
+export function hasAnswer(text: unknown): text is string {
+  return typeof text === 'string' && /[^\s\p{C}]/u.test(text)
+}
+
 export function stoppedWithAnswer(v: StoppedView): boolean {
   return (
     v.provider === 'antigravity' &&
     v.status === 'unknown' &&
     v.reason?.code === 'agy_stopped' &&
     v.replyTurn === v.turns &&
-    typeof v.reply === 'string' &&
-    /[^\s\p{C}]/u.test(v.reply)
+    hasAnswer(v.reply)
   )
 }

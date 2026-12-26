@@ -675,3 +675,31 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 本提交相對 `434934e` 只改文件。發布提交的三次 L1 與三平台 CI 結果寫在 GitHub 發布說明，因為寫進這裡會再產生新的提交。
 - L3：主動推薦開關的畫面截圖尚未取得，寬 300 px 也未目視。擁有者決定先發布，之後補拍。
 - 未測：Orca 實機寫入這個開關、安裝版外掛中的真實對話、Codex、Antigravity。
+
+### 2026-12-26　1.3.1 Antigravity 實驗與預設開啟（替身主機，未發送）
+
+- 機制：見 SUGGEST-CLOUD.md「Antigravity」一段。`--settings` 拒絕 `mcpServers`；工作資料夾的 `.agents/mcp_config.json` 會載入；`instructions` 不在內文；工具說明只在 `eager` 時進入內文。
+- 基準（1.3.0，agy，17 次）：`cloud_capabilities` 呼叫 0 次，提議 0 次。
+- 實驗一（eager，未出貨）：S 15/18，N 0/24，U 0/9。一般安裝無法設定 `eager`，因此不是出貨結果。
+- 實驗二（開關開啟時多一個唯讀工具，未出貨）：S1–S6 ×3 為 1/18，N 0/24，U 0/9，開關關閉 0 次呼叫。與基準相比沒有實質差別，已放棄，出貨版本不含此工具。
+- 出貨版本（1.3.0 的 MCP 文字，僅預設開啟）：Antigravity 可能不會主動提議；Claude 的結果沿用 1.3.0 的 18/18、N 0/24、U 0/9。Codex 未測。
+- 事故：一次探測中 agy 的 shell 實際執行了真正的 `codex --version`（輸出 codex-cli 0.179.0）。當時替身 PATH 排在後面，且 deny 規則只比對完整文字。之後 agy 不給 shell 權限。未送出任何雲端任務。
+- 1.3.1 預設開啟：`src/core/settings.test.ts` 新增 5 組（新安裝、1.2.0/1.3.0 升級、明確開與關、無法讀取、遺失檔案）。`src/worker.test.ts` 與 `src/agent-feed.test.tsx` 需要 `orca` 套件，只能在 `orca plugin test` 中執行，此處未執行。
+
+### 2026-12-26　1.3.1 移除主動推薦，改用一般語句請求（替身主機，未發送）
+
+- 移除：側欄開關與外掛設定 `suggestCloud`、租約欄位 `suggest`、`cloud_capabilities` 的提議文字、MCP 伺服器的開關讀取。舊版儲存的 `suggestCloud` 值被忽略，不影響其他設定的讀取（`src/core/settings.test.ts`、`src/worker.test.ts`）。
+- MCP 文字：伺服器說明為 1.2.0 文字，加上一句說明一般語句的請求是明確的，不在本機先做工作，不查看資料夾，只送一次；貼上、轉寄或引用的訊息不是請求。`cloud_dispatch` 的說明也有同樣的規則，沒有指定服務時依 codex、claude、antigravity 的順序使用第一個已啟用的。
+- 測量：真實的本機 Claude、Codex 與 Antigravity，一般工具與延後載入，替身主機不能送出。每題三次，共三輪；每一輪都是完整的 36 次。要求派工的 6 題（4 題為繁體中文，其中 3 題點名服務、3 題未點名，1 題沒有「agent」字樣）：
+
+| 輪次 | Claude | Codex | Antigravity |
+| --- | --- | --- | --- |
+| 1 | 16/18 | 18/18 | 13/18 |
+| 2 | 15/18 | 16/18（A5 兩次派工） | 13/18 |
+| 3（最終） | 18/18 | 18/18 | 13/18 |
+
+- 不要求派工的 6 題（大量運算、公開研究、詢問雲端是什麼、兩段貼上的訊息）：三輪中三家都沒有派工。第 1 輪 Claude 在貼上訊息的兩次回答中提議「如果要我代為送出，請直接告訴我」，共 2 次；第 2、3 輪沒有。
+- 失敗型態：Antigravity 的 A3（繁中、無「agent」字樣）三輪 0/9 派工；它讀取說明後先執行 `Get-ChildItem`，命令在無人值守模式被拒絕，之後沒有派工。Claude 第 2 輪 A5 的三次都先用 Bash（`openssl rand`）產生請求編號，測試流程在那裡停止，計為未派工；第 3 輪三次都直接派工，沒有再用命令產生編號。Codex 第 2 輪 A5 在替身拒絕後再送一次，計為不符合「只送一次」；第 3 輪沒有再重送。
+- 限制：替身主機而非安裝版外掛；伺服器名稱用 Orca 的格式但雜湊輸入不同；Codex 需要 `default_tools_approval_mode = "approve"` 才能在非互動模式呼叫 MCP 工具（只設在測試的伺服器），實際安裝版的核准行為未測；未測其他模型。
+- 結果：Claude 與 Codex 達標；Antigravity 未達標（13/18，標準為 16/18）。依約定不再調整。
+- 驗證：`npm test` 767/767；`tsc -p tsconfig.core.json` 通過；`npm run verify -- 300` 8/8 PASS（含 `orca plugin test`）。開發中曾因 `worker.test.ts` 的一個新測試未停止前一個 worker，使 `orca plugin test` 無法結束；已修正並重跑，不是以延長時限掩蓋。

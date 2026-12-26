@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.0-informational" alt="version 1.3.0"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.1-informational" alt="version 1.3.1"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
   <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
@@ -67,7 +67,7 @@ Your checkout page has a **Pay** button. A customer double-clicks it on a slow c
 
 *Sample tasks from the earlier text picker. The three services now have [local icons](images/providers/README.md) and equal widths. [See an expanded task](images/panel.png).*
 
-**Keep the list short.** Filter by status and service. All active and uncertain tasks stay visible by default, alongside the ten latest finished tasks. **Organize → Archive finished** covers all matching finished and failed tasks, including older pages. Check the count before confirming. Restore them from **Archived**. Archiving leaves local files and cloud sessions untouched. [Retention and limits](docs/TASK-HISTORY.md)
+**Keep the list short.** Filter by status and service. All active and uncertain tasks stay visible by default, alongside the ten latest finished tasks. **Organize → Archive finished** covers all matching finished and failed tasks, including older pages. Check the count before confirming. Restore them from **Archived**. Unknown tasks can be archived the same way: **Organize → Archive unknown** appears when there are any, and an expanded task has **Archive task**. Running, waiting, queued, draft and undelivered tasks cannot be archived. Archiving leaves local files and cloud sessions untouched. [Retention and limits](docs/TASK-HISTORY.md)
 
 | Service | What to expect in the sidebar |
 | --- | --- |
@@ -160,15 +160,26 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 
 **Why can’t my Bot see the tools?** Orca controls delivery by client and workspace. Bots need separate host MCP access. Some clients omit session information. If the plugin cannot verify the scope, it declines the request. A local Bot with permission to run commands can use the verified CLI below. Otherwise use the sidebar. The plugin does not edit Agent settings.
 
+**Codex chats.** Codex does not pass the Orca session to MCP servers. If `cloud_capabilities` returns `missing_orca_context` with a `command`, run that one command in the chat's shell; it has the session when Orca sets it there. It waits at most 8 seconds per call. On Windows, reading worked in a real Codex chat with the installed 1.3.0; dispatch and follow-up are not tested this way yet.
+
 [Tool schemas](scripts/mcp-server.mjs) · [Plugin manifest](orca-plugin.json) · [Optional skill for local agents](skills/orca-cloud-tasks/SKILL.md) · [Client compatibility](docs/AGENT-DISCOVERY.md)
 
 The optional skill requires separate installation and uses the same authorization checks.
 
-### Suggest cloud (optional)
+### Asking for a cloud agent
 
-Off by default. Only you turn it on, with the **Suggest cloud** switch in the panel (also in the plugin's settings). When it is on, an agent may ask once per piece of work whether to use a cloud agent, for heavy computation or simulation, research or comparison of public information, or independent analyses that can run in parallel and make sense as text alone. It is told not to suggest for a single short question, work that needs local files or a sign-in, private data or secrets, or when you said not to use cloud. A suggestion sends nothing, drafts nothing and uses no quota. Only your explicit yes sends one task, through the normal dispatch path. A no, or no answer, means local work and no second question. Dispatched workers, sub-agents and scheduled runs are told not to ask, so that they do not wait for you. Turning it on applies to new chats; turning it off applies at once.
+Cloud work starts only when you ask for it in ordinary words. Examples:
 
-**Limits.** The plugin provides only the rule and the switch state. Whether an agent asks, and whether it judges the work suitable, is the agent's decision, and it can be wrong. `cloud_capabilities` reads the switch at each call; a missing or unreadable setting counts as off, and then the answer has no suggestion text. While it is on, one short paragraph is added to the MCP instructions of new chats; while it is off, nothing is added. Your yes is a rule for the agent: the plugin cannot check in code that you said it. Details and test results are in [docs/SUGGEST-CLOUD.md](docs/SUGGEST-CLOUD.md).
+- 「叫雲端 agent 幫我跑這個 10 萬次的模擬」
+- 「這個比較丟到雲端跑」
+- "Have a cloud agent do this: compare three static-site hosts with sources."
+
+The agent sends the task once, without asking again, and reports the answer in the chat. If you do not name a service, it uses the first enabled one in this order: Codex, Claude, Antigravity. It asks first only when the task or the service is unclear. A message that someone else wrote, pasted or forwarded is not a request from you, and nothing is sent or offered because of it. The **Suggest cloud** switch of 1.3.0 is removed in 1.3.1.
+
+**Measured** (stand-in host that cannot send; real local Claude, Codex and Antigravity; usual tools on; three runs per prompt). Asking for cloud work: Claude and Codex each sent exactly one task to the right service in 18 of 18 runs. Antigravity did so in 13 of 18; in the other five runs the first step was a folder listing, which the unattended test mode refuses. A normal chat may behave differently, and these runs do not show that. Not asking (heavy computation, public research, questions about cloud, pasted messages): none of the three sent a task or offered to. Limits: a stand-in, not the installed plugin, and no other models.
+
+**Codex route.** If Codex does not pass the Orca session to the plugin, the chat gets one command to run in its own shell. Running it is the first and only send for that request, not a resend. Tested: reading (`cloud_capabilities`) in a real Codex chat on Windows. Sending from a Codex chat is not tested yet. A very long task text does not fit in the command: send it from the sidebar instead.
+
 
 <details>
 <summary>Draft command and local storage</summary>
@@ -241,7 +252,7 @@ Changing a service switch returns its queued sidebar tasks to drafts, even when 
 - **Replied** requires a readable reply for this turn. Codex uses a completion event and Claude a session turn boundary. Verify replies yourself. Claude errors can resemble replies. Antigravity can run commands in the cloud without asking. A stop may mean cancellation, a question or an error. Its status becomes **Unknown**. Inspect the original terminal.
 - Handle trust and sign-in yourself after checking the terminal, folder and account. Stop and decline unexpected uploads. Claude screen reader mode can hide upload prompts from detection, leading to Unknown after 90 seconds. Legacy prompts can linger for 90 seconds after an answer. Do not resend. Antigravity receives session-only trust for the empty folder. See **Stopping** below for what can and cannot be stopped.
 - **Stopping.** A task that is only queued is withdrawn, and nothing is sent. For a running Antigravity task, **Stop** asks first, then presses Esc once in that task's own terminal, only when the terminal shows the task text as its input line and no question is waiting, checked again just before the key. A waiting question gets no Esc, because Esc would skip it: the panel says to answer or stop it in its terminal. After the key, the panel says only that a stop was requested. The status changes when the plugin next sees that Antigravity has stopped. A stopped Antigravity task shows **Stopped, answer available** with its last answer. That label does not say the turn finished. The remote side of an Antigravity stop is not confirmed. Stop applies to sidebar tasks only. Claude: the panel shows the session address, and the owner stops it on that page; follow-up is also continued on that page. Codex cannot be stopped from here (codex-cli 0.179.0 has no stop command), so stop it on the Codex page. Closing a Claude terminal changes nothing, because its CLI has already exited. Closing an Antigravity terminal was not tested.
-- Suggest cloud (off by default) can prompt an agent to ask before a cloud task. Nothing is sent without your yes, and a yes sends one task that uses quota as usual.
+- Cloud work starts only when you ask for it in plain words. A pasted or forwarded request is not yours, and nothing is sent without your request.
 - Local only. Windows terminal launches depend on PowerShell. Proxy settings may be absent. CLI changes or loss of Claude's internal session reader can break status checks.
 
 <details>
@@ -265,6 +276,8 @@ Agent text, replies, pending deliveries, private MCP request keys and run data l
 ## What has been tested
 
 **Version 1.3.0**, Suggest cloud: real local Claude chats with their usual tools, connected to a stand-in host that cannot send. Six suitable prompts, three runs each: Claude asked first in 18 of 18 runs. Eight unsuitable prompts and three unattended ones, three runs each: it never asked. It sent only after an explicit yes, and the stand-in refused that send. Not tested: Codex, Antigravity, and the same chats with the installed plugin. No cloud task was sent for this version.
+
+**Version 1.3.1**, Suggest cloud removed: asking in plain words was measured with a stand-in host that cannot send, real local Claude, Codex and Antigravity, usual tools on, three runs per prompt. Asking: Claude 18 of 18, Codex 18 of 18, Antigravity 13 of 18 (the bar was 17, 17 and 16). Not asking: no dispatch and no offer in any of the three. Antigravity's 5 misses began with a folder listing, which the unattended test mode refuses; a normal chat may behave differently, and that is not shown. Codex chat route: reading (`cloud_capabilities`) worked in a real Codex chat on Windows; sending from a Codex chat is not tested yet. Not tested: the installed plugin, and other models.
 
 **Version 1.1.0**, on Windows with Orca 1.4.322:
 

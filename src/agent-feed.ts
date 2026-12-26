@@ -5,7 +5,8 @@ import { directory, read } from './agent-files'
 import { basename, dirname, join, delimiter, isAbsolute } from 'node:path'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { PROVIDERS, STATUSES, type ProviderId } from './core/types'
+import { PROVIDERS, REASONS, STATUSES, type ProviderId, type ReasonCode } from './core/types'
+import { unknownKind } from './core/unknown'
 import type { TaskRow } from './core/view'
 import { SERVICE_NAMES } from './i18n'
 import { publishSlots, slots } from './capacity'
@@ -14,8 +15,6 @@ export interface Policy {
   enabled: Record<ProviderId, boolean>
   maxLive: number
   autoCheck: boolean
-  /** Only a true value is written. Absent means off, as in 1.2.0. */
-  suggest?: boolean
   results?: string[]
 }
 
@@ -50,12 +49,31 @@ function parse(name: string, source: string, now: number): TaskRow | undefined {
     shortTitle: SERVICE_NAMES[provider] + ' #' + id.slice(0, 8) }
 }
 
+/** Folder of the reasons, next to rows/. A 1.3.0 reader rejects any extra field of a row, and stops after 512 rows. */
+const REASONS_DIR = 'reasons'
+
+/** A reason counts only for the turn and the update of the row it was written with; otherwise it is stale. */
+function reasonOf(path: string, turns: number, updatedAt: number): { reason?: ReasonCode; current: boolean } {
+  try {
+    const why = JSON.parse(read(path, 4096))
+    const current = why?.version === 2 && why.turns === turns && why.updatedAt === updatedAt
+    const reason = current && REASONS.includes(why.reason) ? why.reason as ReasonCode : undefined
+    return { reason, current }
+  } catch {
+    return { current: false }
+  }
+}
+
 export class AgentFeed {
   private readonly base: string
   private readonly root: string
   private readonly lease: string
   private written?: string
   private pumping = false
+  /** Unknown rows whose reason is missing or stale, keyed by row and turn. */
+  private missingReason: string[] = []
+  /** Requests made per key in this plugin run. A busy lock writes nothing, so a request may be repeated. */
+  private asks = new Map<string, { tries: number; at: number }>()
 
   constructor(home: string) {
     this.base = join(home, '.orca-cloud-tasks')
@@ -76,8 +94,7 @@ export class AgentFeed {
     const { codex, claude, antigravity } = policy.enabled
     const body = JSON.stringify({ version: 1, entry: ENTRY, cli: bundledCli(), updatedAt: Date.now(),
       results: policy.results?.length ? policy.results : undefined,
-      enabled: { codex, claude, antigravity }, maxLive: policy.maxLive, autoCheck: policy.autoCheck,
-      ...(policy.suggest === true ? { suggest: true } : {}) })
+      enabled: { codex, claude, antigravity }, maxLive: policy.maxLive, autoCheck: policy.autoCheck })
     this.writeLease(body)
   }
 
@@ -163,6 +180,17 @@ export class AgentFeed {
   rows(now = Date.now(), installed = false): TaskRow[] {
     const pending = this.deliveries(now, installed)
     const list = this.recent(now)
+    // At most three requests per row and turn in this run, at least a minute apart. A request that wrote
+    // nothing (busy lock, failed helper) is tried again; a current reason stops the requests (it is not missing).
+    for (const key of [...this.asks.keys()]) if (!this.missingReason.includes(key)) this.asks.delete(key)
+    const due = this.missingReason.filter(key => {
+      const ask = this.asks.get(key)
+      return !ask || (ask.tries < 3 && now - ask.at >= 60_000)
+    })
+    if (installed && due.length && !this.pumping && this.written) {
+      for (const key of due) this.asks.set(key, { tries: (this.asks.get(key)?.tries ?? 0) + 1, at: now })
+      this.pulse()
+    }
     const byId = new Map(list.map(r => [r.id, r]))
     for (const row of pending) {
       const current = byId.get(row.id)
@@ -177,6 +205,9 @@ export class AgentFeed {
     const path = join(this.root, 'rows')
     if (!directory(this.base, false) || !directory(this.root, false) || !directory(path, false)) return []
     const rows: TaskRow[] = []
+    this.missingReason = []
+    const reasons = join(this.root, REASONS_DIR)
+    const hasReasons = directory(reasons, false)
     const dir = opendirSync(path)
     try {
       for (let i = 0; i < 512; i++) {
@@ -185,7 +216,14 @@ export class AgentFeed {
         if (!item.isFile() || !/^[a-f0-9]{32}\.json$/.test(item.name)) continue
         try {
           const row = parse(item.name, read(join(path, item.name)), now)
-          if (row) rows.push(row)
+          if (row && row.status === 'unknown') {
+            const found = hasReasons ? reasonOf(join(reasons, item.name), row.turns, row.updatedAt) : { current: false }
+            if (!found.current) this.missingReason.push(`${row.id}:${row.turns}:${row.updatedAt}`)
+            const why = unknownKind(found.reason)
+            // Antigravity stopped with its answer read: the same test as core/agy-answer.ts, from fields the row has.
+            const stoppedAnswer = row.provider === 'antigravity' && found.reason === 'agy_stopped' && row.answeredTurn === row.turns
+            rows.push({ ...row, ...(why ? { unknownKind: why } : {}), ...(stoppedAnswer ? { stoppedAnswer: true as const } : {}) })
+          } else if (row) rows.push(row)
         } catch { /* One invalid or disappearing row must not hide its neighbours. */ }
       }
     } finally { dir.closeSync() }

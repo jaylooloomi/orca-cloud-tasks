@@ -251,3 +251,124 @@
 - 4f250db 重建未完成保留、名額與最新列，跨程序記錄連續觀察時間，Codex 未定案最多追蹤一天。新增結束程序、損壞索引、寫入不可用與晚到結果的測試。原先只驗證單程序內重建服務，另加安裝版中斷驗收。
 - 4f250db 將待交付列分頁，151 筆可跨頁，原 100 筆測試改核對四頁合計和同名列的唯一性。
 - 60f26c7 補上死亡程序鎖回收過程再度中斷和 Antigravity 追蹤已到期兩案。前者只移除空目錄，後者不再依舊排程猜測是否仍需追蹤。
+
+## 1.3.1 獨立審查第一輪（對象 `0de736e`，對照 `4a253cb`，3 中 3 低）
+
+| 編號 | 程度 | 問題 | 修正 | 測試（名稱照原文）或說明 |
+|---|---|---|---|---|
+| M1 | 中 | Antigravity 未保存答案就停止（以及 `cli_waits`）顯示裸的「狀態不明」，沒有下一步 | `e06d3a1` | 「says what is known for the codes that can end an unknown task, and leaves the rest as the plain Unknown」 |
+| M2 | 中 | 每次執行只請求一次，但 helper 在忙碌鎖下靜默放棄，1.3.0 的列之後不再補上原因 | `e06d3a1` | 「a refresh that did nothing is asked again: at most three times per row, at least a minute apart」；「a refresh that lands after a busy lock shows the reason, and then nothing more is asked」 |
+| M3 | 中 | 列檔改寫失敗時，`refreshReasons` 仍刪除仍需要的原因 | `e06d3a1` | 「refreshReasons keeps the reason of a row that is still unknown, even when its rewrite fails」 |
+| L1 | 低 | 原因檔寫入失敗時，列也寫不進去 | `e06d3a1` | 「a reason that cannot be written does not stop the row from being written」 |
+| L2 | 低 | 外掛與核心對「已有答案」的判斷不同（零寬字元等） | `e06d3a1` | 「the feed and the helper read the same answer: whitespace and invisible characters are no answer」；「has one answer test: whitespace and invisible characters are no answer」 |
+| L3 | 低 | CHANGELOG 寫「沒有服務呼叫」，但外掛觸發的 helper 可能執行本來已到期的檢查 | `e06d3a1`，只改文字 | 說明：CHANGELOG 與 TASK-HISTORY 改為「重新整理本身不呼叫服務，helper 可能執行本來已到期的檢查」。既有測試「a 1.3.0 row folder becomes … with no service call」仍通過 |
+
+修正合併於 `0c1b602`。
+
+## 1.3.1 獨立審查第二輪（對象 `0c1b602`，1 中 2 低、1 項文字）
+
+| 編號 | 程度 | 問題 | 修正 | 測試（名稱照原文）或說明 |
+|---|---|---|---|---|
+| N1 | 中 | 手動檢查後 Claude 任務仍是「狀態不明」：保留「仍在執行」或「等待回答」的原因，前者顯示裸的「狀態不明」，後者可被封存 | `7007f2a`，狀態邏輯不變，只改顯示與封存；延伸見下方（本提交） | 「says that a manual check found the Claude task still working, and that it can be archived」；「does not archive a Claude task that a manual check found waiting for the answer, and brings it back from the archive」；「a Claude row that a manual check left unknown says that it is still working, or waits for the answer」；「never archives a task that waits for an answer, and brings an archived one back when a check finds it waiting」 |
+| N2 | 低 | 每次 `pump` 在命令鎖下讀取全部列檔，3000 筆約 652 毫秒；前景指令等鎖最多 10 秒 | 不修，已知限制 | 無程式變更。列不會被修剪，數量增加時耗時會增加 |
+| N3 | 低 | 每列原因最多請求三次、相隔至少一分鐘；忙碌鎖持續超過約兩分鐘時，直到列變更或外掛重新載入前，仍顯示裸的「狀態不明」 | 不修，已知限制 | TASK-HISTORY 寫明「每列最多要求三次」，與程式相符 |
+| N5 | nit | `docs/SUGGEST-CLOUD.md` 標題仍寫 1.3.0；CHANGELOG 未列 `stopped_no_answer`、`followup_unsent` | 同一份文件提交 | 標題改為 1.3.0 測試、1.3.1 起預設開啟；CHANGELOG 已列全部原因 |
+
+- 第二輪另列的 N4（第一輪的 L3，只改文字）不變。
+- 未設定過開關的舊使用者，更新後預設為開啟：這是擁有者的決定（見 CHANGELOG），不是缺陷。
+- N1 延伸（本提交）：自動檢查關閉或用完、問題仍未回答時，任務保持為「正在等你回答」，不能封存，也不再顯示為「沒有自動檢查」或「無法讀取結果」。做法是讓結束的那一筆保留 `claude_question` 與它的文字（`claude_checks_off` / `claude_checks_over` 不再蓋過問題），在 `src/providers/claude.ts` 的 `notLookedAtAgain` 與最後一次檢查中處理。狀態、已存的紀錄與狀態機不變；先前的 `shownReason`（`b32a5da`）已移除，它靠文字比對，仍有兩個漏洞：沒有文字的問題，以及檢查結束那一次才第一次看到的第二個問題。
+- 通知：問題在 `needs_input` 時已通知一次；檢查結束時，若是同一個問題，不再通知；若是檢查結束那一次才第一次看到的問題，或是不同的第二個問題，仍會通知。
+- 測試期望的改變：`does not need the person for ever when nobody would see the answer, and keeps the question` 與 `does not need the person for ever either when the automatic checks are turned off` 原本期望 `claude_checks_over` / `claude_checks_off`，現在期望 `claude_question`。原因：問題仍是該回答的事，把它標成「沒有自動檢查」是不真實的顯示。通知期望由 `['claude_question', 'claude_checks_over']` 改為 `['claude_question']`，因為同一問題只通知一次。`service.test.ts` 的「takes back that a turn has ended when a check sees that its session went on, also when no other check comes」期望的未結束通知由 1 改為 2：完成後再瀏覽器續談，若第一次看到的是未回答的問題，它也是需要處理的通知；工作中與未完成的結束仍不通知。
+- 無法讀取的頁面在問題之後：顯示為「無法讀取結果」，測試 `says that the result was not readable after a question, when the next page cannot be read`。這是真的：外掛無法得知問題是否仍在，因此不宣稱它在等。（第三次審查的 H1 已推翻這個結論：問題仍保留為「正在等你回答」，見下。）
+- 第一次看到的問題、第二個問題、沒有文字的問題、檢查關閉、檢查用完、無法讀取的頁面、Agent 列：見 `providers.test.ts` 的「is still waiting for the answer when checks end」、「shows and tells a question that the last automatic check is the first to see」、「shows and tells a second question of the same turn」、「says that the result was not readable after a question」，以及 `agent-command.test.mjs` 的「the reason file of a Claude row gives the code the task ends with」。
+- N1 不再有已知限制。N2、N3 仍是上表所列的已知限制。
+
+## 1.3.1 Windows CI: 「is what the launcher gets」失敗（`c7ca6cb`、`e6c251c`）
+
+結論：失敗來自 Windows 上第一次啟動 PowerShell 的等待。測試的 10 秒等待（`patience`）在並行執行的 `npm run verify` 中接近上限；cleanup hook 的 60 秒逾時是同一次失敗的後果：失敗的測試沒有關閉它的 shell，hook 等待那個 shell 仍佔用的資料夾。同一個 commit（`e6c251c`）在 CI 失敗一次、在探測中通過一次，因此不是某個 commit 的決定性結果。
+
+測量（全部在 Windows CI，`probe` 分支於測完後刪除）：
+
+| 執行 | 內容 | 結果與數字 |
+|---|---|---|
+| CI `51939915248`（`c7ca6cb`） | 原樣 | 失敗：等待 10 秒後 `nothing was started`；`kit.ts` 的 after hook 60 秒逾時 |
+| CI `51941368549`（`e6c251c`） | 原樣 | 失敗，同上 |
+| CI `51938403164`（`487a0b0`）、`51937900441`（`0c1b602`） | 原樣 | 通過 |
+| 探測 1（`e6c251c`，先以 PowerShell 暖身） | 量測 | 第一次啟動 2434 毫秒，之後 131 至 144 毫秒；單獨執行該檔時 769 毫秒 |
+| 探測 2（`e6c251c`，無暖身） | 只加紀錄 | 通過（verify 68.5 秒）。紀錄寫在主控台，通過時不顯示，因此沒有數字 |
+| 探測 3（`e6c251c`，紀錄寫入檔案） | 量測 | 通過，但並行 verify 中等待 `PROFILE in use after 6934 ms` |
+| 探測 4（`e6c251c`，加暖身與「shell 留著不關」的測試） | 量測 | 暖身 `WARM 4175 ms`；暖身後同一測試 `PROFILE in use after 520 ms`。留著的 shell 使 after hook 持續 55 秒未結束（每 5 秒仍有 `ProcessWrap`），最後逾時 |
+
+對各項假設的檢查：
+- 冷啟動：是。第一次啟動慢（閒置 2.4 秒，並行時 4.2 至 6.9 秒），暖身後為 0.5 秒。
+- 同一 commit 兩種結果：是，`e6c251c` 在 CI 失敗、在探測 2 通過，因此原因是時間，不是程式碼。
+- 新測試造成：沒有證據。新增的測試都用假的檢查函式，不啟動任何程序；通過的執行結束後只剩 `conhost`，沒有殘留的 `powershell` 或 `node`。檔案分組與執行順序沒有改變，但我沒有測量它們對時間的影響。
+- 遺留程序：只在失敗路徑出現。測試在 `create()` 中拋錯，沒有呼叫 `closeAll()`，shell 因而繼續執行，並把工作目錄留在 `cts-` 根目錄下；`rm` 無法完成，after hook 逾時。這解釋了第二個症狀。
+- 環境或 PATH：沒有證據指向這些。
+- 負載：並行執行其他測試檔案；探測 3 中的 CPU 抽樣失敗，沒有資料，因此負載只能由等待時間推斷。
+
+修正（只改測試設定，不改 10 秒限制、斷言或 stand-in）：`scripts/orca-terminals.test.mjs` 在 Windows 測試前加入一次不計時的 PowerShell 啟動（`before`）。之後計時的等待測的是實際要測的啟動，在探測中為 0.5 秒。
+
+已修正（本次）：等待失敗時，測試拋錯前的 shell 由 `orca()` 回傳的 `stop()` 在 `finally` 中結束，因此清理 hook 不再等 60 秒逾時。`kit.ts` 與 10 秒限制未改。
+
+## 1.3.1 重複驗證後：「is ended when it is removed also when there is no taskkill」（`f5d63df` 第 3 輪）
+
+現象：斷言 `[isRunning(cli.pid), isRunning(cli.helper)]` 應為 `[false, false]`，實際為 `[true, false]`。這是在 `stopped` 已寫入之後立刻讀取 pid 的結果。
+
+產品做了什麼（`src/providers/scripts.ts`，`endWhenTold`）：只有在啟動器的子程序 `exit` 事件發生，且 `out.jsonl` 沒有其他程序佔用（`leftBehind`）時，才寫入 `stopped`。它不檢查 CLI 的 pid。檔案可開啟，與程序在系統中已不存在，是兩件事：程序在結束過程中會先釋放檔案 handle，程序物件仍可能在一小段時間內存在。
+
+結論：產品保證的是「啟動器的子程序已結束、輸出檔已釋放」，不是「CLI 的 pid 已不存在」。測試的斷言比產品的保證強，測試讀得太早。失敗樣本的 `[true, false]`（CLI 仍被列出，helper 已結束）與此一致。這是最可能的解釋；失敗時我沒有抓到系統的程序狀態，因此這不是已證實的機制。產品沒有錯誤地記錄 `stopped`：檔案確實已釋放。
+
+證據：
+- 單獨執行 20/20 通過。
+- 另有四個忙碌的 node 程序（以 pid 啟動，停止後確認不存在）並行，20/20 通過。
+- 加入時間紀錄，30/30 通過；每次紀錄時 CLI 的 pid 已不存在。
+- 本機 50 多次重複未重現。
+
+修正（只改測試，產品不變）：在記錄之後等待 `!isRunning(cli.pid) && !isRunning(cli.helper)`，再做原本的 `[false, false]` 斷言。「程序先結束、後記錄」的斷言保留。
+
+未做：產品註解「`stopped` 表示全部都已結束」比實際保證寬。未改程式，因為對使用者而言，檔案釋放已是需要的保證；若要改註解，另案處理。
+
+## 1.3.1 第三次審查（`f5d63df`）：未結束問題的一條規則
+
+審查報告：`review-1.3.1/REPORT-3-f5d63df.md`。本節處理 H1、H2，以及 L2 的測試期望；L1 見下。
+
+規則：`src/core/unknown.ts` 的 `reasonToShow(evidence)`。從本輪最後一筆往回看，略過沒有學到 Claude 狀態的紀錄（`claude_checks_over`、`claude_checks_off`、`claude_unreadable`、`claude_no_reader`、`claude_check_slow`）；第一筆留下的若是 `claude_question`，顯示該問題與它的文字，否則顯示最後一筆（與之前相同）。回溯在本輪開始處（`created` 或 `follow_up`）停止，因此更早一輪的問題不會被算進來。面板列、摘要的 reason、代理列的 reason 檔都使用同一個函式。
+
+| 編號 | 嚴重度 | 問題 | 修正 |
+|---|---|---|---|
+| H1 | 高 | 問題之後的讀取無法讀取，問題被換成 `claude_unreadable`，任務變成可封存 | 規則略過無法讀取的讀數，仍顯示問題；不可封存 |
+| H2 | 高（既有資料） | 1.3.0 以 `claude_checks_over` 結束在問題上，仍顯示「無法讀取結果」且可封存 | 1.3.0 紀錄的 evidence 保留了問題條目，規則直接讀取，不需要 migration |
+| L1 | 低 | 代理列還沒有 reason 檔時沒有 kind，可封存 | 未修正：沒有 reason 檔的期間仍無 kind，與第二次審查 N3 相同。讀取路徑只有 reason 檔，修正需要 helper 寫入，超出本次範圍 |
+| L2 | 低 | 「not readable after a question」測試鎖定了 H1 | 測試期望已改（見下） |
+
+改變的測試期望（都是規則的直接結果，已在本節記錄）：
+- `providers.test.ts`「says that the result was not readable after a question…」改為「keeps a question shown as waiting when the next page cannot be read, and cannot archive it」：狀態 `unknown`、代碼 `claude_unreadable`、kind `waiting_answer`，單筆與批次封存都不可封存，面板的 reason 是問題文字。
+- `providers.test.ts`「is not shown as waiting when the last check cannot read the page, even with text of its own」改為「is shown as waiting, with the question of its turn, when the last check cannot read the page」：kind 由 `unreadable` 改為 `waiting_answer`。這一條不只是 H1 所列的那種情況，也是同一條規則的結果。
+- `scripts/agent-command.test.mjs` 的 reason 測試：問題之後的 `claude_checks_over` 與 `claude_unreadable` 現在寫入 `claude_question`。
+
+新增測試：
+- `src/core/unknown.test.ts`：無法讀取之後的問題；1.3.0 紀錄（兩種 checks 代碼）；多次連續的無法讀取；問題之後的工作中、完成、錯誤（不是等待）；更早一輪的問題（不是等待）；evidence 達到上限 `MAX_EVIDENCE` 時被截掉的問題；沒有問題時顯示最後一筆。
+- `src/providers/providers.test.ts`：多次連續無法讀取後仍顯示等待，單筆與批次封存都不可封存，面板顯示問題文字；1.3.0 紀錄（兩種代碼），面板列、摘要與封存（`rowOf`、`summaryOf`、`unknownOf`）。「封存後再被找到會回來」沿用既有測試。
+- `scripts/agent-command.test.mjs`：代理列的 reason 檔（問題之後的無法讀取、checks 結束、checks 關閉，以及工作中之後的無法讀取）。
+
+未加的測試：「更早一輪的問題」在面板層沒有單獨測試，只在規則層（`unknown.test.ts`）測試；面板層需要第二輪的 follow-up，成本較高。
+
+文字：kind 標籤改為「上次看到時正在等你回答」，下一步改為「請到瀏覽器查看，若仍在詢問就回答。」（`src/i18n.ts`、CHANGELOG、docs/TASK-HISTORY.md 同步）。
+
+## 1.3.1 最終整合：Suggest cloud 移除與 Codex 路線
+
+合併的分支（都以 `d15dc71` 為基礎）：
+- `origin/remove-suggest-1.3.1` `7308c7f`：移除 Suggest cloud；用一般語句要求雲端派工。
+- `origin/fix-codex-chat-cloud` `771bd51`：Codex 對話在 MCP 伺服器沒有 Orca 工作階段時，提供一個在對話自己的命令列執行的命令。
+
+衝突只在兩處：`orca-plugin.json` 與 `skills/orca-cloud-tasks/scripts/run.mjs` 的釘選雜湊，以及 CHANGELOG。雜湊以 `scripts/pin-mcp.mjs` 重新產生，三處（清單、`run.mjs`、已提交的 LF 檔）一致。CHANGELOG 的 1.3.1 段落重寫。
+
+Suggest cloud 不得回來：`git grep` 找不到 `suggestCloud`、`suggestRule`、`suggestionSwitch`、`instructionsFor` 或提議文字。留下的只有歷史文字、`docs/SUGGEST-CLOUD.md`（說明已移除）、測試「忽略舊儲存值」，以及測試確認伺服器原始碼中沒有這些名稱。「suggestion」在代理草稿（agent draft）中指另一個功能，與 Suggest cloud 無關，保留。
+
+變更：
+- 缺少 Orca 工作階段時，`missing_orca_context` 的動作文字與 `cloud_dispatch` 的說明原本有衝突：後者說「拒絕或錯誤後不要再送」，前者要求在對話的命令列執行一次。兩處現在都說明：這一次命令是該要求的第一次也是唯一一次送出，不是重送。測試：`scripts/shell-refusal.test.mjs`「after missing_orca_context the command is the first and only send…」。
+- 文件：README（兩種語言）加入 Codex 路線與限制；Antigravity 13/18 的未送出原因（列出資料夾，在無人值守測試模式下被拒絕）與「一般對話可能不同，此處未顯示」。
+- 沒有宣稱 macOS 的結果。
+
+尚未測試：Codex 對話中的派工與追問；非常長的任務文字在命令中放不下（改用側欄）；安裝版外掛。

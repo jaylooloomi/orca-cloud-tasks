@@ -124,14 +124,8 @@ test('publishes a private lease and reads inert agent rows alongside local tasks
       await until(() => read().enabled.claude === false, 'settings')
       await person.unmount()
       assert.equal(read().autoCheck, false)
-      // The switch is written into the lease only while it is on. Off leaves the 1.2.0 lease unchanged.
-      assert.equal('suggest' in read(), false)
-      const switched = await mount({ default: () => null, setup: () => void settings.set('suggestCloud', true) }, { host })
-      await until(() => read().suggest === true, 'suggestion switch')
-      await switched.unmount()
       host.respond('settings.get', () => { throw new Error('locked') })
       await until(() => Object.values(read().enabled).every(v => v === false), 'fail closed', 16000)
-      assert.equal('suggest' in read(), false, 'an unreadable switch is off')
       assert.equal(host.callsOf('notifications.show').length, 2)
       assert.equal(host.callsOf('terminal.create').length, 0)
     } finally { await view.unmount() }
@@ -173,6 +167,35 @@ test('only bounded, fresh, neutral rows survive malformed files and hard links',
   assert.equal(feed.rows(now)[0].updatedAt, now + 119)
 })
 
+test('an unknown row gets its reason from reasons/, only for its own turn and update', () => {
+  const home = tempDir('feed-reason-')
+  const dir = join(home, '.orca-cloud-tasks', 'agent-v1', 'rows')
+  const reasons = join(home, '.orca-cloud-tasks', 'agent-v1', 'reasons')
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  mkdirSync(reasons, { recursive: true, mode: 0o700 })
+  const now = Date.now()
+  const id = (n: number) => n.toString(16).padStart(32, '0')
+  const row = (n: number, patch: object) => writeFileSync(join(dir, id(n) + '.json'), JSON.stringify({ version: 1, id: id(n),
+    provider: 'antigravity', createdAt: now - 1000, updatedAt: now, status: 'unknown', queued: false, turns: 1, answeredTurn: 1, ...patch }))
+  // Stopped with its answer read: the reason file says so, and nothing but the code is in it.
+  row(1, {})
+  writeFileSync(join(reasons, id(1) + '.json'), JSON.stringify({ version: 2, turns: 1, updatedAt: now, reason: 'agy_stopped' }))
+  // A reason the feed does not list is dropped, not shown.
+  row(2, { answeredTurn: undefined })
+  writeFileSync(join(reasons, id(2) + '.json'), JSON.stringify({ version: 2, turns: 1, updatedAt: now, reason: 'a private sentence' }))
+  // Written by 1.3.0: no reason file at all, and a file in the old place is never read.
+  row(3, { answeredTurn: undefined })
+  const feed = new AgentFeed(home)
+  const shown = Object.fromEntries(feed.rows(now).map(t => [t.id.slice(-1), t]))
+  assert.equal(shown['1']!.stoppedAnswer, true)
+  assert.equal(shown['1']!.unknownKind, 'stopped_no_answer')
+  assert.equal(shown['2']!.stoppedAnswer, undefined)
+  assert.equal(shown['2']!.unknownKind, undefined)
+  assert.equal(shown['3']!.stoppedAnswer, undefined)
+  assert.equal('reason' in shown['1']!, false)
+  assert.equal(JSON.stringify(feed.rows(now)).includes('private'), false)
+})
+
 test('a linked data directory cannot redirect the lease or status reader', () => {
   const home = tempDir('feed-')
   const outside = tempDir('outside-')
@@ -186,22 +209,17 @@ test('a linked data directory cannot redirect the lease or status reader', () =>
   assert.equal(existsSync(join(outside, 'agent-v1')), false)
 })
 
-test('the lease carries the suggestion switch only when it is on', () => {
-  const home = tempDir('suggest-')
+test('the lease carries no suggestion field', () => {
+  const home = tempDir('lease-')
   Object.assign(process.env, { HOME: home, USERPROFILE: home, CLOUD_TASKS_CLIS_WITHIN: home })
   const lease = join(home, '.orca-cloud-tasks', 'agent-v1', 'host.json')
   const feed = new AgentFeed(home)
   const policy = { enabled: { codex: true, claude: true, antigravity: true }, maxLive: 2, autoCheck: true }
   const read = () => JSON.parse(readFileSync(lease, 'utf8'))
   try {
-    feed.publish({ ...policy, suggest: true })
-    assert.equal(read().suggest, true)
-    feed.publish({ ...policy, suggest: false })
-    assert.equal('suggest' in read(), false)
     feed.publish(policy)
     assert.equal('suggest' in read(), false)
-    feed.publish({ ...policy, suggest: true })
     feed.setResults(['a receipt'])
-    assert.equal(read().suggest, true, 'a receipt keeps the switch that the lease already holds')
+    assert.equal('suggest' in read(), false)
   } finally { feed.stop() }
 })

@@ -11,7 +11,7 @@ const test = limited(anyTest)
 const task = (fields: Partial<TaskRecord> = {}) => plain(rowOf(record({ turns: 1, prompt: 'secret command', ...fields })))
 const state = (tasks: TaskRow[], unreadable = 0): PanelState => ({
   tasks, unreadable, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true },
-  environment: { state: 'none' }, autoCheck: true, suggest: false, settingsRead: true, node: true
+  environment: { state: 'none' }, autoCheck: true, settingsRead: true, node: true
 })
 
 let panel: TestPanel | undefined
@@ -189,6 +189,34 @@ test('a new turn empties the archive without trapping the next archive operation
   await v.press(button('封存已結束 · 1'))
   await v.press(button('確認封存 · 1'))
   assert.ok(tree().includes('Alpha') && !tree().includes('Beta'))
+})
+test('an unknown task, agent-started or stopped with its answer, is archived and restored from organize, never counted as hidden', async () => {
+  let items = [
+    task({ id: 'stale', provider: 'codex', status: 'unknown', shortTitle: 'Stale', evidence: [{ at: 1, status: 'unknown', code: 'codex_outcome_unknown' }] } as Partial<TaskRecord>),
+    task({ id: 'stopped', provider: 'antigravity', status: 'unknown', shortTitle: 'Stopped', lastReply: 'kept', replyTurn: 1, turns: 1,
+      evidence: [{ at: 1, status: 'unknown', code: 'agy_stopped' }] } as Partial<TaskRecord>),
+    task({ id: 'broken', provider: 'claude', status: 'failed', shortTitle: 'Broken' })
+  ]
+  const { tree, refresh } = await show(() => state(items))
+  const v = panel!
+  await v.press(button('篩選'))
+  await v.press(button('已結束'))
+  assert.ok(tree().includes('未顯示的待處理任務'))
+  await v.press(button('清除篩選'))
+  await v.press(button('整理'))
+  assert.ok(v.find(button('封存狀態不明 · 2')))
+  assert.ok(v.find(button('封存已結束 · 1')))
+  await v.press(button('封存狀態不明 · 2'))
+  await v.press(button('確認封存 · 2'))
+  assert.ok(!tree().includes('Stale') && !tree().includes('Stopped') && tree().includes('Broken'))
+  // A plain check that changes nothing keeps them archived.
+  items = [...items]
+  await refresh()
+  assert.ok(!tree().includes('Stale') && !tree().includes('Stopped'))
+  await v.press(button('已封存 · 2'))
+  assert.ok(tree().includes('Stale') && tree().includes('Stopped'))
+  await v.press(button('還原符合項目 · 2'))
+  assert.ok(tree().includes('Stale') && tree().includes('Stopped'))
 })
 const answered = () => record({ panel: true, id: 'codex-turn', turns: 1, replyTurn: 1, lastReply: 'this answer',
   prompt: 'private original', provider: 'codex', cloudId: 'demo', status: 'done' })
@@ -587,27 +615,3 @@ test('Claude and Codex never get a stop request from the plugin: Claude names it
   assert.deepEqual(stops, [])
 })
 
-test('the suggestion switch shows its state, one toggle asks the worker to change it, and it is disabled while settings are unread', async () => {
-  let on = false
-  let readable = true
-  const requests: unknown[] = []
-  const host = mockHost({ requests: {
-    'tasks.list': () => ({ ...state([]), suggest: on, settingsRead: readable }),
-    'tasks.setSuggest': input => { requests.push(input); on = (input as { on: boolean }).on; return { ok: true } }
-  } })
-  panel = await mount(panelModule, { host, locale: 'zh-TW' })
-  const v = panel
-  const sw = { type: 'Switch', label: '主動推薦' }
-  assert.equal(v.find(sw)?.props.checked, false)
-  assert.ok(!v.find({ type: 'Text', text: /^Agent 可能先詢問/ }))
-  await v.toggle(sw)
-  assert.deepEqual(requests, [{ on: true }])
-  assert.equal(v.find(sw)?.props.checked, true)
-  assert.ok(v.find({ type: 'Text', text: /^Agent 可能先詢問/ }))
-  on = true
-  readable = false
-  await v.post('tasks.changed', { live: 0 })
-  assert.equal(v.find(sw)?.disabled, true)
-  assert.equal(v.find(sw)?.props.checked, false, 'unreadable settings show the switch off')
-  assert.deepEqual(requests, [{ on: true }], 'an unread setting is never written')
-})

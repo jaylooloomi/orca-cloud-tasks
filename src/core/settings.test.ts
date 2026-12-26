@@ -164,9 +164,52 @@ describe('the settings', () => {
     const set = file.set
     file.get = async () => { events.push('get'); await new Promise(r => setTimeout(r, 5)); return get() }
     file.set = async (key: string, value: unknown) => { events.push('set ' + key); return set(key, value) }
-    await Promise.all([settings.sure(), settings.set('suggestCloud', true)])
+    await Promise.all([settings.sure(), settings.set('notifications', false)])
     assert.equal(events[0], 'get')
-    assert.equal(events.at(-1), 'set suggestCloud', JSON.stringify(events))
-    assert.equal(file.own.suggestCloud, true)
+    assert.equal(events.at(-1), 'set notifications', JSON.stringify(events))
+    assert.equal(file.own.notifications, false)
+  })
+})
+
+/**
+ * Orca as it really answers: the stored values over the manifest defaults, and only the defaults while it cannot
+ * read the file. So a default of true must never be taken for a value that was read.
+ */
+function orca(own: Record<string, unknown>, kv = memoryKv([['format', 1]])) {
+  const file = {
+    own,
+    held: false,
+    get: async () => ({ ...DEFAULTS, ...(file.held ? {} : file.own) }) as Record<string, unknown>,
+    set: async (key: string, value: unknown) => {
+      if (file.held) throw new Error('could not be read; refusing to overwrite it')
+      file.own = { ...file.own, [key]: value }
+    }
+  }
+  return { file, kv, settings: new Settings(file, kv) }
+}
+
+describe('a suggestion setting left by 1.3.0 is ignored', () => {
+  it('a stored true or false neither changes the other settings nor makes them unreadable', async () => {
+    for (const value of [true, false]) {
+      const read = orca({ format: 1, suggestCloud: value, retentionDays: 90 })
+      const values = await read.settings.sure()
+      assert.equal(values.retentionDays, 90)
+      assert.equal(values.notifications, true)
+      assert.equal('suggestCloud' in DEFAULTS, false)
+    }
+  })
+
+  it('a stored suggestion value does not count as settings that were read, so a lost mark is still lost', async () => {
+    // Marked earlier, and the file now holds only the old key with no mark of ours: lost, for true and for false.
+    for (const value of [true, false]) {
+      const kv = memoryKv([['format', 1], ['settings', true]])
+      const lost = orca({ suggestCloud: value }, kv)
+      await unsure(lost.settings)
+    }
+  })
+
+  it('a file with the mark and no suggestion key reads its other settings as before', async () => {
+    const read = orca({ format: 1, retentionDays: 30 })
+    assert.equal((await read.settings.sure()).retentionDays, 30)
   })
 })

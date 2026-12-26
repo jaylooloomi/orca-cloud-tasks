@@ -1,7 +1,7 @@
 // When Antigravity has stopped and its answer was read, the panel shows that answer as "stopped", never as done.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { stoppedWithAnswer } from './agy-answer'
+import { hasAnswer, stoppedWithAnswer } from './agy-answer'
 
 const stopped = {
   provider: 'antigravity',
@@ -35,4 +35,11 @@ describe('stoppedWithAnswer', () => {
     assert.equal(stoppedWithAnswer({ ...stopped, reason: { code: 'agy_silent' } }), false)
     assert.equal(stoppedWithAnswer({ ...stopped, reason: undefined }), false)
   })
+})
+
+it('has one answer test: whitespace and invisible characters are no answer', () => {
+  assert.equal(hasAnswer('\u200b'), false)
+  assert.equal(hasAnswer(' \t\n\u00a0\ufeff '), false)
+  assert.equal(hasAnswer(undefined), false)
+  assert.equal(hasAnswer('ok'), true)
 })

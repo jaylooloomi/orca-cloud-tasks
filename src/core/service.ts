@@ -338,7 +338,9 @@ export class TaskService {
       if (seen.status !== cur.status) {
         const next = transition(cur, seen.status, seen, this.now(), patch)
         this.deps.store.put(next)
-        return { next, news: true }
+        // A question that was told when it began is not told again when the checks end on it.
+        const told = cur.status === 'needs_input' && seen.code === 'claude_question' && presentable(seen).detail === reason?.detail
+        return { next, news: !told }
       }
       // One question can follow another: what is shown is the one that waits now.
       const asksElse = seen.status === 'needs_input' && seen.detail !== undefined && presentable(seen).detail !== reason?.detail
@@ -349,7 +351,8 @@ export class TaskService {
       // In a terminal the person sees the next question. In the cloud nobody does.
       const asksAgain = asksElse && seen.code === 'claude_question' && reason?.detail !== undefined
       // Unknown until now, but looked at again by the plugin. From now on somebody has to look.
-      return { next, news: asksAgain || (LOOK_YOURSELF.has(seen.code) && last !== undefined && !LOOK_YOURSELF.has(last)) }
+      const found = seen.status === 'unknown' && seen.code === 'claude_question' && last !== 'claude_question'
+      return { next, news: asksAgain || found || (LOOK_YOURSELF.has(seen.code) && last !== undefined && !LOOK_YOURSELF.has(last)) }
     })
     if (!stored) return seen
     if (stored.news) this.announce(stored.next)
@@ -590,7 +593,9 @@ export class TaskService {
 
   private announce(task: TaskRecord): void {
     const { status } = task
-    const look = status === 'unknown' && LOOK_YOURSELF.has(task.evidence.at(-1)!.code)
+    const code = task.evidence.at(-1)!.code
+    // An open question is something the person has to look at, as the checks have ended.
+    const look = status === 'unknown' && (LOOK_YOURSELF.has(code) || code === 'claude_question')
     if (look || status === 'done' || status === 'failed' || status === 'needs_input') this.deps.notify?.(task)
   }
 

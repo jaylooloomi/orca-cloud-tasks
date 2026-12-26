@@ -2,7 +2,7 @@ import { atom, Badge, Box, Button, Code, env, Heading, Image, List, ListItem, pl
 import { explainFollowUp, explainState } from './core/explain'
 import { MAX_PROMPT_CHARS, PROVIDERS, type ProviderId } from './core/types'
 import { displayName, type TaskDetail, type TaskRow } from './core/view'
-import { langOf, reasonText, SERVICE_NAMES, statusText, ui, type Lang } from './i18n'
+import { langOf, reasonText, SERVICE_NAMES, statusText, ui, unknownNext, type Lang } from './i18n'
 import type { Answer, PanelState } from './protocol'
 import { historyChanged, refreshHistory, taskHistory } from './history-controls'
 
@@ -22,8 +22,6 @@ const suggestion = atom<string | null>(null)
 const sharing = atom<string | null>(null)
 const edited = atom(false)
 const available = atom<string | null>(null)
-/** The owner's "Suggest cloud" switch as last read. Kept while the settings cannot be read, and then the press is disabled. */
-const suggestOn = atom(false)
 // Persist only an opaque receipt. A reload or edit after a lost response is not a fresh dispatch.
 const requestKey = atom('pending-dispatch-key', '', { persist: 'plugin' })
 const follow = atom<{ id: string; after: number; provider: ProviderId } | null>(null)
@@ -95,8 +93,6 @@ async function refresh() {
     const stale = next.unreadable ? (read(tasks) ?? []).filter(t => !ids.has(t.id)).slice(0, next.unreadable) : []
     set(tasks, [...next.tasks, ...stale])
     set(enabled, next.settingsRead ? next.enabled : null)
-    // Unreadable settings show the switch off as well as disabled: the agents are told off then.
-    set(suggestOn, !!next.settingsRead && next.suggest === true)
     set(failed, next.unreadable > 0)
     const incoming = next.settingsRead && !next.unreadable ? next.draftId ?? null : null
     set(available, incoming)
@@ -197,20 +193,6 @@ function servicePicker(lang: Lang, provider: ProviderId | null) {
         ))}
       </Toolbar>
     </Box>
-  )
-}
-
-/** Below the composer, so the task box keeps its place. The switch is the owner's only way to turn suggestions on. */
-function suggestRow(lang: Lang) {
-  const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
-  const on = read(suggestOn)
-  return (
-    <Stack gap="xs">
-      <Switch label={t('suggestSwitch')} checked={on} disabled={read(busy) || !read(enabled)} onChange={checked => {
-        if (checked !== read(suggestOn)) void act(lang, async () => error(lang, await plugin.request('tasks.setSuggest', { on: checked })))
-      }} />
-      {on ? <Text muted size="xs">{t('suggestHint')}</Text> : null}
-    </Stack>
   )
 }
 
@@ -360,8 +342,9 @@ function details(row: TaskRow, lang: Lang) {
     const match = (read(tasks) ?? []).filter(r => r.provider === row.provider && r.id.startsWith(short))
     return (
       <Stack gap="xs">
-        {row.pendingDelivery ? <Text size="sm">{statusText(lang, row.status, row.queued, row.stoppedAnswer)} · {t('delivering')} × {row.pendingDelivery}</Text> : null}
+        {row.pendingDelivery ? <Text size="sm">{statusText(lang, row.status, row.queued, row.stoppedAnswer, row.unknownKind)} · {t('delivering')} × {row.pendingDelivery}</Text> : null}
         <Text muted size="sm">{row.pendingDelivery ? t('recover') : t('agent')}</Text>
+        {row.stoppedAnswer ? <Text size="sm">{t('agentStoppedAnswer')}</Text> : unknownNext(lang, row.unknownKind) ? <Text size="sm">{unknownNext(lang, row.unknownKind)}</Text> : null}
         {match.length === 1 && /^[a-f0-9]{32}$/.test(row.id)
           ? <Text size="sm">{[t('query'), SERVICE_NAMES[row.provider] + ' #' + short, t('notAgain')].join(' ').trim()}</Text>
           : null}
@@ -462,7 +445,7 @@ function priority(t: TaskRow): number {
 
 function status(t: TaskRow, lang: Lang) {
   if (t.pendingDelivery) return <Badge tone="warning">{ui(lang, 'delivering')}</Badge>
-  const text = statusText(lang, t.status, t.queued, t.stoppedAnswer)
+  const text = statusText(lang, t.status, t.queued, t.stoppedAnswer, t.unknownKind)
   switch (t.status) {
     case 'needs_input': return <Badge tone="warning">{ui(lang, 'waiting')}</Badge>
     case 'starting':
@@ -476,7 +459,7 @@ function status(t: TaskRow, lang: Lang) {
           : <Text muted size="xs">{ui(lang, 'ended')}</Text>
       }
   }
-  return <Text muted size="xs">{statusText(lang, 'unknown', false, t.stoppedAnswer)}</Text>
+  return <Text muted size="xs">{statusText(lang, 'unknown', false, t.stoppedAnswer, t.unknownKind)}</Text>
 }
 
 function defaultName(task: TaskRow) {
@@ -505,7 +488,6 @@ export default function Panel() {
   return (
     <Stack gap="sm">
       {compose(lang)}
-      {suggestRow(lang)}
       {error ? <Text tone="warning">{ui(lang, 'failedList')}{list?.length ? ' · ' + ui(lang, 'stale') : ''}</Text> : null}
       {error || (list && !read(enabled)) ? <Button size="sm" onPress={refresh}>{ui(lang, 'refresh')}</Button> : null}
       {!error && !list ? <Skeleton lines={2} label={ui(lang, 'loading')} /> : null}

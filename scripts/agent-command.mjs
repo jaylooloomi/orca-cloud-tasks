@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url'
 import { randomBytes, createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promptProblem } from '../src/core/prompt.ts'
+import { REASONS } from '../src/core/types.ts'
+import { reasonToShow } from '../src/core/unknown.ts'
+import { hasAnswer } from '../src/core/agy-answer.ts'
 import { canContinue } from '../src/core/followup.ts'
 import { TaskService } from '../src/core/service.ts'
 import { TaskStore, isTaskRecord } from '../src/core/store.ts'
@@ -255,10 +258,10 @@ function records(db) {
 
 function answer(task) {
   if (task.provider === 'claude' && task.originalTurn !== true) return undefined
-  return task.replyTurn === task.turns && task.lastReply?.trim() ? task.lastReply : undefined
+  return task.replyTurn === task.turns && hasAnswer(task.lastReply) ? task.lastReply : undefined
 }
 
-function summary(task) {
+export function summary(task) {
   const { id, provider, createdAt, updatedAt, status, queued, turns } = task
   return { version: 1, id, provider, createdAt, updatedAt, status, queued, turns, answeredTurn: answer(task) ? turns : undefined }
 }
@@ -280,6 +283,7 @@ function repair(root, db, now) {
     }
   }
   if (changed) persist(root, db)
+  try { refreshReasons(root, tasks) } catch { /* A damaged folder must not block other deliveries. */ }
   for (const task of tasks) {
     if (!db.routes?.[task.id]) continue
     const row = summary(task)
@@ -288,6 +292,62 @@ function repair(root, db, now) {
       if (!checkFile(file, 4096) || readFileSync(file, 'utf8') !== JSON.stringify(row)) write(file, row, 4096)
     } catch { /* A damaged display file must not block other deliveries. */ }
   }
+}
+
+// Old readers reject any extra field of a row, and stop after 512 rows, so the reason of an unknown task
+// lives in reasons/ beside rows/. It holds one enumerated code (never text) and the turn and update of
+// the row it was written with: the feed ignores it when either differs. Other statuses have none.
+export function writeReason(reasons, task) {
+  const file = join(reasons, task.id + '.json')
+  if (task.status !== 'unknown') {
+    try { unlinkSync(file) } catch { /* Nothing to remove. */ }
+    return
+  }
+  const code = reasonToShow(task.evidence ?? [])?.code
+  write(file, { version: 2, turns: task.turns, updatedAt: task.updatedAt, ...(REASONS.includes(code) ? { reason: code } : {}) }, 4096)
+}
+
+// Rows and reasons are brought up to date together, from the private record only, and no service is called.
+// An unknown row that the record does not know keeps only a marker with its own turn, so the feed does not
+// keep asking. A reason whose row is gone or no longer unknown is removed.
+export function refreshReasons(root, tasks) {
+  const rows = directory(join(root, 'rows'), true)
+  const reasons = directory(join(root, 'reasons'), true)
+  const byId = new Map(tasks.map(t => [t.id, t]))
+  const unknownRows = new Map()
+  // A row that cannot be read keeps its reason: only a readable row that is gone, or no longer unknown, frees it.
+  const unreadable = new Set()
+  for (const name of readdirSync(rows).filter(n => /^[a-f0-9]{32}\.json$/.test(n))) {
+    const id = name.slice(0, 32)
+    let row
+    try { row = read(join(rows, name), 4096) } catch { unreadable.add(id); continue }
+    if (row?.status === 'unknown') unknownRows.set(id, { row, file: join(rows, name) })
+  }
+  for (const [id, { row, file }] of unknownRows) {
+    const task = byId.get(id)
+    try {
+      if (task) {
+        const current = summary(task)
+        if (readFileSync(file, 'utf8') !== JSON.stringify(current)) write(file, current, 4096)
+        writeReason(reasons, task)
+      } else {
+        write(join(reasons, id + '.json'), { version: 2, turns: row.turns, updatedAt: row.updatedAt }, 4096)
+      }
+    } catch { /* A damaged file must not block the others; its reason is kept below. */ }
+  }
+  for (const name of readdirSync(reasons).filter(n => /^[a-f0-9]{32}\.json$/.test(n))) {
+    const id = name.slice(0, 32)
+    if (unknownRows.has(id) || unreadable.has(id)) continue
+    try { unlinkSync(join(reasons, name)) } catch { /* Already gone. */ }
+  }
+}
+
+// The row and its reason are written apart: a reason that cannot be written must not stop the row.
+export function writeFeed(root, task, row) {
+  const feed = { row: true, reason: true }
+  try { write(join(directory(join(root, 'rows'), true), task.id + '.json'), row, 4096) } catch { feed.row = false }
+  try { writeReason(directory(join(root, 'reasons'), true), task) } catch { feed.reason = false }
+  return feed
 }
 
 function persist(root, db) {
@@ -579,10 +639,8 @@ async function step(cmd, input, options, root) {
       save()
     }
     publishSlots(root, 'agent', liveCount(service.list()))
-    try {
-      const rows = directory(join(root, 'rows'), true)
-      write(join(rows, id + '.json'), row, 4096)
-    } catch { result.feedUnavailable = true }
+    const feed = writeFeed(root, task, row)
+    if (!feed.row || !feed.reason) result.feedUnavailable = true
   }
   const pending = Object.values(db.inbox ?? {}).findLast(d => d.taskId === id && d.turn === turns && d.owner === owner &&
     d.tool === !!options.tool && d.status === status && d.reply === reply)

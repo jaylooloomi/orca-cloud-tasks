@@ -1,5 +1,5 @@
 import { atom, Box, Button, read, set, Stack, Text } from 'orca'
-import { FILTERS, group, history, MAX_MARKS, PAGE, stamp, type Filter } from './core/history'
+import { FILTERS, group, history, MAX_MARKS, PAGE, signature, stamp, unknownOf, type Filter } from './core/history'
 import { PROVIDERS, type ProviderId } from './core/types'
 import type { TaskRow } from './core/view'
 import { SERVICE_NAMES, ui, type Lang } from './i18n'
@@ -27,7 +27,7 @@ export function refreshHistory(tasks: TaskRow[]) {
   const marks = storedMarks()
   const current = history(tasks.map(task => ({ task })), marks, read(filed), read(status), read(service), PAGE)
   if (!current.archivedCount) set(filed, false)
-  if (read(pending) && read(pending) !== JSON.stringify(current.eligible.sort())) historyChanged()
+  if (read(pending) && read(pending) !== signature('ended', current.eligible) && read(pending) !== signature('unknown', current.unknown)) historyChanged()
 }
 
 export function taskHistory<T extends { task: TaskRow }>(ordered: T[], lang: Lang, disabled: boolean, collapse: () => void) {
@@ -40,7 +40,6 @@ export function taskHistory<T extends { task: TaskRow }>(ordered: T[], lang: Lan
   const view = read(filed) && !inArchive ? history(ordered, marks, false, kind, provider, read(limit)) : snapshot
   const filtered = kind !== 'all' || provider !== null
   const summary = [provider ? SERVICE_NAMES[provider] : '', kind === 'all' ? '' : t(labels[kind])].filter(Boolean).join(' · ')
-  const signature = JSON.stringify([...view.eligible].sort())
   const tools = read(mode)
   const count = (label: string, n: number) => label + ' · ' + n
   function resetView() {
@@ -69,6 +68,20 @@ export function taskHistory<T extends { task: TaskRow }>(ordered: T[], lang: Lan
     set(archived, [...next].slice(-MAX_MARKS))
     set(filed, inArchive && keys.length < view.archivedCount)
     resetView()
+  }
+  // One confirmation for one batch: a change of its set, or of the other batch, cancels it.
+  const batch = (kind: 'ended' | 'unknown', keys: string[], label: 'archiveBatch' | 'archiveUnknown') => {
+    const key = signature(kind, keys)
+    return read(pending) === key ? (
+      <Box direction="row" wrap gap="xs">
+        <Button size="xs" variant="outline" onPress={() => {
+          if (read(pending) === key) move(keys)
+        }}>{count(t('confirmArchive'), keys.length)}</Button>
+        <Button size="xs" variant="ghost" onPress={historyChanged}>{t('archiveCancel')}</Button>
+      </Box>
+    ) : (
+      <Button size="xs" variant="outline" disabled={!keys.length} onPress={() => set(pending, key)}>{count(t(label), keys.length)}</Button>
+    )
   }
   const toggle = (next: 'filter' | 'manage') => {
     historyChanged()
@@ -115,17 +128,8 @@ export function taskHistory<T extends { task: TaskRow }>(ordered: T[], lang: Lan
             {inArchive ? (
               <Button size="xs" variant="outline" disabled={!view.eligible.length}
                 onPress={() => move(view.eligible)}>{count(t('restoreBatch'), view.eligible.length)}</Button>
-            ) : read(pending) === signature ? (
-              <Box direction="row" wrap gap="xs">
-                <Button size="xs" variant="outline" onPress={() => {
-                  if (read(pending) === signature) move(view.eligible)
-                }}>{count(t('confirmArchive'), view.eligible.length)}</Button>
-                <Button size="xs" variant="ghost" onPress={historyChanged}>{t('archiveCancel')}</Button>
-              </Box>
-            ) : (
-              <Button size="xs" variant="outline" disabled={!view.eligible.length}
-                onPress={() => set(pending, signature)}>{count(t('archiveBatch'), view.eligible.length)}</Button>
-            )}
+            ) : batch('ended', view.eligible, 'archiveBatch')}
+            {!inArchive && view.unknown.length ? batch('unknown', view.unknown, 'archiveUnknown') : null}
             {!inArchive && view.archivedCount > 0 ? (
               <Button size="xs" variant="ghost" onPress={switchList}>{count(t('archivedList'), view.archivedCount)}</Button>
             ) : null}
@@ -137,7 +141,7 @@ export function taskHistory<T extends { task: TaskRow }>(ordered: T[], lang: Lan
         <Button size="xs" variant="ghost" onPress={switchList}>{count(t('archivedList'), view.archivedCount)}</Button> : null}
     </Stack>
   )
-  const single = (row: TaskRow) => group(row) === 'ended'
+  const single = (row: TaskRow) => group(row) === 'ended' || unknownOf(row)
     ? <Button size="xs" variant="ghost" disabled={disabled} onPress={() => move([stamp(row)])}>{t(inArchive ? 'restoreOne' : 'archiveOne')}</Button>
     : null
   const more = view.more > 0 ? <Button size="sm" variant="ghost" onPress={() => set(limit, read(limit) + PAGE)}>

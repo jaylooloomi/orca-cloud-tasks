@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.1 (2026-12-26)
+
+- **Ask for cloud work in plain words.** Say 「叫雲端 agent 幫我…」, 「丟到雲端跑」 or "have a cloud agent do this", and the agent sends it once, without asking again. If you do not name a service, it uses the first enabled one: Codex, then Claude, then Antigravity.
+- **Suggest cloud is removed.** Its switch, its setting and its suggestions are gone. Nothing is offered or sent on its own. A value stored by 1.3.0 is ignored.
+- **Codex chats** can reach Cloud Tasks when Codex does not pass the Orca session to the plugin: the chat runs one command in its own shell. Reading works in a real Codex chat on Windows; sending from a Codex chat is not tested yet. A very long task does not fit in the command; use the sidebar.
+- **Archive unknown tasks.** Expanded, **Archive task** works for them, and **Archived** restores them. **Organize → Archive unknown · N** appears when N > 0. Running, queued, waiting, draft and undelivered tasks cannot be archived. Archiving never stops, deletes, checks or sends anything.
+- A task that is still waiting for your answer cannot be archived. If a check finds it still waiting after it was archived, it returns to the list.
+- An unknown task says what is known: terminal closed, no activity for a while, result not readable, not sure it was sent, restarted before sending, stopped with an error, or stopped without an answer found. A Claude task is shown as still working at the last check, or as waiting for your answer when last seen.
+- **Needs attention** no longer counts an Antigravity task that stopped with its answer already in the chat.
+- Tested with a stand-in host that cannot send, not with the installed plugin. Results and limits are in the README.
+
 ## 1.3.0 (2026-12-26)
 
 - Add the **Suggest cloud** switch, off by default, below the panel's task box and in the plugin's settings. While it is on, an agent may ask once per piece of work whether to use a cloud agent for heavy computation, public research or independent parallel analyses. A suggestion never sends, drafts or uses quota. Only an explicit yes leads to one send, through the existing dispatch path.

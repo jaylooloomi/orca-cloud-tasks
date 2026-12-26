@@ -3,6 +3,7 @@
 // shown as received. The types make sure that no code lacks a text in either language.
 import { stoppedWithAnswer } from './core/agy-answer'
 import type { ProviderId, ReasonCode, TaskRecord, TaskStatus } from './core/types'
+import type { UnknownKind } from './core/unknown'
 
 export type Lang = 'en' | 'zh-TW'
 type Both = readonly [en: string, zh: string]
@@ -27,10 +28,49 @@ const STATUS: Record<TaskStatus | 'queued', Both> = {
   unknown: ['Unknown', '狀態不明']
 }
 
-export function statusText(lang: Lang, status: TaskStatus, queued = false, stoppedAnswer = false): string {
+/** What is known about an unknown task. `other` keeps the plain Unknown. */
+const WHY: Record<UnknownKind, Both> = {
+  closed: ['Terminal closed', '終端機已關閉'],
+  silent: ['No activity for a while', '很久沒有動靜'],
+  unreadable: ['Result not readable', '無法讀取結果'],
+  unsent: ['Not sure it was sent', '不確定是否已送出'],
+  restart: ['Restarted before sending', '重新啟動前尚未送出'],
+  error: ['Stopped with an error', '發生錯誤停止'],
+  stopped_no_answer: ['Stopped, no answer found', '已停止，沒有取得答案'],
+  followup_unsent: ['Follow-up not sent', '續問未送出'],
+  unchecked: ['Not checked automatically', '沒有自動檢查'],
+  still_working: ['Still working at the last check', '上次檢查時仍在執行'],
+  waiting_answer: ['Was waiting for your answer when last seen', '上次看到時正在等你回答'],
+  other: STATUS.unknown
+}
+
+/** The next step for an unknown task, or undefined when the plain status is all there is. */
+const NEXT: Record<UnknownKind, Both | undefined> = {
+  closed: ['Check its terminal or session. The plugin cannot tell whether the turn finished.', '請查看它的終端機或對話；外掛無法判斷這一輪是否已完成。'],
+  silent: ['Check its terminal or session. The plugin has not sent anything again.', '請查看它的終端機或對話。外掛沒有重新送出任何內容。'],
+  unreadable: ['Check the service page. The plugin could not read the result.', '請到服務網頁確認結果，外掛無法讀取。'],
+  unsent: ['Check the service page first. Do not send it again.', '請先到服務網頁確認，不要重新送出。'],
+  restart: ['Nothing was handed to the service. Whether to send it again is your choice.', '沒有交給服務。是否重新送出由你決定。'],
+  error: ['Check its terminal or session. It stopped with an error, and the plugin cannot tell whether the work was done.', '請查看它的終端機或對話。它因錯誤停止，外掛無法判斷工作是否已完成。'],
+  stopped_no_answer: ['Open its terminal to see what it did. The plugin cannot tell whether it finished.', '請開啟它的終端機，看它做了什麼。外掛無法判斷是否已完成。'],
+  followup_unsent: ['Nothing was handed to the service. The turn before it is unchanged.', '沒有交給服務，前一輪的結果不受影響。'],
+  unchecked: ['Automatic checks are off, so the plugin will not look again. Check the session yourself.', '自動檢查已關閉，外掛不會再查看。請自行到工作階段確認。'],
+  // The plugin does not check again by itself: press check again, or open the session.
+  still_working: ['The plugin does not check again by itself. Press Check now, or open the session.', '外掛不會自行再查。請按「立即檢查」，或打開這個工作階段。'],
+  waiting_answer: ['Check it in the browser and answer if it still asks.', '請到瀏覽器查看，若仍在詢問就回答。'],
+  other: undefined
+}
+
+export function statusText(lang: Lang, status: TaskStatus, queued = false, stoppedAnswer = false, why?: UnknownKind): string {
   // Only an Antigravity stop with its answer (core/agy-answer.ts). The stored status stays unknown.
   if (status === 'unknown' && stoppedAnswer) return pick(lang, ['Stopped, answer available', '已停止，有答案'])
+  if (status === 'unknown' && why) return pick(lang, WHY[why])
   return pick(lang, STATUS[status === 'pending' && queued ? 'queued' : status] ?? STATUS.unknown)
+}
+
+export function unknownNext(lang: Lang, why: UnknownKind | undefined): string | undefined {
+  const text = why ? NEXT[why] : undefined
+  return text === undefined ? undefined : pick(lang, text)
 }
 
 const REASON: Record<ReasonCode, Both> = {
@@ -172,8 +212,6 @@ export function adviceText(lang: Lang, code: ReasonCode, canCheck: boolean): str
 
 const UI = {
   textOnly: ['Text only · no files', '只送文字 · 不傳專案'],
-  suggestSwitch: ['Suggest cloud', '主動推薦'],
-  suggestHint: ['Agents may ask first. Nothing is sent without your yes. Turning on applies to new chats; turning off applies at once.', 'Agent 可能先詢問你是否用雲端，未經你同意不會送出。開啟只套用於新對話；關閉立即生效。'],
   suggested: ['Agent draft · Source unverified. Review the text and service.', 'Agent 草稿來源未驗證，請核對服務與文字。'],
   shareFirst: ['Check this draft. The first reply may quote your edits and will be shared with chat', '請核對草稿。首輪回覆可能引用你的修改，將分享給原對話'],
   shareClaude: ['Only a verified first reply is shared. It may quote your edits. Chat', '只分享可核實的首輪回覆，可能包含你的修改。原對話'],
@@ -263,6 +301,8 @@ const UI = {
   restoreBatch: ['Restore matches', '還原符合項目'],
   confirmArchive: ['Confirm archive', '確認封存'],
   archiveNote: ['Includes older matches. Moves rows only. You can restore them while retained.', '包含未展開的舊紀錄。只從清單收起，保留期間可還原。'],
+  archiveUnknown: ['Archive unknown', '封存狀態不明'],
+  agentStoppedAnswer: ['The answer is in the original chat.', '答案在原本的對話中。'],
   archiveCancel: ['Cancel', '取消'],
   archivedList: ['Archived', '已封存'],
   backList: ['Back to tasks', '回任務清單'],

@@ -5,6 +5,7 @@ import { offersFollowUp } from './followup'
 import { clip, type Evidence, type ProviderId, type TaskRecord, type TaskStatus } from './types'
 import { scrub } from './private'
 import { stopWay, type StopWay } from './stop'
+import { reasonToShow, unknownKind, type UnknownKind } from './unknown'
 
 const TITLE_CHARS = 160
 const REASON_CHARS = 200
@@ -74,10 +75,13 @@ export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'panel' | 'shortTitl
   stoppedAnswer?: true
   /** Only the follow-up flag goes to the list (core/followup.ts). */
   followUp?: true
+  /** For an unknown task: what is known about it, one enumerated kind (core/unknown.ts). */
+  unknownKind?: UnknownKind
 }
 
 /** Explicit allowlist for tasks.list. A new detail field must never reach the panel by default. */
 export function rowOf(t: TaskRecord): TaskRow {
+  const why = t.status === 'unknown' ? unknownKind(reasonToShow(t.evidence)?.code) : undefined
   return {
     id: t.id,
     ...(t.panel === true ? { panel: true as const } : {}),
@@ -90,13 +94,14 @@ export function rowOf(t: TaskRecord): TaskRow {
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
     turns: t.turns,
-    ...(stoppedWithAnswer({ provider: t.provider, status: t.status, reason: t.evidence.at(-1), reply: t.lastReply, replyTurn: t.replyTurn, turns: t.turns }) ? { stoppedAnswer: true as const } : {})
+    ...(stoppedWithAnswer({ provider: t.provider, status: t.status, reason: t.evidence.at(-1), reply: t.lastReply, replyTurn: t.replyTurn, turns: t.turns }) ? { stoppedAnswer: true as const } : {}),
+    ...(why ? { unknownKind: why } : {})
   }
 }
 
 export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): TaskSummary {
   const environment = t.status === 'pending' && !t.queued ? draftEnvironment : t.environment
-  const last = t.evidence.at(-1)
+  const reason = reasonToShow(t.evidence)
   const stop = stopWay(t)
   return {
     ...rowOf(t),
@@ -104,7 +109,7 @@ export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): 
     workspaceName: t.workspace.name,
     link: t.link,
     cloudId: t.cloudId,
-    reason: last?.detail === undefined ? last : { ...last, detail: clip(last.detail, REASON_CHARS) },
+    reason: reason?.detail === undefined ? reason : { ...reason, detail: clip(reason.detail, REASON_CHARS) },
     ...(t.provider === 'codex' && environment ? { environment } : {}),
     checkedAt: t.checks?.lastAt,
     ...(stop ? { stop } : {}),
