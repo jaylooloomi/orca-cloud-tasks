@@ -49,6 +49,19 @@ function parse(name: string, source: string, now: number): TaskRow | undefined {
     shortTitle: SERVICE_NAMES[provider] + ' #' + id.slice(0, 8) }
 }
 
+/**
+ * The one word that says why the helper failed: the refusal it printed (an enumerated name), a timeout, or that it
+ * printed nothing usable. Anything else is reduced to `no_result`, so no path, ID or other text reaches the log.
+ */
+export function helperKind(error: { code?: unknown; killed?: unknown }, stdout: unknown): string {
+  if (error.killed === true) return 'timeout'
+  try {
+    const word = JSON.parse(String(stdout)).error
+    if (typeof word === 'string' && /^[a-z_]{1,48}$/.test(word)) return word
+  } catch { /* Not a refusal the helper printed. */ }
+  return 'no_result'
+}
+
 /** Folder of the reasons, next to rows/. A 1.3.0 reader rejects any extra field of a row, and stops after 512 rows. */
 const REASONS_DIR = 'reasons'
 
@@ -75,7 +88,8 @@ export class AgentFeed {
   /** Requests made per key in this plugin run. A busy lock writes nothing, so a request may be repeated. */
   private asks = new Map<string, { tries: number; at: number }>()
 
-  constructor(home: string) {
+  /** Told what stopped the helper, as one fixed word (never a path, ID or text), or undefined when a run was clean. */
+  constructor(home: string, private readonly report: (kind: string | undefined) => void = () => {}) {
     this.base = join(home, '.orca-cloud-tasks')
     this.root = join(this.base, 'agent-v1')
     this.lease = join(this.root, 'host.json')
@@ -173,7 +187,10 @@ export class AgentFeed {
     this.pumping = true
     try {
       execFile(node, [ENTRY, '--delivery-pulse'], { env, cwd: this.root, windowsHide: true, timeout: 180000 },
-        () => { this.pumping = false })
+        (error, stdout) => {
+          this.pumping = false
+          this.report(error ? helperKind(error, stdout) : undefined)
+        })
     } catch { this.pumping = false }
   }
 

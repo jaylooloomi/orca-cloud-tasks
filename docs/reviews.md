@@ -372,3 +372,50 @@ Suggest cloud 不得回來：`git grep` 找不到 `suggestCloud`、`suggestRule`
 - 沒有宣稱 macOS 的結果。
 
 尚未測試：Codex 對話中的派工與追問；非常長的任務文字在命令中放不下（改用側欄）；安裝版外掛。
+
+## 1.3.2：背景程序自 1.1.1 起每次啟動都失敗
+
+起因：`scripts/agent.mjs` 的 `--delivery-pulse` 路徑使用 `dirname` 與 `basename`，但只匯入了 `join`（`0131ada` 移除匯入後起）。1.1.1、1.2.0、1.3.0、1.3.1 都有這個錯誤；1.1.0 沒有。外層的 `try` 把錯誤換成 `unavailable_or_unknown_outcome`，所以沒有任何紀錄。沒有測試執行過這個入口。
+
+測試先行：`scripts/agent-pulse.test.mjs` 以真實子程序執行安裝版（`<home>/jaylooloomi.cloud-tasks/<treeHash>`，環境與 `src/agent-feed.ts` 相同，工作目錄為 `agent-v1`，HOME 指向暫存資料夾）。Orca CLI 以 stand-in 代替：Windows 為編譯出來的 `orca.exe`，Ubuntu 為 shell 腳本。修正前的第一個失敗：
+
+```
+AssertionError: expected exit 0, got
+  [ 1, '{"error":"unavailable_or_unknown_outcome"}\n' ]
+```
+
+錯誤雜湊的測試：修正前得到 `unavailable_or_unknown_outcome`，期望 `unverified_install`。
+
+修正匯入後，端到端測試又暴露了下列問題，都在同一次修正中處理：
+
+1. 通知會接連送出。`pump` 每次只處理一組到期通知，但到期索引仍指向過去，舊結果會一組接一組喚醒對話。現在全域每 15 分鐘最多一則（`WAKE_SPACING`，記在資料庫的 `lastWake`）。測試「a backlog of finished results…」。
+2. 一天以上未更新的未知任務，會被背景每次脈衝重新查詢一次。現在與 `capture()` 的規則相同：不再自動查詢，列保留，仍可手動查。測試「an unknown task older than a day…」。
+3. 送出失敗與查詢失敗被吞掉，沒有任何紀錄。現在 `pump` 把它們變成固定種類（`orca_unavailable`、`wake_failed`、`poll_failed`，或 Refusal 的名稱），`AgentFeed` 再把種類交給 worker，由 `orca.log` 每種只記一次（`helperKind` 只接受 `[a-z_]{1,48}`，其餘為 `no_result`）。測試「a notice that the Orca CLI refuses…」與 `src/agent-feed.test.tsx` 的 `helperKind` 測試。
+4. 測試夾具的問題（不是產品）：`FakeProvider` 的完成狀態缺 `code`，使 `records()` 的檢查失敗。真實的 observe 一律帶 `code`（`Reason` 型別要求），因此只修測試。
+
+第一次執行的效果（以剛寫入的資料，以及 5 天前的資料驗證）：
+
+- 不啟動任務、不重送。`pump` 只呼叫 `wait` 與 `agent send`；測試檢查沒有 `terminal` 呼叫，也沒有第二次通知。
+- 舊的未知任務取得原因檔，且不呼叫服務；列與結果都沒有刪除（測試檢查 kv 鍵不變）。
+- 通知每 15 分鐘一則，所有對話合計；每則結果最多兩則（既有規則）。
+- 送出失敗後不立即重試（退避從 2 分鐘起）。
+
+需要你決定：1.3.2 仍會通知一天以前的未交付結果，只是間隔拉開。如果要改成這些結果保持安靜（只留在收件匣），是一行改動；這次沒有改。
+
+1.1.1 到 1.3.1 因此沒有執行的功能（以及其他途徑）：
+
+| 功能 | 1.1.1 到 1.3.1 的情況 | 其他途徑 |
+|---|---|---|
+| 代理派工的任務完成後，通知原對話來取件 | 沒有送出 | 原對話以 `cloud_inbox`、`cloud_wait` 或 `cloud_get` 讀取；結果仍在本機收件匣 |
+| 代理派工任務的背景查詢（Claude 自動檢查、Codex 一天內觀察） | 沒有執行；進度只在原對話呼叫時更新 | 原對話的 `cloud_wait`、`cloud_get` |
+| 舊的未知任務在代理列的原因（1.3.1 的原因檔） | 舊列沒有原因檔，顯示「狀態不明」且沒有種類 | 原對話呼叫 `cloud_get` 時寫入 |
+| 中斷啟動的修復（`repair`） | 背景沒有執行；前景的 `ack` 仍會執行 | 原對話的 `ack` |
+| 側欄派工的任務、面板列、封存 | 不受影響：worker 自有儲存與檢查 | 不需要 |
+
+錯誤的驗證說明（已在文件中校正）：README（兩種語言）、`docs/DELIVERY.md`、`docs/HANDOFF.md` 原本寫出「對話閒置時會被喚醒」與「背景取回答案」。這些只在模擬主機與程序內測試中驗過；安裝版的背景程序在 1.3.2 之前從未成功執行。現已加註。
+
+未驗證（1.3.2 的測試範圍之外）：
+
+- 真實 Orca 中 `orca agent send` 的接受與送達，以及對話是否真的被喚醒（參數形式以 `orca agent send --help` 核對）。
+- 真實的 Codex、Claude、Antigravity 在背景的查詢。
+- 收件匣中既有資料的真實重放（測試用的是合成資料）。

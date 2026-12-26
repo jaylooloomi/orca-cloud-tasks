@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.2 (2026-12-26)
+
+- **Fix the background helper.** From 1.1.1 to 1.3.1 it failed on every start, so these did not run in the background: the wake notice to a chat when an agent-dispatched task finished; the background checks of such tasks; the reason for old unknown tasks in an agent's list; the repair of an interrupted start. Nothing was lost. The answers stayed in Orca, and the original chat could still read them with `cloud_wait`, `cloud_get` or `cloud_inbox`. Sidebar tasks were not affected.
+- The first run after this update starts and sends nothing. It gives old unknown tasks their reasons, with no call to a service. An unknown task that has not changed for a day is not checked again by itself; a check can still be made by hand.
+- Wake notices are spaced: at most one every 15 minutes, across all chats, so a backlog does not wake many chats at once. Each result still gets at most two notices.
+- When the helper fails, Orca's log says once which kind of failure it was, for example `unverified_install`. No path, ID or text is written.
+- New check: `npm run check` finds a name that is used but not declared in the plugin's scripts.
+
 ## 1.3.1 (2026-12-26)
 
 - **Ask for cloud work in plain words.** Say 「叫雲端 agent 幫我…」, 「丟到雲端跑」 or "have a cloud agent do this", and the agent sends it once, without asking again. If you do not name a service, it uses the first enabled one: Codex, then Claude, then Antigravity.

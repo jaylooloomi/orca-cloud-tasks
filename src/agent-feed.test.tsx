@@ -1,6 +1,6 @@
 import { assert, mockHost, mount, mountWorker, test } from 'orca/testing'
 import { settings } from 'orca'
-import { AgentFeed } from './agent-feed'
+import { AgentFeed, helperKind } from './agent-feed'
 import { linkSync, symlinkSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -222,4 +222,12 @@ test('the lease carries no suggestion field', () => {
     feed.setResults(['a receipt'])
     assert.equal('suggest' in read(), false)
   } finally { feed.stop() }
+})
+
+test('a failing helper is named by one fixed word: its refusal, a timeout, or no_result, never its text', () => {
+  assert.equal(helperKind({ code: 1 }, '{"error":"unverified_install"}\n'), 'unverified_install')
+  assert.equal(helperKind({ code: 1, killed: true }, ''), 'timeout')
+  assert.equal(helperKind({ code: 1 }, 'ReferenceError: dirname is not defined at /opt/app/x.mjs:37'), 'no_result')
+  assert.equal(helperKind({ code: 1 }, '{"error":"/opt/app/secret"}'), 'no_result')
+  assert.equal(helperKind({ code: 1 }, '{"error":"' + 'a'.repeat(49) + '"}'), 'no_result')
 })
