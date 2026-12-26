@@ -73,6 +73,12 @@ const KIND: Record<ReasonCode, UnknownKind> = {
   agy_other_conversation: 'unreadable'
 }
 
+// Refused before the text left this computer, so nothing was sent and the agent must not say it was. Every code
+// whose message says "Nothing was sent" is here. Unclear outcomes (launch_unclear, restart_unconfirmed, cli_no_session,
+// codex_outcome_unknown, ...) are not: the service page must be checked before anything is sent again.
+export const REFUSED_BEFORE_SENDING: readonly ReasonCode[] = ['node_missing', 'cli_missing', 'cli_shim', 'cli_start_failed',
+  'folder_missing', 'unsafe_path', 'launch_failed', 'launcher_silent', 'codex_refused', 'follow_up_not_sent', 'restart_unsent']
+
 export function unknownKind(code: ReasonCode | undefined): UnknownKind | undefined {
   return code === undefined ? undefined : KIND[code]
 }

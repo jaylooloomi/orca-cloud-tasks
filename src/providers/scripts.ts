@@ -42,7 +42,7 @@ function canRun(p) {
 // either. One from npm begins with "#!/usr/bin/env node". (Volta outside Windows does not go by PATH: its
 // own starter prefers the copy of the CLI that the project names. That is in the README.)
 const unquoted = (d) => d.replace(/^"(.*)"$/, '$1')
-const PATH = (process.env.PATH || '').split(path.delimiter).filter((d) => path.isAbsolute(unquoted(d)))
+const absolute = (list) => (Array.isArray(list) ? list : []).map((d) => (typeof d === 'string' ? unquoted(d) : '')).filter((d) => path.isAbsolute(d))
 
 function isNodeScript(p) {
   if (/\.[cm]?js$/i.test(p)) return true
@@ -70,8 +70,7 @@ function shimTarget(cmdFile) {
   return undefined
 }
 
-function resolveCli(name) {
-  const dirs = PATH.map(unquoted)
+function resolveCli(name, dirs) {
   if (!WINDOWS) {
     const found = dirs.map((d) => path.join(d, name)).find(canRun)
     return found ? { command: found, args: [] } : { reason: 'cli_missing' }
@@ -192,9 +191,21 @@ function main() {
     }
     prompt = fs.readFileSync(file('prompt.txt'), 'utf8')
   }
-  const cli = resolveCli(spec.cli)
+  // This process's PATH, then the folders of Orca's PATH that the plugin wrote into run.json: a chat's shell can
+  // have a PATH without the CLI or without Node.
+  const own = absolute((process.env.PATH || '').split(path.delimiter))
+  const orca = absolute(spec.hostPath)
+  const dirs = [...new Set([...own, ...orca])]
   // With the text on stdin every argument is a constant or a checked id, so a shell is safe.
-  const viaShell = cli.reason === 'cli_shim' && spec.prompt === 'stdin' && !/["%]/.test(cli.detail) && spec.args.every((a) => /^[A-Za-z0-9._-]+$/.test(a))
+  const bySafeShell = (c) => c.reason === 'cli_shim' && spec.prompt === 'stdin' && !/["%]/.test(c.detail) && spec.args.every((a) => /^[A-Za-z0-9._-]+$/.test(a))
+  const usable = (c) => !c.reason || bySafeShell(c)
+  // The own PATH is searched in full first, shims too: where it has a CLI that can be started, that one is.
+  let cli = resolveCli(spec.cli, own)
+  if (!usable(cli)) {
+    const other = resolveCli(spec.cli, orca)
+    if (usable(other) || cli.reason === 'cli_missing') cli = other
+  }
+  const viaShell = bySafeShell(cli)
   if (cli.reason === 'cli_missing') refuse('cli_missing', spec.cli, 'the "' + spec.cli + '" command was not found on PATH.')
   if (cli.reason === 'cli_shim' && !viaShell) {
     refuse('cli_shim', cli.detail, cli.detail + ' passes its arguments through a command shell, which is not safe for task text. Install the CLI with its own installer.')
@@ -211,7 +222,9 @@ function main() {
 
   // cmd.exe looks for a command in the current folder first, and that is a project: what lies there must
   // not run. A CLI, or the shim it is started through, can look for other programs with cmd.exe.
-  const env = { ...process.env, ...spec.env, PATH: PATH.join(path.delimiter), ...(WINDOWS ? { NoDefaultCurrentDirectoryInExePath: '1' } : { PWD: spec.cwd }) }
+  // On Windows the copy has "Path", and two keys of that name would reach the child process as two variables.
+  const env = { ...process.env, ...spec.env, PATH: dirs.join(path.delimiter), ...(WINDOWS ? { NoDefaultCurrentDirectoryInExePath: '1' } : { PWD: spec.cwd }) }
+  for (const key of Object.keys(env)) if (key !== 'PATH' && /^path$/i.test(key)) delete env[key]
   if (textOnly) {
     for (const key in env) if (/^(ORCA_|GIT_|NODE_OPTIONS$|OLDPWD$|INIT_CWD$)/i.test(key)) delete env[key]
     env.PWD = spec.cwd

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
-import { statusText, unknownNext, type Lang } from '../i18n'
+import { reasonText, statusText, unknownNext, type Lang } from '../i18n'
 import { MAX_EVIDENCE, REASONS, type Evidence, type ReasonCode, type TaskStatus } from './types'
-import { reasonToShow, unknownKind, UNKNOWN_KINDS } from './unknown'
+import { REFUSED_BEFORE_SENDING, reasonToShow, unknownKind, UNKNOWN_KINDS } from './unknown'
 
 it('decides the kind of every reason code, so a new code cannot pass without a decision', () => {
   for (const code of REASONS) assert.ok(UNKNOWN_KINDS.includes(unknownKind(code)!), code)
@@ -49,6 +49,13 @@ it('says what is known for the codes that can end an unknown task, and leaves th
     'codex_done', 'codex_refused', 'codex_turn_failed', 'claude_not_started', 'claude_created',
     'claude_turn_ended', 'claude_stopped', 'agy_working', 'agy_question'] as const)
     assert.equal(unknownKind(code), 'other', code)
+})
+
+it('marks as refused before sending only the codes whose text says that nothing was sent', () => {
+  for (const code of REFUSED_BEFORE_SENDING) assert.match(reasonText('en', code), /nothing was sent|not be sent|not sent/i, code)
+  // Unclear outcomes are never refused before sending: the agent must check the service instead.
+  for (const code of ['launch_unclear', 'restart_unconfirmed', 'cli_no_session', 'codex_outcome_unknown', 'codex_turn_failed'] as const)
+    assert.equal(REFUSED_BEFORE_SENDING.includes(code), false, code)
 })
 
 it('says that a Claude task is still working, or waits for the answer, when a manual check leaves it unknown', () => {

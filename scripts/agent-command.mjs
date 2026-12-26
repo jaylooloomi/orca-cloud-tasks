@@ -1,12 +1,13 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, writeFileSync, chmodSync, unlinkSync } from 'node:fs'
-import { join, dirname, resolve, isAbsolute, relative, sep } from 'node:path'
+import { join, dirname, resolve, isAbsolute, relative, sep, delimiter } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { randomBytes, createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promptProblem } from '../src/core/prompt.ts'
 import { REASONS } from '../src/core/types.ts'
-import { reasonToShow } from '../src/core/unknown.ts'
+import { reasonToShow, REFUSED_BEFORE_SENDING } from '../src/core/unknown.ts'
+import { fullFolder } from '../src/host-path.ts'
 import { hasAnswer } from '../src/core/agy-answer.ts'
 import { canContinue } from '../src/core/followup.ts'
 import { TaskService } from '../src/core/service.ts'
@@ -83,9 +84,10 @@ function checkEmpty(path) {
 
 // An inherited terminal has Orca credentials even when the caller's process was scrubbed.
 export class PrivateRuns extends RunFolders {
-  constructor(base, clis, empty) {
+  constructor(base, clis, empty, host = {}) {
     super(base, clis)
     this.empty = empty
+    this.host = host
   }
   ensureNeutral() {
     checkEmpty(this.empty)
@@ -94,7 +96,8 @@ export class PrivateRuns extends RunFolders {
   create(...args) {
     checkEmpty(this.empty)
     requireThat(args[1].cwd === this.empty)
-    args[1] = { ...args[1], textOnly: true }
+    // The launcher looks for the CLI in its own PATH first, then in the folders that Orca's PATH had.
+    args[1] = { ...args[1], textOnly: true, ...(this.host.path?.length ? { hostPath: this.host.path } : {}) }
     const file = super.create(...args)
     const body = readFileSync(file, 'utf8')
     // Pin the path independently of run.json. A terminal can start well after the request.
@@ -105,9 +108,15 @@ export class PrivateRuns extends RunFolders {
 }
 function providers(base, run, place, host, empty) {
   const clis = cliSource()
-  const runs = new PrivateRuns(base, clis, empty)
+  const runs = new PrivateRuns(base, clis, empty, host)
   const env = { ...process.env }
   for (const key in env) if (/^(ORCA_|GIT_|NODE_OPTIONS$|CODEX_HOME$)/i.test(key)) delete env[key]
+  // Claude and Antigravity start in a terminal of Orca. They ask only whether Node can be found, so their copy has
+  // Orca's folders too. Codex's launcher must see the chat's own PATH apart, to search it before those folders.
+  // On Windows the copy has "Path", and two keys of that name would be two variables.
+  const terminal = { ...env }
+  for (const key of Object.keys(terminal)) if (/^path$/i.test(key)) delete terminal[key]
+  terminal.PATH = [...new Set([...(process.env.PATH ?? '').split(delimiter), ...(host.path ?? [])])].filter(Boolean).join(delimiter)
   const port = new OrcaTerminals({ run })
   port.open = async (title, command) => {
     const { terminal } = await run('terminal', 'create', '--worktree', 'id:' + place, '--title', title, '--command', command, '--keep-open')
@@ -116,8 +125,8 @@ function providers(base, run, place, host, empty) {
   }
   return {
     codex: new CodexProvider({ runs, env, node: process.execPath }),
-    claude: new ClaudeProvider({ runs, port, env, originalOnly: true, autoCheck: () => host.autoCheck, check: new ClaudeChecks(clis).run }),
-    antigravity: new AntigravityProvider({ runs, port, env })
+    claude: new ClaudeProvider({ runs, port, env: terminal, originalOnly: true, autoCheck: () => host.autoCheck, check: new ClaudeChecks(clis).run }),
+    antigravity: new AntigravityProvider({ runs, port, env: terminal })
   }
 }
 function validate(cmd, input) {
@@ -204,7 +213,9 @@ function currentHost(root) {
   requireThat(host.version === 1 && isAbsolute(host.entry) && resolve(host.entry) === entry &&
     Number.isSafeInteger(host.updatedAt) && age >= 0 && age <= 60000 &&
     Number.isInteger(host.maxLive) && host.maxLive >= 1 && host.maxLive <= 4 && typeof host.autoCheck === 'boolean' &&
-    Object.keys(names).every(k => typeof host.enabled?.[k] === 'boolean'), 'invalid_lease')
+    Object.keys(names).every(k => typeof host.enabled?.[k] === 'boolean') &&
+    (host.path === undefined || (Array.isArray(host.path) && host.path.length <= 64 &&
+      host.path.every(d => typeof d === 'string' && d.length <= 2048 && fullFolder(d)))), 'invalid_lease')
   return host
 }
 
@@ -536,7 +547,7 @@ async function step(cmd, input, options, root) {
   // Keep provider observations across polling steps while reloading committed state under the lock.
   options.currentHost = host
   if (!options.providers) {
-    options.providers = providers(base, options.run, place, { get autoCheck() { return options.currentHost.autoCheck } }, empty)
+    options.providers = providers(base, options.run, place, { get autoCheck() { return options.currentHost.autoCheck }, get path() { return options.currentHost.path } }, empty)
     for (const adapter of Object.values(options.providers)) {
       const observe = adapter.observe.bind(adapter)
       adapter.observe = (task, look) => observe(task, { ...look, awakeSince: options.awakeSince })
@@ -630,6 +641,11 @@ async function step(cmd, input, options, root) {
   const says = last?.code === 'claude_stopped' ? last.detail : undefined
   const result = { ...row, shortTitle: names[provider] + ' #' + id.slice(0, 8), reply,
     reason: last?.code, ...(says ? { says } : {}), terminal: task.terminalId, link: task.link }
+  // Said in the result itself, so that an agent cannot read "failed" as "sent". Not set when the outcome is unclear.
+  if (REFUSED_BEFORE_SENDING.includes(last?.code)) {
+    result.sent = false
+    result.action = 'Nothing was sent. Tell the owner that the task was not sent, and do not say that it was sent.'
+  }
   if (cmd !== 'get') {
     const route = db.routes?.[id]
     if (route && route.turn === turns) {
