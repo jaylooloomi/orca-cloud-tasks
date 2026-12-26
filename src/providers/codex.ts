@@ -36,10 +36,10 @@ export interface CodexOptions {
   node?: string
   env?: NodeJS.ProcessEnv
   /**
-   * The agent command's way to start: the running plugin starts the launcher, because a chat can end every process
-   * of its command (see agent-starts.ts). Resolves to false when no launcher has shown itself.
+   * For an Antigravity chat, which ends every process of its command: the running plugin builds the run folder and
+   * starts the launcher (see agent-starts.ts). Resolves to false when no launcher has shown itself.
    */
-  start?: (dir: string, env: NodeJS.ProcessEnv) => Promise<boolean>
+  start?: (task: TaskRecord) => Promise<boolean>
   now?: () => number
 }
 
@@ -59,19 +59,24 @@ export class CodexProvider implements Provider {
   async launch(task: TaskRecord, prompt: string): Promise<Partial<TaskRecord>> {
     const { runs, env = process.env } = this.options
     const args = task.cloudId ? resumeArgs(task.cloudId) : startArgs(task.environment)
-    const dir = task.runDir!
-    // No terminal here, but the "node" of a version manager can hand this path to cmd.exe without quotes.
-    refuseUnsafe(dir)
-    const script = runs.create(dir, { cli: 'codex', args, prompt: 'stdin', cwd: runs.ensureNeutral(), textOnly: task.panel }, prompt)
     if (this.options.start) {
-      // Taking the text back proves that nothing was sent. It fails when a launcher has the text after all.
-      if (!(await this.options.start(dir, env)) && runs.withdraw(task)) {
+      // Nothing is written here. Taking the text back proves that nothing was sent; it fails when a launcher has it.
+      if (!(await this.options.start(task)) && runs.withdraw(task)) {
         throw new LaunchError({ code: 'launch_failed', detail: 'the running Cloud Tasks plugin did not start it' }, true)
       }
       return {}
     }
-    // Through a helper, which resolves Node through version managers.
-    const child = spawn(this.options.node ?? 'node', [script, 'detach'], { cwd: dir, env, stdio: 'ignore', windowsHide: true })
+    const dir = task.runDir!
+    // No terminal here, but the "node" of a version manager can hand this path to cmd.exe without quotes.
+    refuseUnsafe(dir)
+    const script = runs.create(dir, { cli: 'codex', args, prompt: 'stdin', cwd: runs.ensureNeutral(), textOnly: task.panel }, prompt)
+    // The Agent command knows its Node executable. Detach the launcher in the first spawn:
+    // on Windows the command can exit and take a non-detached helper with it before it runs.
+    // The desktop worker still needs the helper to resolve Node through version managers.
+    const direct = this.options.node === process.execPath
+    const child = spawn(this.options.node ?? 'node', [script, direct ? 'alone' : 'detach'], {
+      cwd: dir, env, stdio: 'ignore', windowsHide: true, detached: direct
+    })
     await new Promise<void>((resolve, reject) => {
       child.once('spawn', resolve)
       child.once('error', (err: NodeJS.ErrnoException) =>

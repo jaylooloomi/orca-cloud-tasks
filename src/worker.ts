@@ -115,6 +115,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const activeAgentCount = () => external.filter(t => isLive(t.status)).length
   const shared = new Set<string>()
   let resultsAllowed = false
+  let codexAllowed = false
   const syncResults = (): string[] => {
     if (!feed || stopped || !resultsAllowed) return []
     try { return publishResults(homedir(), service.list(), shared) }
@@ -131,6 +132,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       (!('maxLive' in values) || values.maxLive === policy.maxLive)
     const enabled = valid ? policy.enabled : { codex: false, claude: false, antigravity: false }
     resultsAllowed = !!valid
+    codexAllowed = enabled.codex
     feed.publish({ enabled, maxLive: policy.maxLive, autoCheck: !!valid && checksBySelf(values), results: syncResults() }, liveCount(service.list()))
     const rows = feed.rows(Date.now(), !!valid && clis === 'installed').filter(row => !service.get(row.id))
     const previous = new Map(external.map(row => [row.id, row]))
@@ -283,6 +285,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     // Reading can write the mark. To read again for that would never end while the mark does not come back.
     if (!settings.changed(key)) return
     resultsAllowed = false
+    codexAllowed = false
     // The event has only a key. A quick off/on may already read as enabled, so invalidate
     // the previous queue grant for that provider on either edge, without waiting for a slot.
     const provider = (['codex', 'claude', 'antigravity'] as const).find(p => key === p + 'Enabled')
@@ -291,7 +294,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (feed) background('lease', syncFeed())
     background('settings', loaded().then(() => settings.read()).then(changed))
   })
-  const stopStarts = feed && serveStarts(join(homedir(), '.orca-cloud-tasks', 'agent-v1'))
+  const stopStarts = feed && serveStarts(join(homedir(), '.orca-cloud-tasks', 'agent-v1'), { enabled: () => codexAllowed })
   const pulse = feed && setInterval(() => background('lease', syncFeed()), 10_000)
   const ticker = setInterval(look, TICK_MS)
   const cleaner = setInterval(clean, CLEAN_UP_MS)

@@ -27,7 +27,7 @@ const LEASE_LIMIT = 16384
  * The absolute folders of PATH in this process (Orca's own, which is the full one). A shell of a chat can have a
  * reduced PATH, which is why the helper gets these too. Short and checked: a relative entry means a project folder.
  */
-function hostPath(): string[] {
+export function hostPath(): string[] {
   const dirs: string[] = []
   let length = 0
   for (const raw of (process.env.PATH ?? '').split(delimiter)) {
@@ -55,8 +55,17 @@ function fitted<T extends { path?: string[]; results?: string[] }>(lease: T): st
   return body
 }
 
+/** Node in a folder of this process's own PATH, never of a project. */
+export function nodeOnPath(): string | undefined {
+  const executable = process.platform === 'win32' ? 'node.exe' : 'node'
+  return (process.env.PATH ?? '').split(delimiter).map(dir => dir.replace(/^"(.*)"$/, '$1'))
+    .filter(isAbsolute).map(dir => join(dir, executable)).find(file => {
+      try { return statSync(file).isFile() } catch { return false }
+    })
+}
+
 /** Resolve from the desktop or its bundled Bun host, never a project directory or PATH. */
-function bundledCli(): string | undefined {
+export function bundledCli(): string | undefined {
   const bin = dirname(process.execPath)
   const runtime = basename(bin) === 'bun-aot' && basename(dirname(bin)) === 'runtime'
   const resource = runtime ? dirname(dirname(bin))
@@ -211,11 +220,7 @@ export class AgentFeed {
   private pulse(): void {
     const root = dirname(dirname(ENTRY))
     if (basename(dirname(root)) !== 'jaylooloomi.cloud-tasks' || !/^[a-f0-9]{64}$/.test(basename(root))) return
-    const executable = process.platform === 'win32' ? 'node.exe' : 'node'
-    const node = (process.env.PATH ?? '').split(delimiter).map(dir => dir.replace(/^"(.*)"$/, '$1'))
-      .filter(isAbsolute).map(dir => join(dir, executable)).find(file => {
-        try { return statSync(file).isFile() } catch { return false }
-      })
+    const node = nodeOnPath()
     if (!node) return
     const env = { ...process.env }
     for (const key in env) if (/^(ORCA_|GIT_|NODE_OPTIONS$|NODE_PATH$|OLDPWD$|INIT_CWD$)/i.test(key)) delete env[key]

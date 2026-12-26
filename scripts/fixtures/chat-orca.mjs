@@ -17,7 +17,7 @@ function answer() {
   if (kind === 'plugin' && action === 'list') return { plugins: [plugin] }
   if (kind === 'mcp' && action === 'list') return { servers: [{ pluginKey: plugin.pluginKey, agentsOff: [], enabledForNewWorkspaces: true, disabledWorkspaceCount: 0 }] }
   if (kind === 'agent' && action === 'show') return { orcaSessionId: session, kind: 'chat', state: 'working',
-    places: [{ orcaSessionId: session, hostId: 'local', worktreeId: 'demo::/demo', agent: 'codex' }] }
+    places: [{ orcaSessionId: session, hostId: 'local', worktreeId: 'demo::/demo', agent: readFileSync(join(world, 'agent.txt'), 'utf8') }] }
   if (kind === 'terminal' && action === 'create') {
     const handle = 'term-' + Date.now()
     const file = join(world, 'terminals', handle)

@@ -23,7 +23,7 @@ import { ClaudeChecks } from '../src/providers/claude-check.ts'
 import { AntigravityProvider } from '../src/providers/antigravity.ts'
 import { cliSource } from '../src/providers/clis.ts'
 import { OrcaTerminals } from './orca-terminals.mjs'
-import { agentLauncher, requestStart } from '../src/agent-starts.ts'
+import { agentLauncher, requestStart, textHash } from '../src/agent-starts.ts'
 import { verifiedSource } from './mcp-server.mjs'
 import { capabilities } from './capabilities.mjs'
 
@@ -105,7 +105,16 @@ export class PrivateRuns extends RunFolders {
     return file
   }
 }
-function providers(root, base, run, place, host, empty) {
+// How Codex's launcher starts. An Antigravity chat ends every process of its command, so there the running plugin
+// starts it, and only for a direct dispatch. Its MCP server is not ended with a command: that one can start the
+// rest itself. Any other chat starts it here, inside its own limits.
+function codexStart(root, { agent, direct, tool }) {
+  if (agent !== 'antigravity') return { node: process.execPath }
+  if (direct) return { start: task => requestStart(root, task) }
+  // Through a command there is no start that lasts: refused before the text is handed over.
+  return tool ? { node: process.execPath } : { start: async () => false }
+}
+function providers(root, base, run, place, host, empty, origin) {
   const clis = cliSource()
   const runs = new PrivateRuns(base, clis, empty, host)
   const env = { ...process.env }
@@ -123,7 +132,7 @@ function providers(root, base, run, place, host, empty) {
     return terminal.handle
   }
   return {
-    codex: new CodexProvider({ runs, env, start: (dir, own) => requestStart(root, dir, own) }),
+    codex: new CodexProvider({ runs, env, ...codexStart(root, origin) }),
     claude: new ClaudeProvider({ runs, port, env: terminal, originalOnly: true, autoCheck: () => host.autoCheck, check: new ClaudeChecks(clis).run }),
     antigravity: new AntigravityProvider({ runs, port, env: terminal })
   }
@@ -203,7 +212,9 @@ async function authorize(root, session, run, tool) {
       owned[0].enabledForNewWorkspaces === true && owned[0].disabledWorkspaceCount === 0, 'scope_unverified')
   }
   return { host: currentHost(root), session, owner: hash(session, p.worktreeId), place: p.worktreeId,
-    chat: shown.kind === 'chat', busy: p.state === 'working', installHash: source.contentHash }
+    chat: shown.kind === 'chat', busy: p.state === 'working', installHash: source.contentHash,
+    // Orca's word for this session, never the caller's.
+    agent: p.agent }
 }
 
 function currentHost(root) {
@@ -546,7 +557,8 @@ async function step(cmd, input, options, root) {
   // Keep provider observations across polling steps while reloading committed state under the lock.
   options.currentHost = host
   if (!options.providers) {
-    options.providers = providers(root, base, options.run, place, { get autoCheck() { return options.currentHost.autoCheck }, get path() { return options.currentHost.path } }, empty)
+    options.providers = providers(root, base, options.run, place, { get autoCheck() { return options.currentHost.autoCheck }, get path() { return options.currentHost.path } }, empty,
+      { agent: context.agent, direct, tool: !!options.tool })
     for (const adapter of Object.values(options.providers)) {
       const observe = adapter.observe.bind(adapter)
       adapter.observe = (task, look) => observe(task, { ...look, awakeSince: options.awakeSince })
@@ -592,7 +604,7 @@ async function step(cmd, input, options, root) {
         db.keys[id] = access
         db.grants[grant] = key
         db.owners[id] = owner
-        db.requests[key] = { id, fingerprint, smoke, direct, turn: start ? 1 : input.after + 1 }
+        db.requests[key] = { id, fingerprint, smoke, direct, turn: start ? 1 : input.after + 1, at: Date.now(), text: textHash(input.prompt.trim()) }
         if (direct) {
           db.routes ??= {}
           address(root, owner, session)

@@ -133,7 +133,7 @@ function install(w, name, program, kind) {
  * Builds the world. `source`: the plugin's files to install (this repository, or an export of another commit).
  * `clis`: the vendor CLIs that Orca's PATH has, each 'npm' or 'volta'.
  */
-export async function chatWorld({ source = REPO, clis = { codex: 'volta', claude: 'npm', agy: 'npm' }, codeword = 'quartz-heron-7319', chatCodex, gated = false, starts = true } = {}) {
+export async function chatWorld({ source = REPO, clis = { codex: 'volta', claude: 'npm', agy: 'npm' }, codeword = 'quartz-heron-7319', chatCodex, gated = false, starts = true, agent = 'codex' } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ct-chat-')))
   const home = join(dir, 'home')
   const bin = join(dir, 'cli-bin')
@@ -176,6 +176,8 @@ export async function chatWorld({ source = REPO, clis = { codex: 'volta', claude
 
   const w = { dir, home, bin, volta, node, root, hash, codeword, orcaCli }
   writeFileSync(join(dir, 'codeword.txt'), codeword)
+  // What Orca says the chat is.
+  writeFileSync(join(dir, 'agent.txt'), agent)
   // The stand-in app then keeps the lease fresh and starts no launcher.
   if (!starts) writeFileSync(join(dir, 'no-starts'), '')
   for (const [name, kind] of Object.entries(clis)) {
@@ -210,10 +212,11 @@ export async function chatWorld({ source = REPO, clis = { codex: 'volta', claude
     const all = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []
     return name ? all.filter(c => c.name === name) : all
   }
+  w.endApp = () => new Promise(r => { host.once('exit', r); host.kill() })
   w.close = async () => {
     writeFileSync(join(dir, 'quit'), '')
     writeFileSync(join(dir, 'go'), '')
-    await Promise.race([new Promise(r => host.once('exit', r)), sleep(5000)])
+    if (host.exitCode === null && host.signalCode === null) await Promise.race([new Promise(r => host.once('exit', r)), sleep(5000)])
     host.kill()
     // A program that was just told to end can hold its folder for a moment (Antigravity waits in its terminal).
     for (let tries = 0; ; tries++) {

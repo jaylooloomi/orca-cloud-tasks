@@ -1,10 +1,10 @@
 // A chat that ends every process of its command, as Antigravity's command tool does with a Windows job object,
 // while the CLI is still at work. See scripts/fixtures/chat-world.mjs. CT_PLUGIN_SOURCE names another export of the
-// plugin to install: 1.3.4 fails the first two tests.
+// plugin to install: 1.3.4 fails the five tests that need the plugin to start the run, and passes the other three.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { CAN_RUN, chatCall, chatWorld, mcpServer, WINDOWS } from './fixtures/chat-world.mjs'
 
 const source = process.env.CT_PLUGIN_SOURCE || undefined
@@ -18,7 +18,7 @@ async function until(what, found) {
 }
 
 async function setUp(t, options, server) {
-  const w = await chatWorld({ source, clis: { codex: 'volta' }, ...options })
+  const w = await chatWorld({ source, clis: { codex: 'volta' }, agent: 'antigravity', ...options })
   const mcp = await mcpServer(w, server)
   t.after(async () => {
     writeFileSync(join(w.dir, 'release'), '')
@@ -84,4 +84,30 @@ test('a launcher that vanishes without an end: the run was cut off, and nothing 
   assert.match(result.action, /cut off.*may or may not have received/)
   assert.equal(result.sent, undefined)
   assert.equal(w.calls('codex').length, 1)
+})
+
+for (const agent of ['codex', 'claude']) {
+  test(`a ${agent} chat keeps the direct start: the plugin is not asked`, { skip, timeout: 180000 }, async t => {
+    const { w, mcp } = await setUp(t, { agent, starts: false })
+    const call = (name, args) => chatCall(w, mcp, name, args)
+    const started = await call('cloud_dispatch', { provider: 'codex', prompt, requestId })
+    await finish(w, call, started)
+    assert.equal(existsSync(join(w.home, '.orca-cloud-tasks', 'agent-v1', 'starts')), false)
+  })
+}
+
+test('an Antigravity chat cannot choose the program: its own PATH is not used by the plugin', { skip, timeout: 180000 }, async t => {
+  const { w, mcp } = await setUp(t, { clis: { codex: 'npm' }, chatCodex: 'slate-otter-2046' })
+  const call = (name, args) => chatCall(w, mcp, name, args, { path: [w.chatBin, w.node].join(delimiter) })
+  await finish(w, call, await call('cloud_dispatch', { provider: 'codex', prompt, requestId }))
+})
+
+test('the app that started the run is ended: the run goes on (a stand-in app, not Orca)', { skip, timeout: 180000 }, async t => {
+  const { w, mcp } = await setUp(t, { gated: true }, { session: true })
+  const started = await mcp.call('cloud_dispatch', { provider: 'codex', prompt, requestId })
+  await until('the CLI to have the text', () => w.calls('codex').length)
+  await w.endApp()
+  writeFileSync(join(w.dir, 'release'), '')
+  const events = join(w.home, '.orca-cloud-tasks', 'agent-v1', 'jobs', 'runs', started.id + '-1', 'events.jsonl')
+  await until('the end of Codex', () => readFileSync(events, 'utf8').includes('"type":"exit"'))
 })
