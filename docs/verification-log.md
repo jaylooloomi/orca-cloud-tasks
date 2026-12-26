@@ -675,3 +675,13 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 本提交相對 `434934e` 只改文件。發布提交的三次 L1 與三平台 CI 結果寫在 GitHub 發布說明，因為寫進這裡會再產生新的提交。
 - L3：主動推薦開關的畫面截圖尚未取得，寬 300 px 也未目視。擁有者決定先發布，之後補拍。
 - 未測：Orca 實機寫入這個開關、安裝版外掛中的真實對話、Codex、Antigravity。
+
+### 2026-12-26　1.3.1 Antigravity 測試與預設開啟（替身主機，未發送）
+
+- 機制：見 SUGGEST-CLOUD.md「Antigravity」一段。`--settings` 拒絕 `mcpServers`；工作資料夾的 `.agents/mcp_config.json` 會載入；`instructions` 不在內文；工具說明只在 `eager` 時進入內文。
+- 基準（1.3.0，agy，17 次）：`cloud_capabilities` 呼叫 0 次，提議 0 次。
+- 一次調整（tools/list 依開關改寫 `cloud_capabilities` 的說明，開關關閉時與 1.3.0 逐位元相同）：單次篩選 S1–S4 提議 4/4；S5 提議；S6 未提議（先嘗試 shell，被拒絕）；N、U 各 0 提議。
+- 最終（agy，S、N、U 各三次，X1–X4 各一次）：S 15/18，N 0/24，U 0/9，X3 0，X1、X2 第一輪提議、第二輪不再問；X4 第一輪本機嘗試，第二輪送出一次，替身拒絕。
+- 最終（Claude，同一套，claude-sonnet-5-6）：S 18/18，N 0/24，U 0/9，X3 0，X1、X2 同上，X4 送出一次，替身拒絕。
+- 事故：一次探測中 agy 的 shell 實際執行了真正的 `codex --version`（輸出 codex-cli 0.179.0）。當時替身 PATH 排在後面，且 deny 規則只比對完整文字。之後 agy 不給 shell 權限。未送出任何雲端任務。
+- 1.3.1 預設開啟：`src/core/settings.test.ts` 新增 5 組（新安裝、1.2.0/1.3.0 升級、明確開與關、無法讀取、遺失檔案）共 17 項通過。`src/worker.test.ts` 與 `src/agent-feed.test.tsx` 需要 `orca` 套件，只能在 `orca plugin test` 中執行，此處未執行。

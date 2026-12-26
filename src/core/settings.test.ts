@@ -170,3 +170,77 @@ describe('the settings', () => {
     assert.equal(file.own.suggestCloud, true)
   })
 })
+
+/**
+ * Orca as it really answers: the stored values over the manifest defaults, and only the defaults while it cannot
+ * read the file. So a default of true must never be taken for a value that was read.
+ */
+function orca(own: Record<string, unknown>, kv = memoryKv([['format', 1]])) {
+  const file = {
+    own,
+    held: false,
+    get: async () => ({ ...DEFAULTS, ...(file.held ? {} : file.own) }) as Record<string, unknown>,
+    set: async (key: string, value: unknown) => {
+      if (file.held) throw new Error('could not be read; refusing to overwrite it')
+      file.own = { ...file.own, [key]: value }
+    }
+  }
+  return { file, kv, settings: new Settings(file, kv) }
+}
+
+describe('the suggestion switch is on by default', () => {
+  it('is on for a fresh install, and for an update from 1.2.0 or 1.3.0 that never stored it', async () => {
+    assert.equal(DEFAULTS.suggestCloud, true)
+    assert.equal((await orca({}).settings.sure()).suggestCloud, true)
+    // 1.3.0 had marked the file, but the person never touched the switch.
+    assert.equal((await orca({ format: 1, retentionDays: 90 }, memoryKv([['format', 1], ['settings', true]])).settings.sure()).suggestCloud, true)
+    // 1.2.0 never marked anything: the first read marks it and the default applies.
+    assert.equal((await orca({ retentionDays: 7 }).settings.sure()).suggestCloud, true)
+  })
+
+  it('an owner who turned it off stays off, and one who turned it on stays on', async () => {
+    assert.equal((await orca({ format: 1, suggestCloud: false }).settings.sure()).suggestCloud, false)
+    assert.equal((await orca({ format: 1, suggestCloud: true }).settings.sure()).suggestCloud, true)
+    // A stored true equal to the new default is still a value that was read, not a lost file.
+    const kv = memoryKv([['format', 1], ['settings', true]])
+    assert.equal((await orca({ format: 1, suggestCloud: true, retentionDays: 90 }, kv).settings.sure()).suggestCloud, true)
+  })
+
+  it('unreadable settings are not sure, so the default true is never taken as a read value', async () => {
+    // Read as off earlier in this run: while held, what was read stays the answer, and it is not sure.
+    const read = orca({ format: 1, suggestCloud: false })
+    await read.settings.sure()
+    read.file.held = true
+    await unsure(read.settings)
+    const known = await read.settings.known()
+    assert.equal(known.sure, false)
+    assert.equal(known.values.suggestCloud, false)
+    // Never read, and held: the answer is the manifest default true, but it is not sure, so nothing turns on.
+    const never = orca({ format: 1 })
+    never.file.held = true
+    await unsure(never.settings)
+    const shown = await never.settings.known()
+    assert.equal(shown.sure, false)
+    assert.equal(shown.values.suggestCloud, true)
+  })
+
+  it('a lost file is not sure either, also when the lost file had stored true', async () => {
+    // Marked earlier, now answers only defaults with no mark of ours: lost, not a fresh install.
+    const kv = memoryKv([['format', 1], ['settings', true]])
+    const lost = orca({}, kv)
+    await unsure(lost.settings)
+    const withSetting = orca({ suggestCloud: true, retentionDays: 90 }, kv)
+    assert.equal((await withSetting.settings.sure()).suggestCloud, true, 'a readable file with its mark still reads its own value')
+    const again = orca({}, memoryKv([['format', 1], ['settings', true]]))
+    await unsure(again.settings)
+  })
+
+  it('the first write of the switch is kept, and a later read sees it', async () => {
+    const { file, settings } = orca({})
+    await settings.set('suggestCloud', false)
+    assert.equal(file.own.suggestCloud, false)
+    assert.equal((await settings.sure()).suggestCloud, false)
+    await settings.set('suggestCloud', true)
+    assert.equal((await settings.sure()).suggestCloud, true)
+  })
+})

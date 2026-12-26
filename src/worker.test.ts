@@ -76,7 +76,7 @@ function storage(data: Record<string, unknown> = {}) {
  * the manifest and no error, and refuses to write (measured with the class from its program, 1.4.320).
  */
 function settingsFile(own: Record<string, unknown>) {
-  const defaults = { maxLive: 2, codexEnabled: true, codexEnvironment: '', claudeEnabled: true, claudeAutoCheck: true, antigravityEnabled: true, notifications: true, retentionDays: 7 }
+  const defaults = { maxLive: 2, codexEnabled: true, codexEnvironment: '', claudeEnabled: true, claudeAutoCheck: true, antigravityEnabled: true, suggestCloud: true, notifications: true, retentionDays: 7 }
   const file = { own, held: false, results: {} as Record<string, unknown> }
   file.results = {
     'settings.get': () => ({ settings: { ...defaults, ...(file.held ? {} : file.own) } }),
@@ -258,17 +258,18 @@ describe('the worker', () => {
     assert.equal(w.calls().length, before)
   })
 
-  test('the panel sets the suggestion switch, the list shows it, and an unreadable setting is neither written nor shown on', async () => {
+  test('the panel shows the suggestion switch on by default, sets it, and an unreadable setting is neither written nor shown on', async () => {
     const file = settingsFile({ format: 1 })
     const { worker } = await start({ results: file.results })
-    assert.equal((await list(worker)).suggest, false)
-    assert.deepEqual(await worker.request('tasks.setSuggest', { on: true }), { ok: true })
-    assert.equal(file.own.suggestCloud, true)
     assert.equal((await list(worker)).suggest, true)
+    assert.deepEqual(await worker.request('tasks.setSuggest', { on: false }), { ok: true })
+    assert.equal(file.own.suggestCloud, false)
+    assert.equal((await list(worker)).suggest, false)
     assert.deepEqual(await worker.request('tasks.setSuggest', { on: 'yes' } as never), { ok: false, code: 'task_changed' })
     file.held = true
-    assert.deepEqual(await worker.request('tasks.setSuggest', { on: false }), { ok: false, code: 'settings_unread' })
-    assert.equal(file.own.suggestCloud, true)
+    assert.deepEqual(await worker.request('tasks.setSuggest', { on: true }), { ok: false, code: 'settings_unread' })
+    assert.equal(file.own.suggestCloud, false)
+    // Held, the answer is the manifest default true, but it is not sure: the panel shows off.
     assert.equal((await list(worker)).suggest, false)
   })
 

@@ -124,7 +124,10 @@ test('publishes a private lease and reads inert agent rows alongside local tasks
       await until(() => read().enabled.claude === false, 'settings')
       await person.unmount()
       assert.equal(read().autoCheck, false)
-      // The switch is written into the lease only while it is on. Off leaves the 1.2.0 lease unchanged.
+      // The switch is on by default. Off leaves the 1.2.0 lease unchanged, so set it off first.
+      const off = await mount({ default: () => null, setup: () => void settings.set('suggestCloud', false) }, { host })
+      await off.unmount()
+      await until(() => !('suggest' in read()), 'suggestion switch off')
       assert.equal('suggest' in read(), false)
       const switched = await mount({ default: () => null, setup: () => void settings.set('suggestCloud', true) }, { host })
       await until(() => read().suggest === true, 'suggestion switch')
