@@ -1,6 +1,8 @@
 // The worker as Orca runs it (`orca plugin test`): Orca's mock host, the real providers, fake CLIs.
 // The home folder is replaced first, and CLIs may come from the test folder only, so no test can reach
 // your own files or a real CLI.
+import { mkdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { settings } from 'orca'
 import { afterEach, assert, describe, hostError, mockHost, mount, mountWorker, test as anyTest, type MockHost, type MockHostOptions, type TestWorker } from 'orca/testing'
 import type { TaskDetail } from './core/view'
@@ -268,6 +270,21 @@ describe('the worker', () => {
     assert.deepEqual(await worker.request('tasks.setSuggest', { on: false }), { ok: false, code: 'settings_unread' })
     assert.equal(file.own.suggestCloud, true)
     assert.equal((await list(worker)).suggest, false)
+  })
+
+  test('a switch change that cannot be passed on to agents is reported as not done, and the setting stays as saved', async () => {
+    const file = settingsFile({ format: 1 })
+    const { worker } = await start({ results: file.results })
+    // A folder where the lease file belongs makes the lease write fail. The setting is already saved.
+    const lease = join(home, '.orca-cloud-tasks', 'agent-v1', 'host.json')
+    rmSync(lease, { force: true })
+    mkdirSync(lease, { recursive: true })
+    try {
+      assert.equal((await worker.request('tasks.setSuggest', { on: true })).ok, false)
+      assert.equal(file.own.suggestCloud, true)
+    } finally {
+      rmSync(lease, { recursive: true, force: true })
+    }
   })
 
   describe('when Orca cannot read the settings', () => {
