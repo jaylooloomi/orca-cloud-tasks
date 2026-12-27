@@ -568,7 +568,8 @@ describe('run folders', () => {
     // Deny reads but permit deletion, so the lock itself cannot protect the stop file.
     const shell = join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     const lock = spawn(shell, ['-NoProfile', '-NonInteractive', '-Command',
-      "$f = [IO.File]::Open($env:EVENT_FILE, 'Open', 'Read', 'Delete'); try { [Console]::ReadLine() } finally { $f.Dispose() }"
+      // Refused while the test itself is reading the file, so it tries again.
+      "for ($i = 0; !$f -and $i -lt 1000; $i++) { try { $f = [IO.File]::Open($env:EVENT_FILE, 'Open', 'Read', 'Delete') } catch { Start-Sleep -Milliseconds 5 } }; try { [Console]::ReadLine() } finally { $f.Dispose() }"
     ], { windowsHide: true, env: { ...process.env, EVENT_FILE: events } })
     try {
       await until(() => view().unread === true, 'the event file lock')
