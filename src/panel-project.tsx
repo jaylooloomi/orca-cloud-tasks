@@ -1,6 +1,6 @@
 // Picking the GitHub project of a new Claude task. What is read here lives only in this panel's memory: the
 // atoms have no name, so Orca does not store them, and closing the picker forgets them.
-import { atom, Badge, Box, Button, env, Input, List, ListItem, plugin, read, set, shell, Stack, Text } from 'orca'
+import { atom, Badge, Box, Button, env, IconButton, Input, plugin, read, Select, set, shell, Stack, Text } from 'orca'
 import { repositoryOf, type ProjectOffer, type ProjectPreview } from './core/project'
 import { langOf, project as projectText, ui, type Lang } from './i18n'
 
@@ -8,7 +8,23 @@ import { langOf, project as projectText, ui, type Lang } from './i18n'
 const APP_PAGE = 'https://github.com/apps/claude/installations/new'
 /** Where the person connects a GitHub account to their Claude account: the one that Claude pushes with. */
 export const CONNECT_PAGE = 'https://claude.ai/connect-github'
-const SHOWN = 6
+/** Two lines of small text. The space is kept when there is no note, so that a note moves nothing. */
+const NOTE_HEIGHT = 32
+/** The search field, the list and the note. The closed picker takes the same space, so that opening it moves nothing. */
+const PICKER_HEIGHT = 108
+/** Fits one line of the list in a sidebar of 320 pixels. */
+const LONGEST_NAME = 34
+
+/** A name that is too long for the list keeps its start and its end. The card shows all of it. */
+export const shortName = (name: string): string =>
+  name.length <= LONGEST_NAME ? name : `${name.slice(0, 20)}…${name.slice(21 - LONGEST_NAME)}`
+
+/** The names in the list. Two that would be shortened to the same text are shown in full, with places to break the line. */
+export function listNames(names: readonly string[]): (name: string) => string {
+  const seen = new Map<string, number>()
+  for (const name of names) seen.set(shortName(name), (seen.get(shortName(name)) ?? 0) + 1)
+  return (name) => (seen.get(shortName(name)) ?? 0) > 1 ? name.match(/.{1,30}/g)!.join('\u200b') : shortName(name)
+}
 
 const open = atom(false)
 const offers = atom<{ source: 'gh' | 'workspaces'; projects: ProjectOffer[]; more: boolean } | null>(null)
@@ -69,7 +85,12 @@ export function projectPicker(lang: Lang, locked: boolean, touched: () => void) 
   const t = (key: Parameters<typeof ui>[1]) => ui(lang, key)
   const press = (work: () => void) => () => { touched(); work() }
   if (!read(open)) {
-    return <Box direction="row"><Button size="sm" variant="outline" disabled={locked} onPress={press(() => void openPicker())}>{t('pickProject')}</Button></Box>
+    return (
+      <Box gap="xs" minHeight={PICKER_HEIGHT}>
+        <Button size="sm" variant="outline" disabled={locked} onPress={press(() => void openPicker())}>{t('pickProject')}</Button>
+        <Text muted size="xs">{t('projectOptional')}</Text>
+      </Box>
+    )
   }
   const project = read(picked)
   const note = read(problem) ? <Text tone="warning" size="sm">{read(problem)}</Text> : null
@@ -107,33 +128,39 @@ export function projectPicker(lang: Lang, locked: boolean, touched: () => void) 
   const given = repositoryOf(text)
   const pasted = given && !matches.some((p) => p.repository.toLowerCase() === given.toLowerCase()) ? given : undefined
   const busy = locked || read(reading) === 'project'
+  // Only for what was typed: Enter in an empty field chooses nothing.
+  const only = !typed ? undefined : pasted ?? (matches.length === 1 ? matches[0]!.repository : undefined)
+  const choose = (repository: string): void => { if (!busy) { touched(); void pickProject(repository) } }
+  // What the closed list says: its content, or why it has none.
+  const holds = read(reading) ? t(read(reading) === 'list' ? 'readingProjects' : 'readingProject')
+    : pasted ? `${t('useLink')} ${shortName(pasted)}`
+    : !known ? t('noList')
+    : typed ? projectText.matches(lang, matches.length)
+    : projectText.choose(lang, matches.length)
+  const more = known?.source === 'workspaces' ? t('fromWorkspaces') : known?.more ? t('partialProjects') : ''
+  const hint = read(problem) ? <Text tone="warning" size="xs">{read(problem)}</Text>
+    : <Text muted size="xs">{only && !read(reading) ? projectText.enter(lang, shortName(only)) : more || (known && typed && !matches.length ? t('pasteInstead') : '')}</Text>
+  const nameOf = listNames([...(known?.projects ?? []).map((p) => p.repository), ...(pasted ? [pasted] : [])])
+  // Unknown is said, so that nobody takes it for public.
+  const seenBy = (hidden?: boolean): string => hidden === undefined ? ` · ${t('unknownInList')}` : hidden ? ` · ${t('privateProject')}` : ''
   return (
-    <Stack gap="xs">
-      <Input label={t('searchProject')} labelHidden type="search" placeholder={t('searchProject')} value={text} maxLength={300} disabled={busy}
-        onChange={(value: string) => { touched(); set(search, value); set(problem, '') }}
-        onSubmit={() => {
-          const only = pasted ?? (matches.length === 1 ? matches[0]!.repository : undefined)
-          if (only && !busy) { touched(); void pickProject(only) }
-        }} />
-      {pasted || matches.length ? (
-        <List>
-          {pasted ? <ListItem key="pasted" disabled={busy} onPress={press(() => void pickProject(pasted))}><Text truncate>{`${t('useLink')} ${pasted}`}</Text></ListItem> : null}
-          {matches.slice(0, SHOWN).map((p) => (
-            <ListItem key={p.repository} disabled={busy} onPress={press(() => void pickProject(p.repository))}>
-              <Box direction="row" align="center" gap="xs" grow minWidth={0}>
-                <Box grow minWidth={0}><Text truncate>{p.repository}</Text></Box>
-                {p.private ? <Box shrink={false}><Badge tone="warning">{t('privateProject')}</Badge></Box> : null}
-              </Box>
-            </ListItem>
-          ))}
-        </List>
-      ) : null}
-      {read(reading) ? <Text muted size="xs">{t(read(reading) === 'list' ? 'readingProjects' : 'readingProject')}</Text>
-        : matches.length > SHOWN ? <Text muted size="xs">{t('moreProjects')}</Text>
-        : known && !pasted && !matches.length ? <Text muted size="xs">{t('noProjects')}</Text> : null}
-      {known?.source === 'workspaces' ? <Text muted size="xs">{t('fromWorkspaces')}</Text> : known?.more ? <Text muted size="xs">{t('partialProjects')}</Text> : null}
-      {note}
-      <Box direction="row"><Button size="xs" variant="ghost" disabled={locked} onPress={press(closeProject)}>{t('noProject')}</Button></Box>
-    </Stack>
+    <Box gap="xs" minHeight={PICKER_HEIGHT}>
+      <Box direction="row" align="center" gap="xs">
+        <Box grow minWidth={0}>
+          <Input label={t('searchProject')} labelHidden type="search" placeholder={t('searchHint')} value={text} maxLength={300} disabled={busy}
+            onChange={(value: string) => { touched(); set(search, value); set(problem, '') }}
+            onSubmit={() => { if (only) choose(only) }} />
+        </Box>
+        <Box shrink={false}><IconButton icon="close" label={t('noProject')} disabled={locked} onPress={press(closeProject)} /></Box>
+      </Box>
+      {/* Orca's Select is the one control that floats over the rest of the panel. Choosing in it only opens the card. */}
+      <Select label={t('listProjects')} labelHidden value="" placeholder={holds} disabled={busy || !(pasted || matches.length)}
+        options={[
+          ...(pasted ? [{ value: pasted, label: `${t('useLink')} ${nameOf(pasted)}${seenBy()}` }] : []),
+          ...matches.map((p) => ({ value: p.repository, label: nameOf(p.repository) + seenBy(p.private) }))
+        ]}
+        onChange={choose} />
+      <Box height={NOTE_HEIGHT} scroll="y">{hint}</Box>
+    </Box>
   )
 }

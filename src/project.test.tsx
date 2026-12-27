@@ -16,6 +16,7 @@ const test = limited(run)
 const button = (text: string | RegExp) => ({ type: 'Button', text })
 const item = (text: string | RegExp) => ({ type: 'ListItem', text })
 const field = { label: '新任務' }
+const list = { type: 'Select', label: 'GitHub 專案' }
 const search = { label: '搜尋專案，或貼上 GitHub 連結' }
 const SEND = '送出並開 PR'
 const KEY = 'project-test-key-1'
@@ -61,7 +62,7 @@ async function pick(f: Fixture, name = 'shop') {
   await f.view.press(button('修改 GitHub 專案'))
   await f.shown('acme/')
   await f.view.type(search, name)
-  await f.view.press(item(new RegExp(name)))
+  await f.view.select(list, `acme/${name}`)
   await f.shown('不會合併')
 }
 const transcript = (reply: string) =>
@@ -139,10 +140,10 @@ test('a pasted link works too, a problem is told, and an open picker without a p
     await f.shown('acme/site')
     assert.equal(f.view.find(button('派到雲端'))?.disabled, true)
     await f.view.type(search, 'https://github.com/other/lib')
-    await f.view.press(item(/other\/lib/))
+    await f.view.select(list, 'other/lib')
     await f.shown('沒有這個專案的寫入權限')
     await f.view.type(search, 'https://github.com/acme/site/tree/main', { replace: true })
-    await f.view.press(item(/acme\/site/))
+    await f.view.select(list, 'acme/site')
     await f.shown('不會合併')
     await f.view.press(item('Codex'))
     assert.ok(!f.tree().includes('acme/site') && !f.view.find(button('修改 GitHub 專案')))
@@ -163,7 +164,7 @@ test('a base branch whose name could be read as a command is refused, by the wor
     await f.view.press(item('Claude'))
     await f.view.press(button('修改 GitHub 專案'))
     await f.shown('acme/')
-    await f.view.press(item(/shop/))
+    await f.view.select(list, 'acme/shop')
     await f.shown('基底分支的名稱含有不支援的字元')
     assert.ok(!f.view.find(button(SEND)) || f.view.find(button(SEND))!.disabled)
     assert.deepEqual([f.w.calls().length, f.host.callsOf('terminal.create').length], [0, 0])

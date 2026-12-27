@@ -226,18 +226,22 @@ export function adviceText(lang: Lang, code: ReasonCode, canCheck: boolean): str
 const UI = {
   textOnly: ['Text only · no files', '只送文字 · 不傳專案'],
   pickProject: ['Change a GitHub project', '修改 GitHub 專案'],
+  searchHint: ['Search or paste a link', '搜尋，或貼上 GitHub 連結'],
   searchProject: ['Search your projects or paste a link', '搜尋專案，或貼上 GitHub 連結'],
   noProject: ['No project', '不選專案'],
   changeProject: ['Change', '換一個'],
   readingProjects: ['Reading your GitHub projects…', '正在讀取你的 GitHub 專案…'],
   readingProject: ['Reading the project…', '正在讀取專案…'],
-  moreProjects: ['More matches. Type more of the name.', '還有其他符合的專案，請多輸入幾個字。'],
-  noProjects: ['No match. Paste its GitHub link instead.', '找不到，請改貼 GitHub 連結。'],
-  fromWorkspaces: ['The GitHub CLI is not signed in, so this list only has the projects of your Orca workspaces. You can also paste a link.', 'GitHub CLI 未登入，只列出 Orca 工作區裡的專案。也可以貼上連結。'],
+  projectOptional: ['Optional. Without a project, Claude only gets your text.', '可以不選。不選專案時，Claude 只會收到文字。'],
+  listProjects: ['GitHub projects', 'GitHub 專案'],
+  noList: ['The list could not be read', '無法讀取清單'],
+  pasteInstead: ['Paste its GitHub link instead.', '請改貼 GitHub 連結。'],
+  fromWorkspaces: ['GitHub CLI not signed in: only projects of your Orca workspaces are listed. You can paste a link.', 'GitHub CLI 未登入，只列出 Orca 工作區裡的專案。也可以貼上連結。'],
   partialProjects: ['Only your most recent projects are listed. For another one, paste its link.', '只列出最近更新的專案，其他專案請貼上連結。'],
   useLink: ['Use', '使用'],
   privateProject: ['Private', '私人'],
   publicProject: ['Public', '公開'],
+  unknownInList: ['visibility unknown', '不知是否私人'],
   unknownProject: ['Private or public: unknown', '無法得知是否私人'],
   appNote: [
     'Claude pushes with its own GitHub connection: connect it at claude.ai/connect-github, or with /web-setup in Claude Code (in a company account, an admin may have to turn on Quick setup first). That GitHub account needs push rights here, and the project needs the Claude GitHub App. This plugin cannot check either one: the GitHub CLI on this computer says nothing about them.',
@@ -273,7 +277,7 @@ const UI = {
   project_not_found: ['GitHub shows no such project to this computer’s account.', '這台電腦登入的 GitHub 帳號看不到這個專案。'],
   project_read_only: ['The account of the GitHub CLI on this computer cannot push to this project.', '這台電腦的 GitHub CLI 登入帳號沒有這個專案的寫入權限。'],
   project_archived: ['This project is archived, so it cannot be changed.', '這個專案已封存，無法修改。'],
-  project_branch: ['The name of the base branch has characters that are not supported here. Only letters A to Z, digits and . _ / - are. Nothing was sent.', '基底分支的名稱含有不支援的字元，只能用英文字母、數字和 . _ / -。沒有送出任何內容。'],
+  project_branch: ['Base branch name not supported: only letters A to Z, digits and . _ / - work. Nothing was sent.', '基底分支的名稱含有不支援的字元，只能用英文字母、數字和 . _ / -，沒有送出。'],
   project_unreadable: ['GitHub could not be read. Nothing was sent. Try again.', '無法讀取 GitHub，沒有送出任何內容，請再試一次。'],
   project_changed: ['The project changed since it was shown. Nothing was sent. Check it again.', '專案資料已改變，沒有送出，請重新核對。'],
   suggested: ['Agent draft · Source unverified. Review the text and service.', 'Agent 草稿來源未驗證，請核對服務與文字。'],
@@ -399,8 +403,12 @@ export function ui(lang: Lang, key: keyof typeof UI): string {
   return pick(lang, UI[key])
 }
 
-/** What a project send does, with the branch that it is about. */
+/** The picker, and what a project send does with the branch that it is about. */
 export const project = {
+  /** What the closed list holds. */
+  choose: (lang: Lang, n: number): string => pick(lang, n ? [`Choose a project (${n})`, `選擇專案（${n}）`] : ['No projects', '沒有專案']),
+  matches: (lang: Lang, n: number): string => pick(lang, n ? [`${n} match${n === 1 ? '' : 'es'}`, `${n} 個符合`] : ['No match', '找不到符合的專案']),
+  enter: (lang: Lang, name: string): string => pick(lang, [`Press Enter to choose ${name}`, `按 Enter 選擇 ${name}`]),
   plan: (lang: Lang, branch: string): string =>
     pick(lang, [`New branch from ${branch}. Opens a pull request into ${branch}, does not merge.`, `從 ${branch} 開新分支，完成後開 PR 到 ${branch}，不會合併。`]),
   /** The rule not to push to the base branch is only text for Claude: its Git access is not limited to new branches. */

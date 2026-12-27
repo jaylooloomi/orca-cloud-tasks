@@ -40,10 +40,12 @@ async function send(provider, setting, more = {}) {
     if (text.includes('claude_created')) clock.ahead = 61_000
     if (text.includes('agy_working')) w.signal('seen')
   }
-  // A screen that is slow to show is waited for longer on a busy computer. The limit of the task itself stays as it was.
+  // A screen that is slow to show is waited for longer on a busy computer.
   const port = Object.assign(new Terminals(w), { shows: more.shows, showsWithin: more.showsWithin })
+  // The first turn of Antigravity starts ten programs one after another. While all tests run at once, Windows needed
+  // up to four seconds until one was there. No test is about this limit.
   const task = { provider, clis: TEST_CLIS, base: tempDir('home-'), project: tempDir('project-'), port, say, env: w.env }
-  const result = liveTask({ ...task, now: () => Date.now() + clock.ahead, every: 50, limit: 15_000, ...more })
+  const result = liveTask({ ...task, now: () => Date.now() + clock.ahead, every: 50, limit: 60_000, ...more })
   const [{ proved, task: end } = {}, error] = await result.then((r) => [r], (err) => [undefined, err.message])
   return { w, lines, proved, end, error, output: lines.join('\n') }
 }

@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.4.1-informational" alt="version 1.4.1"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.4.2-informational" alt="version 1.4.2"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
   <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
@@ -85,7 +85,7 @@ Claude and Antigravity need an active local workspace to host a terminal. The pl
 >
 > **New in 1.4, tested once for real.** On Windows (2026-12-27), one task changed one line of a public repository and opened a pull request; `main` did not change. A run before it was refused, because the GitHub account connected to Claude could not push. Both used the plugin's own code started by a test script, not the installed panel. macOS, a private repository and the drawn **PR #…** button were not verified.
 
-1. Select **Claude**, then **Change a GitHub project**. Search your repositories by name, or paste a GitHub link.
+1. Select **Claude**, then **Change a GitHub project**. Open the list under the search field and choose a repository. Typing a part of the name shortens the list. You can also paste a GitHub link and press Enter.
 2. Check the card: repository, **Private** or **Public**, base branch, and "Opens a pull request into main, does not merge".
 3. Say what to change and click **Send and open a PR** once. When Claude names a pull request of that repository, the row shows a **PR #…** button.
 
@@ -96,7 +96,7 @@ Claude and Antigravity need an active local workspace to host a terminal. The pl
 - **If Claude asks to upload the repository**, it could not read it from GitHub. Answer **No**. The plugin never answers for you.
 - **Claude may ask once per repository whether you trust a folder.** The plugin makes it below `~/.orca-cloud-tasks/github`. It holds Git data only (one commit and its file list, no files). While the plugin runs, it deletes the folder once no start needs it and it is at least ten minutes old. If Orca is closed first, that happens after the next start.
 - **Protect your base branch.** Claude is told to push only to a new `claude/…` branch and never to merge. That is an instruction, not a barrier: [Claude's own documentation](https://code.claude.com/docs/en/cloud-environments) says to use GitHub branch rules for that. The card warns you when the branch is not protected.
-- **The list** comes from your signed-in GitHub CLI, or from the GitHub remotes of your Orca workspaces. The panel forgets it when you close the picker. A sent task keeps its repository name on this computer with the task. Git is required.
+- **The list** comes from your signed-in GitHub CLI, or from the GitHub remotes of your Orca workspaces. It holds every repository that was read, at most the 300 that changed last, and says when there may be more. Choosing one only opens the card; nothing is sent. The panel forgets it when you close the picker. A sent task keeps its repository name on this computer with the task. Git is required.
 - **Base branch names** may only have letters A to Z, digits and `.` `_` `/` `-`. A repository whose default branch has another name is refused before anything is sent.
 - **Not offered for Codex and Antigravity:** their command-line tools cannot be pointed at a GitHub repository by name.
 - Agents cannot pick a project. Their drafts stay text only.
