@@ -98,6 +98,7 @@ export class FakeProvider implements Provider {
   unsent = true
   seen: Observation | undefined
   watch = false
+  needs = false
   abandoned: string[] = []
   open?: Provider['open']
 
@@ -121,6 +122,9 @@ export class FakeProvider implements Provider {
   async observe(_task: TaskRecord, { manual }: LookOptions): Promise<Observation | undefined> {
     this.manual.push(manual)
     return this.seen
+  }
+  needsFiles(): boolean {
+    return this.needs
   }
   watches(): boolean {
     return this.watch

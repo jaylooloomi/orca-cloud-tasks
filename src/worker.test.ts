@@ -175,6 +175,19 @@ describe('the worker', () => {
     }
   })
 
+  test('shows the count again by itself when Orca did not take it', async () => {
+    let refuse = true
+    const { worker, host } = await start({ results: { 'statusBar.update': () => { if (refuse) throw hostError('action_failed'); return { ok: true } } } })
+    await list(worker)
+    await until(() => worker.logs.some((line) => JSON.stringify(line).includes('status bar')), 'the refusal')
+    const before = host.callsOf('statusBar.update').length
+    refuse = false
+    await until(() => host.callsOf('statusBar.update').length > before, 'the same count again')
+    const after = host.callsOf('statusBar.update').length
+    await list(worker)
+    assert.deepEqual([bar(host).text, host.callsOf('statusBar.update').length], ['Cloud 0', after])
+  })
+
   test('says when it finds no Node.js', async () => {
     const { worker } = await start()
     const { PATH } = process.env

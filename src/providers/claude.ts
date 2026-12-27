@@ -88,6 +88,11 @@ export class ClaudeProvider implements Provider {
     return task.checks?.nextAt !== undefined && !turnEnded(task)
   }
 
+  /** Its files name the CLI that can read the session, and the person can ask for a check at any time. */
+  needsFiles(task: TaskRecord): boolean {
+    return task.cloudId !== undefined && !turnEnded(task)
+  }
+
   /** From the terminal: was a session created? */
   private async observeStart(task: TaskRecord, { awakeSince }: LookOptions): Promise<Observation | undefined> {
     const now = this.now()

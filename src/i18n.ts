@@ -101,6 +101,10 @@ const REASON: Record<ReasonCode, Both> = {
     'The GitHub project is not as it was shown to you: its name, base branch or visibility changed. Nothing was sent. Pick it again and check it.',
     'GitHub 專案與你看到的不同：名稱、基底分支或公開狀態已改變，沒有送出任何內容。請重新選擇並核對。'
   ],
+  project_branch: [
+    'The base branch of the GitHub project now has a name that the plugin does not support. Nothing was sent. The README says which names work.',
+    'GitHub 專案現在的基底分支名稱不受支援，沒有送出任何內容。可用的名稱請見 README。'
+  ],
   project_unreadable: ['The project could not be read from GitHub. Nothing was sent.', '無法從 GitHub 讀取這個專案，沒有送出任何內容。'],
   launcher_silent: [
     'The task did not start in time, so it was withdrawn. Nothing was sent. If it has a terminal, that may show why. If a version manager installed Node.js (asdf, mise, nodenv, nvm), it needs a default version that also works outside the project.',
@@ -277,7 +281,7 @@ const UI = {
   project_not_found: ['GitHub shows no such project to this computer’s account.', '這台電腦登入的 GitHub 帳號看不到這個專案。'],
   project_read_only: ['The account of the GitHub CLI on this computer cannot push to this project.', '這台電腦的 GitHub CLI 登入帳號沒有這個專案的寫入權限。'],
   project_archived: ['This project is archived, so it cannot be changed.', '這個專案已封存，無法修改。'],
-  project_branch: ['Base branch name not supported: only letters A to Z, digits and . _ / - work. Nothing was sent.', '基底分支的名稱含有不支援的字元，只能用英文字母、數字和 . _ / -，沒有送出。'],
+  project_branch: ['Base branch name not supported. Nothing was sent. The README says which names work.', '不支援這個基底分支的名稱，沒有送出。可用的名稱請見 README。'],
   project_unreadable: ['GitHub could not be read. Nothing was sent. Try again.', '無法讀取 GitHub，沒有送出任何內容，請再試一次。'],
   project_changed: ['The project changed since it was shown. Nothing was sent. Check it again.', '專案資料已改變，沒有送出，請重新核對。'],
   suggested: ['Agent draft · Source unverified. Review the text and service.', 'Agent 草稿來源未驗證，請核對服務與文字。'],

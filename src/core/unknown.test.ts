@@ -45,13 +45,14 @@ it('says what is known for the codes that can end an unknown task, and leaves th
   assert.equal(unknownKind('follow_up_not_sent'), 'followup_unsent')
   // Never the last reason of an unknown task: transitional, running, waiting, done, failed or refused at launch.
   for (const code of ['created', 'confirmed', 'slot_free', 'follow_up', 'node_missing', 'launcher_silent', 'launch_failed',
-    'cli_missing', 'cli_shim', 'cli_start_failed', 'folder_missing', 'unsafe_path', 'terminal_asks', 'codex_running',
+    'cli_missing', 'cli_shim', 'cli_start_failed', 'folder_missing', 'unsafe_path', 'project_changed', 'project_branch', 'project_unreadable', 'terminal_asks', 'codex_running',
     'codex_done', 'codex_refused', 'codex_turn_failed', 'claude_not_started', 'claude_created',
     'claude_turn_ended', 'claude_stopped', 'agy_working', 'agy_question'] as const)
     assert.equal(unknownKind(code), 'other', code)
 })
 
 it('marks as refused before sending only the codes whose text says that nothing was sent', () => {
+  for (const code of ['project_changed', 'project_branch', 'project_unreadable'] as const) assert.ok(REFUSED_BEFORE_SENDING.includes(code), code)
   for (const code of REFUSED_BEFORE_SENDING) assert.match(reasonText('en', code), /nothing was sent|not be sent|not sent/i, code)
   // Unclear outcomes are never refused before sending: the agent must check the service instead.
   for (const code of ['launch_unclear', 'restart_unconfirmed', 'cli_no_session', 'codex_outcome_unknown', 'codex_turn_failed'] as const)

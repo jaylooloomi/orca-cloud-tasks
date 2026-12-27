@@ -193,9 +193,13 @@ export default function activate(orca: OrcaWorkerApi): void {
         const { repository, branch, digest } = task.project
         if (task.provider !== 'claude' || task.workspace.path !== checkouts.pathOf(repository)) throw new ServiceError('task_changed')
         // Read again: it can have waited in the queue. Another repository or branch than the person saw is not used.
-        const now = await projectNow(repository).catch((err: unknown) => { throw new ServiceError(err instanceof ServiceError && err.code === 'project_branch' ? 'project_changed' : 'project_unreadable') })
+        const refused = (err: unknown): never => {
+          const code = err instanceof ServiceError || err instanceof GitHubError ? err.code : undefined
+          throw new ServiceError(code === 'project_branch' ? code : 'project_unreadable')
+        }
+        const now = await projectNow(repository).catch(refused)
         if (now.digest !== digest) throw new ServiceError('project_changed')
-        await checkouts.prepare(repository, branch, await github.signedIn()).catch(() => { throw new ServiceError('project_unreadable') })
+        await checkouts.prepare(repository, branch, await github.signedIn()).catch(refused)
       }
       if (task.provider !== 'codex') {
         const { rows } = await localWorkspaces(orca)
@@ -250,8 +254,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       tooltip: text.named(lang, summary)
     }
     if (shown === JSON.stringify(update)) return
-    shown = JSON.stringify(update)
-    background('status bar', orca.host.call('statusBar.update', update))
+    const sent = shown = JSON.stringify(update)
+    // One that Orca refused is not on the screen, so the next look sends it again.
+    background('status bar', orca.host.call('statusBar.update', update).catch((err: unknown) => {
+      if (shown === sent) shown = ''
+      throw err
+    }))
   }
   /**
    * A press on that item. Orca shows the returned text in its settings only. So this shows the terminal of
@@ -304,7 +312,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const sweep = (): void => checkouts.sweep(new Set(service.list()
     .filter((t) => t.project && !t.cloudId && (t.status === 'pending' || isLive(t.status))).map((t) => t.workspace.path)))
   // Not awaited by the panel: a look can take minutes, when several Claude checks are due.
-  const look = (): void => background('look', ready().then(tellWhenRead).then(() => service.tick()).then(sweep))
+  const look = (): void => background('look', ready().then(showCount).then(tellWhenRead).then(() => service.tick()).then(sweep))
   const clean = (): void => background('clean-up', ready().then(cleanUp))
   look()
   clean()

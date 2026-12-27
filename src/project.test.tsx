@@ -165,9 +165,34 @@ test('a base branch whose name could be read as a command is refused, by the wor
     await f.view.press(button('修改 GitHub 專案'))
     await f.shown('acme/')
     await f.view.select(list, 'acme/shop')
-    await f.shown('基底分支的名稱含有不支援的字元')
+    await f.shown('不支援這個基底分支的名稱')
     assert.ok(!f.view.find(button(SEND)) || f.view.find(button(SEND))!.disabled)
     assert.deepEqual([f.w.calls().length, f.host.callsOf('terminal.create').length], [0, 0])
+  } finally { await f.finish() }
+})
+
+test('a base branch that gets such a name while the task waits: the task gives that reason, not another one', async () => {
+  const f = await fixture()
+  try {
+    f.site.add('acme/shop')
+    f.host.respond('settings.get', { settings: { ...f.host.data().settings, maxLive: 1 } })
+    f.w.set('codex', { mode: 'wait' })
+    const first = await f.worker.request('tasks.dispatch', { provider: 'codex', prompt: 'x', key: KEY })
+    assert.ok(first.ok)
+    const seen = await f.worker.request('projects.preview', { provider: 'claude', repository: 'acme/shop' })
+    assert.ok(seen.ok)
+    const made = await f.worker.request('tasks.dispatch', { provider: 'claude', prompt: 'y', key: KEY + '2', project: { repository: 'acme/shop', digest: seen.preview.digest } })
+    assert.ok(made.ok)
+    const get = async () => (await f.worker.request('tasks.get', { id: made.id })).task!
+    assert.equal((await get()).queued, true)
+    f.site.change('acme/shop', { branch: 'main$(id)' })
+    f.w.signal('go')
+    await until(async () => { await f.worker.request('tasks.check', { id: first.id }); return (await get()).status === 'failed' }, 'the refusal')
+    const { reason, canRestore } = await get()
+    assert.deepEqual([reason?.code, canRestore, f.w.calls('claude').length, f.host.callsOf('terminal.create').length], ['project_branch', true, 0, 0])
+    await f.refresh()
+    await f.view.press(item(/Claude.*#/))
+    await f.shown('現在的基底分支名稱不受支援')
   } finally { await f.finish() }
 })
 

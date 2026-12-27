@@ -905,6 +905,21 @@ describe('claude', () => {
     assert.equal(s.task(id).status, 'done')
   })
 
+  it('a Claude task without a known end can still be checked after the days that files are kept, and then its files go', async () => {
+    const { asked, check } = scripted(FINISHED)
+    const s = await setup({ check, autoCheck: false, deletes: true })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'unknown')
+    const dir = s.task(id).runDir!
+    s.w.signal('quit')
+    await until(() => readRun(dir, Date.now()).alive === false, 'the end of the launcher')
+    await s.service.cleanUp(Infinity)
+    assert.deepEqual([existsSync(dir), s.task(id).runDir], [true, dir])
+    await s.service.check(id)
+    assert.deepEqual([s.task(id).status, asked.length], ['done', 1])
+    await until(async () => (await s.service.cleanUp(Infinity), !existsSync(dir)), 'its files to be deleted')
+  })
+
   it('says that a manual check found the Claude task still working, and that it can be archived', async () => {
     const s = await setup({ check: scripted(WORKING).check, autoCheck: false })
     const id = await s.send('claude', 'x')
