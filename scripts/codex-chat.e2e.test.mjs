@@ -31,7 +31,7 @@ async function fullRoute(t, clis, options) {
   const started = await chatCall(w, mcp, 'cloud_dispatch', { provider: 'codex', prompt, requestId }, options)
   assert.ok(started.id, JSON.stringify(started))
   const done = await settle(w, mcp, started, options)
-  assert.equal(done.status, 'done', JSON.stringify(done))
+  assert.equal(done.status, 'done', JSON.stringify(done) + w.said())
   assert.equal(done.reply, `The code word is ${w.codeword}.`)
   assert.ok(done.delivery?.receipt, 'the result carries its delivery')
   assert.deepEqual(await chatCall(w, mcp, 'cloud_ack', done.delivery, options), { acknowledged: true })

@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 import { ENDED } from '../src/core/screen.ts'
-import { tempDir, until, WINDOWS } from '../src/providers/fixtures/kit.ts'
+import { heard, tempDir, until, WINDOWS } from '../src/providers/fixtures/kit.ts'
 import { terminalCommand } from '../src/providers/runs.ts'
 import { OrcaTerminals } from './orca-terminals.mjs'
 
@@ -88,7 +88,7 @@ describe('a Claude profile that was named', () => {
     const run = async (group, verb, ...args) => {
       if (verb === 'create') {
         const env = { ...process.env, CLAUDE_CONFIG_DIR: 'C:\\selected-in-orca' }
-        child = spawn(over(option(args, '--command')), { cwd: dir, env, shell: true, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true })
+        child = heard('shell', spawn(over(option(args, '--command')), { cwd: dir, env, shell: true, stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true }))
         return { terminal: { handle: 'term-1' } }
       }
       if (option(args, '--text')) typed.push(option(args, '--text')), child.stdin.write(typed.at(-1))

@@ -245,6 +245,8 @@ export class FakeTerminals implements TerminalPort {
     }
     child.stdout!.setEncoding('utf8').on('data', add)
     child.stderr!.setEncoding('utf8').on('data', add)
+    // A terminal shows both together, and so does this.
+    helpers.push({ name: `terminal ${index}`, child, said: () => text })
     return child
   }
 
@@ -282,6 +284,24 @@ export function isRunning(pid: number): boolean {
   }
 }
 
+/** The programs that the tests started, and what each wrote to stderr. */
+const helpers: Array<{ name: string; child: ChildProcess; said: () => string }> = []
+
+/** Keeps what a helper writes to stderr, for the message of a test that fails. Start it with stderr as a pipe. */
+export function heard<T extends ChildProcess>(name: string, child: T): T {
+  let said = ''
+  child.stderr?.setEncoding('utf8').on('data', (d: string) => (said += d))
+  child.on('error', (err) => (said += String(err)))
+  helpers.push({ name, child, said: () => said })
+  return child
+}
+
+/** The last helpers, how they ended, and the end of what they wrote. */
+export function helpersSaid(): string {
+  return helpers.slice(-5).map(({ name, child, said }) =>
+    `\n[${name}: ${child.exitCode ?? child.signalCode ?? 'still running'}] ${said().trim().slice(-600) || 'wrote no error'}`).join('')
+}
+
 /** Waits for the end of a process. A test that waits without a limit hangs instead of failing. */
 export async function ended(child: ChildProcess): Promise<number | null> {
   await until(() => child.exitCode !== null || child.signalCode !== null, 'the end of a process')
@@ -292,7 +312,7 @@ export async function ended(child: ChildProcess): Promise<number | null> {
 export async function until(check: () => boolean | Promise<boolean>, what: string | (() => string), ms = 15000): Promise<void> {
   const end = Date.now() + ms
   while (!(await check())) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${typeof what === 'string' ? what : what()}`)
+    if (Date.now() > end) throw new Error(`timed out waiting for ${typeof what === 'string' ? what : what()}${helpersSaid()}`)
     await new Promise((r) => setTimeout(r, 25))
   }
 }
