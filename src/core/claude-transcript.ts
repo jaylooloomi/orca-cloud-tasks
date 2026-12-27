@@ -14,11 +14,14 @@
 // must not create a line for us that the tool did not see. And only a line that matches a known row
 // completely counts; anything else that is not indented makes the page unreadable, never "done".
 import { isCliError, isFinal, isNoAnswer } from './claude-errors'
+import { scrub } from './private'
 import type { Observation } from './provider'
 import { clip, MAX_DETAIL_CHARS, MAX_REPLY_CHARS, type ReasonCode } from './types'
 
 export type ClaudeReading =
-  | { state: 'turn_ended' | 'stopped' | 'working'; reply?: string; originalTurn?: true }
+  | { state: 'turn_ended' | 'working'; reply?: string; originalTurn?: true }
+  /** `says`: the last words of the CLI in this turn, for the person. Not an answer, so there is no reply. */
+  | { state: 'stopped'; says?: string }
   | { state: 'question'; question?: string; reply?: string }
   /** The turn has ended, and its last message looks like an error of the CLI. `final`: it says that nothing goes on. */
   | { state: 'error'; reply: string; final: boolean }
@@ -37,6 +40,8 @@ const HEADER = /^\[(.+) \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC(, start only)?\]$/
 const TURN_ENDED = /^\[turn ended \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\]$/
 const FOOTER = /^\[(no )?more pages · first [\w-]+ · last [\w-]+\]$/
 const STOPPED = '[the turn was stopped or failed]'
+/** The dated form, seen live on 2026-12-26 (a session that hit the account's usage limit). Only this exact form. */
+const STOPPED_ROW = /^\[turn stopped or failed \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\]$/
 const EMPTY = '[no messages on this page]'
 /** Tools with which Claude waits for the person. */
 const ASKS: readonly string[] = ['AskUserQuestion', 'ExitPlanMode']
@@ -59,7 +64,7 @@ export function readTranscript(text: string, originalPrompt?: string): ClaudeRea
       continue
     }
     if (line === EMPTY) continue
-    if (line === STOPPED) {
+    if (line === STOPPED || STOPPED_ROW.test(line)) {
       rows.push({ kind: 'stopped', body: [] })
       continue
     }
@@ -96,7 +101,10 @@ export function readTranscript(text: string, originalPrompt?: string): ClaudeRea
   // own row before or after the turn's end, or as the text under it.
   const ends = turn.filter((r) => r.kind === 'ended')
   const stopped = turn.some((r) => r.kind === 'stopped') || ends.some((r) => bodyOf(r) === STOPPED)
-  if ((newest.kind === 'ended' || newest.kind === 'stopped') && stopped) return { state: 'stopped', ...reply }
+  if ((newest.kind === 'ended' || newest.kind === 'stopped') && stopped) {
+    // The words are shown, never kept as the answer: a stopped turn's text can be a limit message.
+    return { state: 'stopped', ...(isNoAnswer(words) ? {} : { says: scrub(shown) }) }
+  }
   if (newest.kind === 'ended') {
     if (bodyOf(newest) !== '') return bad('a turn end with text under it')
     // The end of a turn nobody asked for is not the end of ours.
@@ -138,7 +146,7 @@ export function decideClaude(reading: ClaudeReading): Observation {
     case 'turn_ended':
       return { status: 'done', code: 'claude_turn_ended', patch }
     case 'stopped':
-      return { status: 'failed', code: 'claude_stopped', patch }
+      return { status: 'failed', code: 'claude_stopped', ...(reading.says ? { detail: reading.says } : {}), patch: {} }
     case 'question':
       return { status: 'needs_input', code: 'claude_question', detail: reading.question, patch }
     case 'working':

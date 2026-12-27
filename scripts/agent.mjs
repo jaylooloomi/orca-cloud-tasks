@@ -1,5 +1,5 @@
 import './agent-runtime.mjs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { lstatSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'

@@ -6,11 +6,14 @@ import { delimiter, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { asAtStart, memoryKv, record, type MemoryKv } from '../core/fakes'
+import { attention, PAGE, stamp, unknownOf, history } from '../core/history'
 import { scrub } from '../core/private'
 import { ENDED, STARTS } from '../core/screen'
 import type { Provider } from '../core/provider'
 import { TaskService, type Options } from '../core/service'
 import { StorageError, TaskStore } from '../core/store'
+import { rowOf, summaryOf } from '../core/view'
+import { MAX_CHECKS } from '../core/schedule'
 import { plain, PROVIDERS, type ProviderId, type TaskRecord, type TaskStatus } from '../core/types'
 import { AntigravityProvider } from './antigravity'
 import { ClaudeProvider } from './claude'
@@ -29,6 +32,8 @@ const UNANSWERED = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls Bash 
 const LIMITED = page(`[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n  Claude usage limit reached. Your limit will reset at 3pm\n`, `[turn ended ${at}]`)
 const CRASHED = page(`[message to Claude ${at}]\n  x\n`, `[Claude ${at}]\n  Claude stopped unexpectedly. Send a message to continue.\n`, `[turn ended ${at}]`)
 const ASKING = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls AskUserQuestion ${at}]\n  {"questions":[{"question":"red or blue?"}]}`)
+const ASKING_NO_TEXT = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls AskUserQuestion ${at}]\n  {}`)
+const ASKING_OTHER = page(`[message to Claude ${at}]\n  x\n`, `[Claude calls AskUserQuestion ${at}]\n  {"questions":[{"question":"blue or green?"}]}`)
 const MINUTE = 60_000
 
 interface Setup {
@@ -271,6 +276,9 @@ describe('codex', () => {
       it(`is ended when it is removed also when ${problem}, and only then recorded as stopped`, { skip: !WINDOWS && 'Windows only' }, async () => {
         const { dir, cli } = await removed(how, 'by the launcher')
         await until(() => events(dir).some((e) => e.type === 'stopped'), 'the record')
+        // The record comes when the files are free, which can be a moment before the system lets go of the process
+        // (on a loaded runner that was the one failure seen). Wait for that, then check that both are gone.
+        await until(() => !isRunning(cli.pid) && !isRunning(cli.helper!), 'the CLI and its helper to be gone')
         assert.deepEqual([isRunning(cli.pid), isRunning(cli.helper!)], [false, false])
         assert.deepEqual(events(dir).map((e) => e.type), ['launcher', 'spawned', 'stopped'])
       })
@@ -816,9 +824,11 @@ describe('claude', () => {
     await goOn(s, id, 1)
     assert.deepEqual([s.task(id).status, s.task(next).queued], ['needs_input', true])
     await goOn(s, id, 40)
-    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_checks_over', 'red or blue?'])
-    assert.equal(s.task(next).queued, false)
-    assert.deepEqual(s.notices.slice(0, 2), ['claude_question', 'claude_checks_over'])
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_question', 'red or blue?'])
+    assert.equal(s.task(next).queued, false, 'the slot is released')
+    assert.equal(s.task(id).checks!.nextAt, undefined, 'no check is planned')
+    // Told once: the question was announced when it began, and it is the same question now.
+    assert.deepEqual(s.notices, ['claude_question'])
   })
 
   it('does not need the person for ever either when the automatic checks are turned off', async () => {
@@ -829,7 +839,7 @@ describe('claude', () => {
     await goOn(s, id, 1)
     s.auto.on = false
     await s.service.tick()
-    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_checks_off', 'red or blue?'])
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_question', 'red or blue?'])
     assert.equal(s.task(id).checks!.nextAt, undefined, 'no next check is shown')
     await s.service.check(id)
     assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_question', 'red or blue?'])
@@ -862,6 +872,16 @@ describe('claude', () => {
     assert.equal(s.task(id).status, 'done')
   })
 
+  it('says that a manual check found the Claude task still working, and that it can be archived', async () => {
+    const s = await setup({ check: scripted(WORKING).check, autoCheck: false })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'unknown')
+    await s.service.check(id)
+    const row = rowOf(s.task(id))
+    assert.deepEqual([row.status, last(s.task(id)).code, row.unknownKind], ['unknown', 'claude_working', 'still_working'])
+    assert.equal(unknownOf(row), true)
+  })
+
   it('does not stay running when the automatic checks are turned off later', async () => {
     const s = await setup({ check: scripted(WORKING).check })
     const id = await s.send('claude', 'x')
@@ -869,6 +889,136 @@ describe('claude', () => {
     s.auto.on = false
     await s.service.tick()
     assert.equal(s.task(id).status, 'unknown')
+  })
+
+    it('is shown as waiting when automatic checks are turned off, and cannot be archived', async () => {
+      const s = await setup({ check: scripted(ASKING).check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 1)
+      s.auto.on = false
+      await s.service.tick()
+      const row = rowOf(s.task(id))
+      assert.deepEqual([row.status, last(s.task(id)).code, row.unknownKind], ['unknown', 'claude_question', 'waiting_answer'])
+      assert.equal(unknownOf(row), false)
+      assert.equal(history([{ task: row }], [], false, 'all', null, PAGE).unknown.length, 0, 'not in the batch')
+      assert.equal(attention(row), true, 'it counts as needing attention')
+    })
+
+    it('is shown as waiting when the last automatic check is used up, and cannot be archived', async () => {
+      const s = await setup({ check: scripted(ASKING).check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 40)
+      const row = rowOf(s.task(id))
+      assert.deepEqual([row.status, last(s.task(id)).code, row.unknownKind], ['unknown', 'claude_question', 'waiting_answer'])
+      assert.equal(unknownOf(row), false)
+    })
+
+    it('is shown as waiting, with the question of its turn, when the last check cannot read the page', async () => {
+      const { asked, check } = scripted(...[...Array<string>(MAX_CHECKS - 1).fill(ASKING), 'broken'])
+      const s = await setup({ check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 40)
+      assert.equal(asked.length, MAX_CHECKS, 'the broken page is the last check')
+      assert.deepEqual([last(s.task(id)).code, last(s.task(id)).detail], ['claude_checks_over', 'no access'])
+      const row = rowOf(s.task(id))
+      assert.equal(row.unknownKind, 'waiting_answer')
+      assert.equal(unknownOf(row), false)
+      assert.deepEqual([summaryOf(s.task(id), undefined).reason?.code, summaryOf(s.task(id), undefined).reason?.detail], ['claude_question', 'red or blue?'])
+    })
+
+    it('keeps a question shown as waiting when the next page cannot be read, and cannot archive it', async () => {
+      const s = await setup({ check: scripted(ASKING, 'broken', 'broken').check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 1)
+      assert.equal(s.task(id).status, 'needs_input')
+      await goOn(s, id, 2)
+      const row = rowOf(s.task(id))
+      assert.deepEqual([row.status, last(s.task(id)).code, row.unknownKind], ['unknown', 'claude_unreadable', 'waiting_answer'])
+      assert.equal(unknownOf(row), false, 'single archive refuses it')
+      assert.equal(history([{ task: row }], [], false, 'all', null, PAGE).unknown.length, 0, 'not in the batch')
+      assert.equal(summaryOf(s.task(id), undefined).reason?.detail, 'red or blue?', 'the panel shows the question')
+    })
+
+    it('shows a 1.3.0 record that ended on a question as waiting, whichever checks code it has', async () => {
+      const s = await setup({ check: scripted(ASKING).check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 1)
+      const task = s.task(id)
+      const question = task.evidence.find((e) => e.code === 'claude_question')!
+      for (const code of ['claude_checks_over', 'claude_checks_off'] as const) {
+        const legacy = { ...task, status: 'unknown' as const, evidence: [question, { at: question.at + 1, status: 'unknown' as const, code, detail: 'red or blue?' }] }
+        const row = rowOf(legacy)
+        assert.deepEqual([row.unknownKind, unknownOf(row), summaryOf(legacy, undefined).reason?.code], ['waiting_answer', false, 'claude_question'], code)
+      }
+    })
+
+    it('is not shown as waiting once the answer has arrived', async () => {
+      const s = await setup({ check: scripted(ASKING, WORKING).check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 1)
+      await goOn(s, id, 1)
+      assert.equal(s.task(id).status, 'running')
+      s.auto.on = false
+      await s.service.tick()
+      assert.equal(rowOf(s.task(id)).unknownKind, 'unchecked')
+      assert.equal(last(s.task(id)).detail, undefined)
+    })
+
+    it('comes back from the archive when a check finds the question open again', async () => {
+      const s = await setup({ check: scripted(ASKING, WORKING, ASKING).check })
+      const id = await s.send('claude', 'x')
+      await s.reach(id, 'running')
+      await goOn(s, id, 1)
+      await goOn(s, id, 1)
+      s.auto.on = false
+      await s.service.tick()
+      const archived = rowOf(s.task(id))
+      const marks = [stamp(archived)]
+      assert.equal(history([{ task: archived }], marks, true, 'all', null, PAGE).visible.length, 1, 'archived as unchecked')
+      await s.service.check(id)
+      const found = rowOf(s.task(id))
+      assert.equal(found.unknownKind, 'waiting_answer')
+      assert.equal(history([{ task: found }], marks, false, 'all', null, PAGE).visible.length, 1, 'back in the list')
+    })
+
+  it('is still waiting for the answer when checks end, and the question has no text', async () => {
+    const s = await setup({ check: scripted(ASKING_NO_TEXT).check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await goOn(s, id, 1)
+    s.auto.on = false
+    await s.service.tick()
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, rowOf(s.task(id)).unknownKind], ['unknown', 'claude_question', 'waiting_answer'])
+    assert.equal(unknownOf(rowOf(s.task(id))), false)
+  })
+
+  it('shows and tells a question that the last automatic check is the first to see', async () => {
+    const { asked, check } = scripted(...[...Array<string>(MAX_CHECKS - 1).fill(WORKING), ASKING])
+    const s = await setup({ check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await goOn(s, id, 40)
+    assert.equal(asked.length, MAX_CHECKS, 'the question is the last check')
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_question', 'red or blue?'])
+    assert.equal(s.task(id).checks!.nextAt, undefined)
+    assert.deepEqual(s.notices, ['claude_question'], 'the person is told')
+  })
+
+  it('shows and tells a second question of the same turn, when the checks end on it', async () => {
+    const { asked, check } = scripted(ASKING, ...Array<string>(MAX_CHECKS - 2).fill(ASKING), ASKING_OTHER)
+    const s = await setup({ check })
+    const id = await s.send('claude', 'x')
+    await s.reach(id, 'running')
+    await goOn(s, id, 40)
+    assert.equal(asked.length, MAX_CHECKS)
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, last(s.task(id)).detail], ['unknown', 'claude_question', 'blue or green?'])
+    assert.deepEqual(s.notices, ['claude_question', 'claude_question'], 'each question is told once')
   })
 
   it('finds a session again that the person continued in the browser', async () => {
@@ -1014,6 +1164,128 @@ describe('antigravity', () => {
     s.clock.ahead += 30 * MINUTE
     await s.service.tick()
     assert.deepEqual([s.task(id).status, last(s.task(id)).code], ['unknown', 'agy_closed'], 'idle after a resume proves nothing')
+  })
+
+  it('a follow-up sends its text to the same conversation, and only its own answer is kept for it', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id printed at the end')
+    const cloudId = s.task(id).cloudId!
+    // A signal that stays would end the next CLI at once: it is removed, and each CLI gets its own.
+    rmSync(join(s.w.dir, 'quit'), { force: true })
+
+    await s.service.followUp(id, 'second', 1)
+    await until(() => s.w.calls('agy').length === 2, 'the second start')
+    const args = s.w.calls('agy')[1]!.args
+    assert.deepEqual(args.slice(-2), [`--conversation=${cloudId}`, '-i=second'])
+    await until(async () => (await s.service.tick(), s.task(id).turns === 2 && s.task(id).lastReply === 'answer of second'), 'the answer of the follow-up')
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, s.task(id).replyTurn], ['unknown', 'agy_stopped', 2])
+
+    // The conversation the id names is the one that was continued: nothing else was started.
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId === cloudId && last(s.task(id)).code === 'agy_stopped' && s.task(id).turns === 2), 'the end')
+    assert.equal(s.w.calls('agy').length, 2, 'nothing else was started')
+  })
+
+  it('a follow-up that prints another conversation at its end is not shown as the same one', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id')
+    rmSync(join(s.w.dir, 'quit'), { force: true })
+    s.w.set('agy', { mode: 'other-id' })
+    await s.service.followUp(id, 'second', 1)
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'answer of second'), 'the answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).turns === 2 && s.task(id).evidence.at(-1)!.code === 'agy_other_conversation'), () => 'the refusal')
+    assert.equal(s.task(id).cloudId, '01234567-89ab-4cde-8f01-23456789abcd')
+  })
+
+  it('a follow-up whose folder cannot be made is not sent, is not shown as sent, and is not repeated', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id')
+    rmSync(join(s.w.dir, 'quit'), { force: true })
+    // The folder of the next turn is in the way, so the CLI cannot be handed the text.
+    writeFileSync(s.runs.pathOf(id, 2), '')
+    await s.service.followUp(id, 'second', 1)
+    // Not provable as unsent, so it is unknown and is never sent again by a retry.
+    assert.deepEqual([s.task(id).status, last(s.task(id)).code, s.task(id).lastReply], ['unknown', 'launch_unclear', 'the answer'])
+    assert.equal(s.w.calls('agy').length, 1, 'nothing was started')
+    // Its folder cannot be read, so the CLI cannot be shown to be closed: no second start, whatever the turn number.
+    await assert.rejects(s.service.followUp(id, 'second', 2), (err: { code?: string }) => err.code === 'cli_open')
+    assert.equal(s.w.calls('agy').length, 1)
+  })
+
+  it('stopped with its CLI still open: a follow-up is refused before anything is sent, and the turn is not used', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    // Nothing has ended the CLI: it stays open at its prompt, so no id is printed yet.
+    assert.equal(s.task(id).cloudId, undefined)
+    await assert.rejects(s.service.followUp(id, 'second', 1), (err: { code?: string }) => err.code === 'cli_open')
+    assert.deepEqual([s.task(id).turns, s.task(id).status, last(s.task(id)).code, s.task(id).followUp], [1, 'unknown', 'agy_stopped', undefined])
+    assert.equal(s.w.calls('agy').length, 1, 'no second CLI was started')
+    assert.equal(s.service.followUpNote(s.task(id)), 'close_cli')
+    // The same refusal is given again, and nothing about the first turn changes.
+    await assert.rejects(s.service.followUp(id, 'second', 1), (err: { code?: string }) => err.code === 'cli_open')
+    assert.equal(s.task(id).turns, 1)
+  })
+
+  it('reopened, and its CLI is still alive: a follow-up is refused, and it is not sent beside that CLI', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id')
+    rmSync(join(s.w.dir, 'quit'), { force: true })
+    assert.equal(await s.service.open(id), 'resumed')
+    await until(() => s.w.calls('agy').length === 2, 'the reopened CLI')
+    await assert.rejects(s.service.followUp(id, 'second', 1), (err: { code?: string }) => err.code === 'cli_open')
+    assert.equal(s.task(id).turns, 1)
+    assert.equal(s.w.calls('agy').length, 2, 'the reopened CLI is the only one')
+    // Once it is closed, the same follow-up can be sent.
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.service.busy(s.task(id)) === false), () => 'the reopened CLI closed ' + JSON.stringify(s.task(id).evidence.slice(-2)))
+    await s.service.followUp(id, 'second', 1)
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'answer of second'), 'the answer of the follow-up')
+    assert.equal(s.w.calls('agy').length, 3)
+  })
+
+  it('a note about follow-up only for a stopped turn: none while starting, running or waiting for the person', async () => {
+    const s = await setup()
+    s.w.set('agy', { mode: 'work' })
+    const id = await s.send('antigravity', 'first')
+    assert.equal(s.task(id).status, 'starting')
+    assert.equal(s.service.followUpNote(s.task(id)), undefined)
+    await s.reach(id, 'running')
+    assert.equal(s.service.followUpNote(s.task(id)), undefined, 'running: the CLI is working, nobody is told to close it')
+    const asking = await setup()
+    asking.w.set('agy', { mode: 'ask' })
+    const waiting = await asking.send('antigravity', 'first')
+    await asking.reach(waiting, 'needs_input')
+    assert.equal(asking.service.followUpNote(asking.task(waiting)), undefined, 'needs_input: no note')
+  })
+
+  it('a second follow-up for a turn that is already there is refused', async () => {
+    const s = await setup()
+    const id = await s.send('antigravity', 'first')
+    await s.reach(id, 'unknown')
+    await until(async () => (await s.service.tick(), s.task(id).lastReply === 'the answer'), 'the first answer')
+    s.w.signal('quit')
+    await until(async () => (await s.service.tick(), s.task(id).cloudId !== undefined), 'the id')
+    await s.service.followUp(id, 'second', 1)
+    await assert.rejects(s.service.followUp(id, 'third', 1), (err: { message?: string }) => /turn_changed/.test(String(err.message ?? err)))
   })
 })
 

@@ -28,17 +28,7 @@ const solve = (text) => {
   const answer = createHash('sha256').update(/printf %s ([0-9a-f]{32}) /.exec(text)[1]).digest('hex').slice(0, 12)
   const before = /first reply/.test(text) ? [fs.readFileSync(file('answer.txt'), 'utf8')] : []
   fs.writeFileSync(file('answer.txt'), answer)
-  // A question about the repository in the folder that the CLI started in: its version and its commit, read from files.
-  const repo = /package\.json/.test(text) ? repoFacts() : []
-  return ['Linux', answer, ...before, ...repo].join('\n')
-}
-/** The version of package.json and the short commit of the checkout here, read without git (it may not be on PATH). */
-function repoFacts() {
-  const version = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')).version
-  const head = fs.readFileSync(path.join(process.cwd(), '.git', 'HEAD'), 'utf8').trim()
-  const ref = /^ref: (.*)$/.exec(head)?.[1]
-  const commit = ref === undefined ? head : fs.readFileSync(path.join(process.cwd(), '.git', ref), 'utf8').trim()
-  return [version, commit.slice(0, 12)]
+  return ['Linux', answer, ...before].join('\n')
 }
 
 const roles = {
@@ -125,7 +115,15 @@ const roles = {
     const box = () => print(rule, '>', rule, '? for shortcuts')
     report('authenticating')
     report('idle')
-    if (resumed) { report('idle', id); box() } else {
+    // A turn sent to a conversation that is opened again: its own answer, so a test can see which turn it belongs to.
+    const sent = args.map((a) => /^-i=([\s\S]*)$/.exec(a)).find(Boolean)
+    if (resumed && sent) {
+      print(rule, `> ${sent[1]}`)
+      report('working', id)
+      print(`  answer of ${sent[1]}`)
+      report('idle', id)
+      box()
+    } else if (resumed) { report('idle', id); box() } else {
       const task = args.map((a) => /^-i=([\s\S]*)$/.exec(a)).find(Boolean)[1]
       print(rule, `> ${task}`)
       report('working', id)
@@ -143,7 +141,9 @@ const roles = {
         else finish()
       }
     }
-    when('quit', () => { print('Resume with --remote-agent -c (or command below):', 'agy --remote-agent --conversation=01234567-89ab-4cde-8f01-23456789abcd'); process.exit(0) })
+    // "other-id": the conversation that the end names is not the one that was continued (a test for that case).
+    const ending = mode === 'other-id' && resumed ? '01234567-89ab-4cde-8f01-cccccccccccc' : '01234567-89ab-4cde-8f01-23456789abcd'
+    when('quit', () => { print('Resume with --remote-agent -c (or command below):', `agy --remote-agent --conversation=${ending}`); process.exit(0) })
   }
 }
 

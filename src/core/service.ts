@@ -1,5 +1,6 @@
 // TaskService: the rules for creating, confirming, starting, observing and removing tasks.
 // It has no Orca or Node imports, so every rule here is tested with fake providers.
+import { canContinue, offersFollowUp } from './followup'
 import { promptProblem, type PromptProblem } from './prompt'
 import { taskLabel } from './view'
 import { LaunchError, type Observation, type OpenResult, type Provider } from './provider'
@@ -7,7 +8,6 @@ import { since } from './schedule'
 import { liveCount, nextQueued } from './scheduler'
 import { canTransition, isLive, mayRun, presentable, transition, withReason, type Reason } from './state'
 import { StorageError, type TaskStore } from './store'
-import type { ProjectPreview } from './project'
 import { PROVIDERS, type ProviderId, type ReasonCode, type TaskRecord, type TaskStatus, type TaskWorkspace } from './types'
 
 export type ServiceErrorCode =
@@ -20,18 +20,12 @@ export type ServiceErrorCode =
   | 'settings_changed'
   | 'not_supported'
   | 'not_done'
+  | 'cli_open'
   | 'turn_changed'
   | 'task_changed'
   | 'busy'
   | 'too_many'
   | 'launch_unsaved'
-  | 'project_not_supported'
-  | 'not_repository'
-  | 'no_commit'
-  | 'detached_head'
-  | 'uncommitted_changes'
-  | 'git_missing'
-  | 'project_changed'
 
 /** Everything the panel can be told: the rules above, or that Orca or the worker itself had a problem. */
 export type ErrorCode = ServiceErrorCode | 'storage_failed' | 'settings_unread' | 'internal'
@@ -50,8 +44,6 @@ export interface CreateInput {
   shortTitle?: string
   idempotencyKey: string
   workspace: TaskWorkspace | undefined
-  /** Only from the sidebar, after the person pressed send with this project. Never from an agent. */
-  project?: ProjectPreview
 }
 
 /** The person's settings, read again each time they matter. */
@@ -94,6 +86,7 @@ const LOOK_YOURSELF: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'cli_waits',
   'cli_no_session',
   'codex_ended_early',
+  'codex_cut_off',
   'codex_outcome_unknown',
   'claude_turn_error',
   'claude_no_answer',
@@ -114,12 +107,17 @@ export const NOT_SENT: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'launch_failed',
   'launcher_silent',
   'codex_refused',
-  'claude_not_started',
-  'project_changed'
+  'claude_not_started'
 ])
 
 /** The finished turn before it stays as it was. */
-const unsentFollowUp = ({ code, detail }: Reason): Observation => ({ status: 'done', code: 'follow_up_not_sent', because: code, detail })
+// Codex: the finished turn before it stays as it was. Antigravity: the stopped one does, and it stays unknown.
+const unsentFollowUp = (t: TaskRecord, { code, detail }: Reason): Observation => ({
+  status: t.provider === 'antigravity' ? 'unknown' : 'done',
+  code: 'follow_up_not_sent',
+  because: code,
+  detail
+})
 
 export class TaskService {
   private readonly now: () => number
@@ -166,8 +164,7 @@ export class TaskService {
         if (this.deps.store.retiredPanelKey(idempotencyKey)) throw new ServiceError('task_changed')
         const prior = this.list().find(t => t.panel && t.idempotencyKey === idempotencyKey)
         if (prior) {
-          if (prior.provider !== input.provider || prior.prompt !== prompt || prior.returnRoute !== input.returnRoute ||
-              prior.project?.digest !== input.project?.digest)
+          if (prior.provider !== input.provider || prior.prompt !== prompt || prior.returnRoute !== input.returnRoute)
             throw new ServiceError('task_changed')
           return prior
         }
@@ -190,8 +187,6 @@ export class TaskService {
         queued: false,
         idempotencyKey,
         workspace,
-        ...(input.project ? { project: input.project } : {}),
-        ...(input.provider === 'codex' && input.project?.environment !== undefined ? { environment: input.project.environment } : {}),
         turns: 0,
         evidence: [{ at, status: 'pending', code: 'created' }]
       }
@@ -250,8 +245,10 @@ export class TaskService {
       if (!this.deps.providers[t.provider].supportsFollowUp) throw new ServiceError('not_supported')
       if (isThere(t)) return undefined
       if (t.turns !== after) throw new ServiceError('turn_changed')
-      if (t.status !== 'done' || !t.cloudId) throw new ServiceError('not_done')
-      if (t.panel && (t.replyTurn !== t.turns || !t.lastReply?.trim())) throw new ServiceError('not_done')
+      // A second CLI beside an open one would be a second start of the same conversation. Nothing is sent then.
+      if (this.busy(t)) throw new ServiceError('cli_open')
+      if (!canContinue(t)) throw new ServiceError('not_done')
+      if (t.panel && !offersFollowUp(t)) throw new ServiceError('not_done')
       if (!options.enabled[t.provider]) throw new ServiceError('service_disabled')
       if (liveCount(this.list()) >= options.maxLive) throw new ServiceError('busy')
       this.refuseWhenFull()
@@ -260,6 +257,25 @@ export class TaskService {
     this.changed()
     if (started) await this.launch(started, prompt)
     return this.require(id)
+  }
+
+  /** True while the CLI of this task's conversation may still be open. Never closes or types into it. */
+  busy(t: TaskRecord): boolean {
+    return this.deps.providers[t.provider].busy?.(t) === true
+  }
+
+  /**
+   * Why a stopped task has no follow-up button, in words the panel can say: the CLI is still open, or no id was
+   * printed when it closed. Undefined when there is nothing to say.
+   */
+  followUpNote(t: TaskRecord): 'close_cli' | 'no_id' | undefined {
+    // Only a stopped turn, or an unsent follow-up of one: a running or waiting CLI is working, and the owner must not be told to close it.
+    const code = t.evidence.at(-1)?.code
+    if (t.provider !== 'antigravity' || t.status !== 'unknown' || (code !== 'agy_stopped' && code !== 'follow_up_not_sent')) return undefined
+    // A reopened CLI counts first: it is still open even when the id is on record.
+    if (this.busy(t)) return 'close_cli'
+    if (canContinue(t)) return undefined
+    return 'no_id'
   }
 
   /** The person asked to look now. Returns what was seen, also when it changes nothing. */
@@ -306,7 +322,7 @@ export class TaskService {
       return undefined
     })
     if (!found) return undefined
-    const seen = before.turns > 1 && found.status === 'failed' && NOT_SENT.has(found.code) ? unsentFollowUp(found) : found
+    const seen = before.turns > 1 && found.status === 'failed' && NOT_SENT.has(found.code) ? unsentFollowUp(before, found) : found
     const stored = await this.deps.store.mutate(() => {
       const cur = current()
       if (!cur) return undefined
@@ -323,7 +339,9 @@ export class TaskService {
       if (seen.status !== cur.status) {
         const next = transition(cur, seen.status, seen, this.now(), patch)
         this.deps.store.put(next)
-        return { next, news: true }
+        // A question that was told when it began is not told again when the checks end on it.
+        const told = cur.status === 'needs_input' && seen.code === 'claude_question' && presentable(seen).detail === reason?.detail
+        return { next, news: !told }
       }
       // One question can follow another: what is shown is the one that waits now.
       const asksElse = seen.status === 'needs_input' && seen.detail !== undefined && presentable(seen).detail !== reason?.detail
@@ -334,7 +352,8 @@ export class TaskService {
       // In a terminal the person sees the next question. In the cloud nobody does.
       const asksAgain = asksElse && seen.code === 'claude_question' && reason?.detail !== undefined
       // Unknown until now, but looked at again by the plugin. From now on somebody has to look.
-      return { next, news: asksAgain || (LOOK_YOURSELF.has(seen.code) && last !== undefined && !LOOK_YOURSELF.has(last)) }
+      const found = seen.status === 'unknown' && seen.code === 'claude_question' && last !== 'claude_question'
+      return { next, news: asksAgain || found || (LOOK_YOURSELF.has(seen.code) && last !== undefined && !LOOK_YOURSELF.has(last)) }
     })
     if (!stored) return seen
     if (stored.news) this.announce(stored.next)
@@ -452,7 +471,7 @@ export class TaskService {
         if (t.status !== 'starting') continue
         const unsent = this.deps.providers[t.provider].withdraw(t)
         const found: Observation =
-          unsent && t.turns > 1 ? unsentFollowUp({ code: 'restart_unsent' }) : { status: 'unknown', code: unsent ? 'restart_unsent' : 'restart_unconfirmed' }
+          unsent && t.turns > 1 ? unsentFollowUp(t, { code: 'restart_unsent' }) : { status: 'unknown', code: unsent ? 'restart_unsent' : 'restart_unconfirmed' }
         this.deps.store.put(transition(t, found.status, found, this.now()))
       }
     })
@@ -530,9 +549,8 @@ export class TaskService {
         try {
           if (!this.deps.beforePanelLaunch) throw Error('No panel host')
           await this.deps.beforePanelLaunch(task)
-        } catch (err) {
-          const changed = err instanceof ServiceError && err.code === 'project_changed'
-          throw new LaunchError({ code: changed ? 'project_changed' : 'launch_failed' }, true)
+        } catch {
+          throw new LaunchError({ code: 'launch_failed' }, true)
         }
       }
       started = await provider.launch(task, prompt)
@@ -541,7 +559,7 @@ export class TaskService {
         err instanceof LaunchError ? err.reason : { code: 'launch_failed', detail: String((err as Error)?.message ?? err) }
       unsent = provider.withdraw(task) || (err instanceof LaunchError && err.nothingStarted)
       if (!unsent) ended = { status: 'unknown', code: 'launch_unclear', detail: reason.detail }
-      else ended = task.turns > 1 ? unsentFollowUp(reason) : { status: 'failed', ...reason }
+      else ended = task.turns > 1 ? unsentFollowUp(task, reason) : { status: 'failed', ...reason }
     }
     const save = async (): Promise<void> => {
       const next = await this.deps.store.mutate(() => {
@@ -576,7 +594,9 @@ export class TaskService {
 
   private announce(task: TaskRecord): void {
     const { status } = task
-    const look = status === 'unknown' && LOOK_YOURSELF.has(task.evidence.at(-1)!.code)
+    const code = task.evidence.at(-1)!.code
+    // An open question is something the person has to look at, as the checks have ended.
+    const look = status === 'unknown' && (LOOK_YOURSELF.has(code) || code === 'claude_question')
     if (look || status === 'done' || status === 'failed' || status === 'needs_input') this.deps.notify?.(task)
   }
 

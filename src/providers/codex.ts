@@ -35,6 +35,11 @@ export interface CodexOptions {
   /** Starts Node. Looked up on PATH. */
   node?: string
   env?: NodeJS.ProcessEnv
+  /**
+   * For an Antigravity chat, which ends every process of its command: the running plugin builds the run folder and
+   * starts the launcher (see agent-starts.ts). Resolves to false when no launcher has shown itself.
+   */
+  start?: (task: TaskRecord) => Promise<boolean>
   now?: () => number
 }
 
@@ -54,6 +59,13 @@ export class CodexProvider implements Provider {
   async launch(task: TaskRecord, prompt: string): Promise<Partial<TaskRecord>> {
     const { runs, env = process.env } = this.options
     const args = task.cloudId ? resumeArgs(task.cloudId) : startArgs(task.environment)
+    if (this.options.start) {
+      // Nothing is written here. Taking the text back proves that nothing was sent; it fails when a launcher has it.
+      if (!(await this.options.start(task)) && runs.withdraw(task)) {
+        throw new LaunchError({ code: 'launch_failed', detail: 'the running Cloud Tasks plugin did not start it' }, true)
+      }
+      return {}
+    }
     const dir = task.runDir!
     // No terminal here, but the "node" of a version manager can hand this path to cmd.exe without quotes.
     refuseUnsafe(dir)

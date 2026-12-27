@@ -12,6 +12,8 @@ export interface TerminalPort {
   read(terminalId: string, maxLines: number): Promise<readonly string[] | undefined>
   /** False when the terminal is gone or could not be shown. */
   focus(terminalId: string): Promise<boolean>
+  /** Types exactly this text, without Enter. Only the stop of a task uses it: the one key press the plugin makes. */
+  send?(terminalId: string, text: string): Promise<boolean>
 }
 
 export interface TerminalOptions {

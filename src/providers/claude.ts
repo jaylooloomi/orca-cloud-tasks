@@ -1,7 +1,6 @@
 // Claude: `claude --cloud=<text>` needs a terminal, prints the address of the new session and exits.
 // What the session does after that is read with the CLI's own session reader (claude-check.ts).
 import { isSessionId } from '../core/claude-stream'
-import { environmentProblem } from '../core/project'
 import { decideClaude, readTranscript, type ClaudeReading } from '../core/claude-transcript'
 import { LaunchError, type LookOptions, type Observation, type OpenResult, type Provider } from '../core/provider'
 import { delayAfter, isDue, MAX_CHECKS, since } from '../core/schedule'
@@ -50,20 +49,9 @@ export class ClaudeProvider implements Provider {
   }
 
   async launch(task: TaskRecord, prompt: string): Promise<Partial<TaskRecord>> {
-    // A project send names a self-hosted environment, or a repository that Claude reads from the folder it starts in.
-    const environment = task.provider === 'claude' && task.project?.kind === 'environment' ? task.project.environment : undefined
-    if (environment !== undefined && environmentProblem('claude', environment) !== undefined) throw new LaunchError({ code: 'launch_failed' }, true)
     const script = this.options.runs.create(
       task.runDir!,
-      {
-        cli: 'claude',
-        args: environment === undefined ? [] : ['--environment', environment],
-        prompt: 'argument',
-        prefix: '--cloud=',
-        cwd: task.workspace.path,
-        // The empty folder check is for text only. A repository is what the person chose to send.
-        textOnly: task.panel && task.project?.kind !== 'repository'
-      },
+      { cli: 'claude', args: [], prompt: 'argument', prefix: '--cloud=', cwd: task.workspace.path, textOnly: task.panel },
       prompt
     )
     // Only now: a folder that this turn has already can be from a start that sent the text.
@@ -177,7 +165,8 @@ export class ClaudeProvider implements Provider {
       if (over && unread) return { ...seen, patch, aside: true }
       if (over || nextAt !== undefined) return { ...seen, patch }
       // Nobody looks again by itself. The person who asked is told what was seen, anybody else that it ends here.
-      return { ...seen, status: 'unknown', ...(manual ? {} : { code: 'claude_checks_over' }), patch }
+      // A question keeps its code, as in a manual check: the person is told what waits, not that nobody looks.
+      return { ...seen, status: 'unknown', ...(manual || seen.code === 'claude_question' ? {} : { code: 'claude_checks_over' }), patch }
     })
   }
 
@@ -225,14 +214,18 @@ function wasUnanswered(task: TaskRecord, now: number): boolean {
   return last?.code === 'claude_no_answer' || (last?.code === 'claude_unclear_end' && since(last.at, now) >= SECOND_LOOK_MS)
 }
 
-/** No automatic check comes any more, so a status that takes a slot must not stay. An open question is kept. */
+/**
+ * No automatic check comes any more, so a status that takes a slot must not stay. An open question is kept as the
+ * question: the person has to answer it in the browser, whatever the reason that nobody checks again.
+ */
 function notLookedAtAgain(task: TaskRecord, checks: ClaudeChecksMade, auto: boolean): Observation | undefined {
   if (!holdsSlot(task)) return undefined
   const last = task.evidence.at(-1)
+  const asks = last?.code === 'claude_question'
   return {
     status: 'unknown',
-    code: auto ? 'claude_checks_over' : 'claude_checks_off',
-    ...(last?.code === 'claude_question' ? { detail: last.detail } : {}),
+    code: asks ? 'claude_question' : auto ? 'claude_checks_over' : 'claude_checks_off',
+    ...(asks ? { detail: last.detail } : {}),
     patch: { checks: { ...checks, failures: 0, nextAt: undefined } }
   }
 }

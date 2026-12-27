@@ -1,9 +1,9 @@
 // The smoke test's way to Orca's terminals, with a stand-in for Orca's CLI.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { before, describe, it } from 'node:test'
 import { ENDED } from '../src/core/screen.ts'
 import { tempDir, until, WINDOWS } from '../src/providers/fixtures/kit.ts'
 import { terminalCommand } from '../src/providers/runs.ts'
@@ -96,22 +96,33 @@ describe('a Claude profile that was named', () => {
       if (verb === 'close') child.stdin.end()
       return {}
     }
-    return { run, typed }
+    // Ends the shell even when the test fails before closeAll, so a failed wait cannot leave it for the cleanup hook.
+    return { run, typed, stop: () => child?.kill() }
   }
   const windows = { skip: !WINDOWS && 'Windows only' }
+  // The first start of Windows PowerShell in a job is cold: measured in CI at 2.4 s on an idle runner and 4.2 s to 6.9 s
+  // beside the other test files, which is most of the 10 s the wait below allows. This start is not timed; the wait
+  // then measures the start that matters, 0.5 s in the same run (docs/reviews.md, 1.3.1 Windows CI).
+  before(() => {
+    spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], { windowsHide: true, timeout: 120_000 })
+  }, windows)
 
   it('is what the launcher gets, whichever one is selected in Orca', windows, async () => {
     const dir = tempDir('profile-')
     const folder = join(dir, 'a profile', 'home')
     writeFileSync(join(dir, 'run.cjs'), `require('fs').writeFileSync(__dirname + '/seen.txt', String(process.env.CLAUDE_CONFIG_DIR))`)
-    const { run, typed } = orca(dir)
+    const { run, typed, stop } = orca(dir)
     const port = new OrcaTerminals({ run, profile: { folder, note: join(dir, 'note.txt') } })
     const command = terminalCommand(join(dir, 'run.cjs'))
-    await port.create({ title: 't', command })
-    await until(() => existsSync(join(dir, 'seen.txt')) && readFileSync(join(dir, 'seen.txt'), 'utf8') !== '', 'the launcher')
-    await port.closeAll()
-    assert.equal(readFileSync(join(dir, 'seen.txt'), 'utf8'), folder)
-    assert.deepEqual(typed, [command])
+    try {
+      await port.create({ title: 't', command })
+      await until(() => existsSync(join(dir, 'seen.txt')) && readFileSync(join(dir, 'seen.txt'), 'utf8') !== '', 'the launcher')
+      await port.closeAll()
+      assert.equal(readFileSync(join(dir, 'seen.txt'), 'utf8'), folder)
+      assert.deepEqual(typed, [command])
+    } finally {
+      stop()
+    }
   })
 
   it('is looked at before anything is started: when the terminal has another one, nothing is', windows, async () => {

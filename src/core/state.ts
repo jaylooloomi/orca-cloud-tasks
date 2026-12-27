@@ -31,7 +31,9 @@ const WENT_ON: ReadonlySet<ReasonCode> = new Set<ReasonCode>(['claude_working', 
 
 export function canTransition(from: TaskStatus, to: TaskStatus, code?: ReasonCode): boolean {
   const ended = from === 'done' || from === 'failed'
-  return NEXT[from].includes(to) || (ended && to === 'unknown' && code !== undefined && WENT_ON.has(code))
+  // A new turn of a stopped task is sent only on the person's request for it (service.followUp), never as a retry.
+  const continued = from === 'unknown' && to === 'starting' && code === 'follow_up'
+  return NEXT[from].includes(to) || continued || (ended && to === 'unknown' && code !== undefined && WENT_ON.has(code))
 }
 
 export class IllegalTransition extends Error {

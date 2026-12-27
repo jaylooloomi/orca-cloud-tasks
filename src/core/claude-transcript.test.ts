@@ -94,6 +94,46 @@ describe('a turn that was stopped or failed', () => {
   })
 })
 
+describe('a turn stopped by the account limit: the dated row, seen live on 2026-12-26', () => {
+  const LIMIT_AT = '2026-12-25 22:08 UTC'
+  const LIMIT_TEXT = "You've hit your 5-hour limit · resets 10:50pm (UTC)"
+  const LIMIT = `[Claude ${LIMIT_AT}]\n  ${LIMIT_TEXT}`
+  const DATED = `[turn stopped or failed ${LIMIT_AT}]`
+  const prompt = 'Reply with the kernel name and a code'
+
+  it('is failed with claude_stopped, and the limit text is the detail, not an answer', () => {
+    const seen = decideClaude(readTranscript(page([ASKED, LIMIT, DATED])))
+    assert.deepEqual([seen.status, seen.code, seen.detail, seen.patch], ['failed', 'claude_stopped', LIMIT_TEXT, {}])
+  })
+
+  it('still gives the reason when only the original turn is read', () => {
+    const reading = readTranscript(page([ASKED, LIMIT, DATED]), prompt)
+    assert.deepEqual(reading, { state: 'stopped', says: LIMIT_TEXT })
+    assert.deepEqual(decideClaude(reading).detail, LIMIT_TEXT)
+  })
+
+  it('the words go through the same scrubbing as other texts: an e-mail address is not kept', () => {
+    const seen = decideClaude(readTranscript(page([ASKED, `[Claude ${LIMIT_AT}]\n  Limit reached for person@example.com · resets 10:50pm (UTC)`, DATED])))
+    assert.equal(seen.detail, 'Limit reached for <e-mail> · resets 10:50pm (UTC)')
+  })
+
+  it('without any words under it, it is failed with no detail', () => {
+    const seen = decideClaude(readTranscript(page([ASKED, DATED])))
+    assert.deepEqual([seen.status, seen.code, seen.detail], ['failed', 'claude_stopped', undefined])
+  })
+
+  it('says nothing about the turn after it', () => {
+    assert.equal(status(page([ASKED, LIMIT, DATED, ASKED, SAID, ENDED])), 'done')
+  })
+
+  it('every other turn row stays unreadable', () => {
+    for (const row of [`[turn paused ${at}]`, `[turn stopped or failed ${LIMIT_AT}, start only]`, `[turn stopped ${LIMIT_AT}]`, `[turn stopped or failed 2026-12-25 22:08 UTC, start only]`]) {
+      const seen = decideClaude(readTranscript(page([ASKED, LIMIT, row])))
+      assert.deepEqual([seen.status, seen.code], ['unknown', 'claude_unreadable'], row)
+    }
+  })
+})
+
 describe('a turn that ended without having done its work', () => {
   const ending = (said: string) => decideClaude(readTranscript(page([ASKED, CALL, OUTPUT, `[Claude ${at}]\n  ${said}`, ENDED])))
   const isShownAs = (status: string, said: string): void => {

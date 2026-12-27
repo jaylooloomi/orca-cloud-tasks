@@ -4,8 +4,14 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 
-function serverDigest() {
-  return createHash('sha256').update(readFileSync(new URL('mcp-server.mjs', import.meta.url))).digest('hex')
+/**
+ * The digest of the committed (LF) server file. A file with CR characters on disk has another digest from the one
+ * in git, so it is refused: pinning it would ship a launcher that rejects the real server for every user.
+ */
+export function serverDigest(file = new URL('mcp-server.mjs', import.meta.url)) {
+  const content = readFileSync(file)
+  if (content.includes(0x0d)) throw Error('scripts/mcp-server.mjs has CR line endings on disk. Convert it to LF (git stores LF) before pinning.')
+  return createHash('sha256').update(content).digest('hex')
 }
 
 export function contribution() {

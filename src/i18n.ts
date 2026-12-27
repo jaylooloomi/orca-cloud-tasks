@@ -1,7 +1,9 @@
 // All texts the plugin shows, in English and Traditional Chinese. The panel follows Orca's language
 // (zh* is Traditional Chinese) and tells the worker, which cannot read it. Text from a vendor is
 // shown as received. The types make sure that no code lacks a text in either language.
+import { stoppedWithAnswer } from './core/agy-answer'
 import type { ProviderId, ReasonCode, TaskRecord, TaskStatus } from './core/types'
+import type { UnknownKind } from './core/unknown'
 
 export type Lang = 'en' | 'zh-TW'
 type Both = readonly [en: string, zh: string]
@@ -26,8 +28,49 @@ const STATUS: Record<TaskStatus | 'queued', Both> = {
   unknown: ['Unknown', '狀態不明']
 }
 
-export function statusText(lang: Lang, status: TaskStatus, queued = false): string {
+/** What is known about an unknown task. `other` keeps the plain Unknown. */
+const WHY: Record<UnknownKind, Both> = {
+  closed: ['Terminal closed', '終端機已關閉'],
+  silent: ['No activity for a while', '很久沒有動靜'],
+  unreadable: ['Result not readable', '無法讀取結果'],
+  unsent: ['Not sure it was sent', '不確定是否已送出'],
+  restart: ['Restarted before sending', '重新啟動前尚未送出'],
+  error: ['Stopped with an error', '發生錯誤停止'],
+  stopped_no_answer: ['Stopped, no answer found', '已停止，沒有取得答案'],
+  followup_unsent: ['Follow-up not sent', '續問未送出'],
+  unchecked: ['Not checked automatically', '沒有自動檢查'],
+  still_working: ['Still working at the last check', '上次檢查時仍在執行'],
+  waiting_answer: ['Was waiting for your answer when last seen', '上次看到時正在等你回答'],
+  other: STATUS.unknown
+}
+
+/** The next step for an unknown task, or undefined when the plain status is all there is. */
+const NEXT: Record<UnknownKind, Both | undefined> = {
+  closed: ['Check its terminal or session. The plugin cannot tell whether the turn finished.', '請查看它的終端機或對話；外掛無法判斷這一輪是否已完成。'],
+  silent: ['Check its terminal or session. The plugin has not sent anything again.', '請查看它的終端機或對話。外掛沒有重新送出任何內容。'],
+  unreadable: ['Check the service page. The plugin could not read the result.', '請到服務網頁確認結果，外掛無法讀取。'],
+  unsent: ['Check the service page first. Do not send it again.', '請先到服務網頁確認，不要重新送出。'],
+  restart: ['Nothing was handed to the service. Whether to send it again is your choice.', '沒有交給服務。是否重新送出由你決定。'],
+  error: ['Check its terminal or session. It stopped with an error, and the plugin cannot tell whether the work was done.', '請查看它的終端機或對話。它因錯誤停止，外掛無法判斷工作是否已完成。'],
+  stopped_no_answer: ['Open its terminal to see what it did. The plugin cannot tell whether it finished.', '請開啟它的終端機，看它做了什麼。外掛無法判斷是否已完成。'],
+  followup_unsent: ['Nothing was handed to the service. The turn before it is unchanged.', '沒有交給服務，前一輪的結果不受影響。'],
+  unchecked: ['Automatic checks are off, so the plugin will not look again. Check the session yourself.', '自動檢查已關閉，外掛不會再查看。請自行到工作階段確認。'],
+  // The plugin does not check again by itself: press check again, or open the session.
+  still_working: ['The plugin does not check again by itself. Press Check now, or open the session.', '外掛不會自行再查。請按「立即檢查」，或打開這個工作階段。'],
+  waiting_answer: ['Check it in the browser and answer if it still asks.', '請到瀏覽器查看，若仍在詢問就回答。'],
+  other: undefined
+}
+
+export function statusText(lang: Lang, status: TaskStatus, queued = false, stoppedAnswer = false, why?: UnknownKind): string {
+  // Only an Antigravity stop with its answer (core/agy-answer.ts). The stored status stays unknown.
+  if (status === 'unknown' && stoppedAnswer) return pick(lang, ['Stopped, answer available', '已停止，有答案'])
+  if (status === 'unknown' && why) return pick(lang, WHY[why])
   return pick(lang, STATUS[status === 'pending' && queued ? 'queued' : status] ?? STATUS.unknown)
+}
+
+export function unknownNext(lang: Lang, why: UnknownKind | undefined): string | undefined {
+  const text = why ? NEXT[why] : undefined
+  return text === undefined ? undefined : pick(lang, text)
 }
 
 const REASON: Record<ReasonCode, Both> = {
@@ -54,10 +97,6 @@ const REASON: Record<ReasonCode, Both> = {
     '家目錄的路徑含有無法安全傳遞的字元，沒有送出任何內容。'
   ],
   launch_failed: ['The task could not be started. Nothing was sent.', '無法啟動任務，沒有送出任何內容。'],
-  project_changed: [
-    'The project changed after you checked it. Nothing was sent. Check it again and send.',
-    '你核對後專案內容有變，沒有送出任何內容。請重新核對後再送出。'
-  ],
   launcher_silent: [
     'The task did not start in time, so it was withdrawn. Nothing was sent. If it has a terminal, that may show why. If a version manager installed Node.js (asdf, mise, nodenv, nvm), it needs a default version that also works outside the project.',
     '任務沒有及時啟動，已收回，沒有送出任何內容。若有終端機，原因可能顯示在那裡。若 Node.js 由版本管理工具安裝（asdf、mise、nodenv、nvm），需要設定在專案以外也有效的預設版本。'
@@ -104,6 +143,10 @@ const REASON: Record<ReasonCode, Both> = {
     'The local Codex command ended without saying that the turn finished. A cloud task may exist and may still be running. It was not sent again. Look at Codex before you send it again.',
     '本機的 Codex 指令結束了，但沒有回報本輪完成。雲端任務可能已建立，也可能仍在執行，沒有自動重送。再次送出前，請先到 Codex 確認。'
   ],
+  codex_cut_off: [
+    'The local run was cut off before Codex said anything. The cloud may or may not have received the task. It was not sent again. Look at Codex before you send it again.',
+    '本機的執行在 Codex 回報任何內容前就被中斷了，雲端可能已收到任務，也可能沒有。沒有自動重送。再次送出前，請先到 Codex 確認。'
+  ],
   codex_other_task: ['Codex answered for a different cloud task than this one.', 'Codex 回覆的是另一個雲端任務。'],
   claude_not_started: [
     'Claude Code uploaded nothing and started no cloud session. Nothing was sent. It uploads a repository only after you have answered Yes in its terminal.',
@@ -145,6 +188,10 @@ const REASON: Record<ReasonCode, Both> = {
   agy_closed: [
     'The terminal no longer shows this conversation. The remote agent may still be working.',
     '終端機已不再顯示這段對話，遠端 agent 可能仍在執行。'
+  ],
+  agy_other_conversation: [
+    'Antigravity ended in another conversation than the one that was continued. Open its terminal to see which one.',
+    'Antigravity 結束時顯示的是另一個對話，不是續問的那個。請開啟終端機查看。'
   ],
   agy_not_reopened: [
     'The conversation could not be opened again. Its new terminal shows why. What was sent before is not affected.',
@@ -192,6 +239,13 @@ const UI = {
   follow: ['Follow up', '續問這筆'],
   followLabel: ['Follow-up', '續問內容'],
   followSend: ['Ask Codex again', '續問 Codex'],
+  followSendAgy: ['Send to Antigravity again', '再次續問 Antigravity'],
+  closeCliFirst: ['To follow up here, close Antigravity in its terminal first.', '要在這裡續問，請先在終端機關閉 Antigravity。'],
+  noConversationId: [
+    'Antigravity did not print its conversation id when it closed, so follow-up is not offered here. Open its terminal to continue by hand.',
+    'Antigravity 關閉時沒有顯示對話編號，這裡無法續問。請開啟終端機手動繼續。'
+  ],
+  claudeNoFollowUp: ['Claude cannot take a follow-up here. Continue in its session:', 'Claude 無法在此續問，請到該工作階段繼續：'],
   same: ['Same cloud task', '沿用原任務'],
   cancel: ['Cancel follow-up', '取消續問'],
   inspect: ['Open original terminal', '開啟原終端機'],
@@ -212,9 +266,26 @@ const UI = {
   keep: ['Keep your current draft first.', '請先保留或清空目前的草稿。'],
   restored: ['Draft restored. Nothing was sent.', '已帶回草稿，尚未送出。'],
   quota: ['Check now (uses quota)', '立即檢查（消耗額度）'],
+  stop: ['Stop', '停止'],
+  stopAsk: ['Stop this turn? Esc is sent once to its terminal. The status changes only when the plugin next sees that Antigravity has stopped.', '要停止這一輪嗎？會在它的終端機按一次 Esc。外掛下次看到 Antigravity 已停止時，狀態才會改變。'],
+  stopConfirm: ['Confirm stop', '確認停止'],
+  keepRunning: ['Keep running', '繼續執行'],
+  stopRequested: ['Stop requested. The status changes when the plugin next sees that Antigravity has stopped.', '已要求停止。外掛下次看到 Antigravity 已停止時，狀態才會改變。'],
+  stopInTerminal: ['Antigravity is waiting for an answer. Answer it or stop it in its terminal. The plugin does not send Esc here, because Esc would skip the question.', 'Antigravity 正在等你回答。請在它的終端機回答或停止；外掛在這裡不會按 Esc，因為 Esc 會跳過這個問題。'],
+  stopNotSent: ['Not sent: the terminal does not show this task now, so nothing was typed.', '未送出：終端機目前看不到這個任務，因此沒有輸入任何內容。'],
+  stopPage: ['Open the Claude page and stop it there. Only the owner can stop it there; closing this terminal does not.', '請開啟 Claude 頁面並在那裡停止。只有擁有者能在那裡停止；關閉這個終端機不會停止。'],
+  stopOpen: ['Open the Claude page', '開啟 Claude 頁面'],
+  stopOwner: ['This plugin cannot stop this service. Stop it on the service\'s own page. Closing a terminal does not stop it.', '本外掛無法停止這個服務。請到該服務的網頁停止。關閉終端機不會停止它。'],
+  withdraw: ['Withdraw', '收回'],
+  withdrawAsk: ['Withdraw this queued task? Nothing has been sent, so nothing is stopped in the cloud.', '要收回這個排隊中的任務嗎？尚未送出，雲端沒有任何東西會被停止。'],
+  withdrawConfirm: ['Confirm withdraw', '確認收回'],
   check: ['Check now', '立即檢查'],
   unavailableDetail: ['Details unavailable. Reopen to retry.', '無法讀取詳情，請收合再展開。'],
   waitingReply: ['Reading details…', '讀取詳情中…'],
+  agyStoppedAnswer: [
+    'Stopped, answer available. The terminal does not confirm that the turn is finished.',
+    '已停止，有回答可看。終端機無法確認這一輪是否已完成。'
+  ],
   title: ['Cloud Tasks', '雲端任務'],
   loading: ['Loading tasks', '正在載入任務'],
   historyTasks: ['Tasks', '任務'],
@@ -234,6 +305,8 @@ const UI = {
   restoreBatch: ['Restore matches', '還原符合項目'],
   confirmArchive: ['Confirm archive', '確認封存'],
   archiveNote: ['Includes older matches. Moves rows only. You can restore them while retained.', '包含未展開的舊紀錄。只從清單收起，保留期間可還原。'],
+  archiveUnknown: ['Archive unknown', '封存狀態不明'],
+  agentStoppedAnswer: ['The answer is in the original chat.', '答案在原本的對話中。'],
   archiveCancel: ['Cancel', '取消'],
   archivedList: ['Archived', '已封存'],
   backList: ['Back to tasks', '回任務清單'],
@@ -255,37 +328,7 @@ const UI = {
   filesGone: [
     'Its files on this computer were deleted, so it can no longer be checked here. Open the session in the browser.',
     '這個任務在本機的檔案已刪除，無法再從這裡檢查。請在瀏覽器開啟工作階段。'
-  ],
-  projectToggle: ['Send with a project', '附上專案送出'],
-  projectText: ['Text only', '改回只送文字'],
-  projectPick: ['Choose what to send. Nothing is sent until you press the button below.', '請選擇要附上的項目。按下方按鈕前不會送出任何內容。'],
-  projectOffers: ['Saved environment', '已存的環境'],
-  projectRepo: ['Local repository', '本機儲存庫'],
-  projectMore: ['More workspaces are not listed; the focused one is listed first', '未列出其他工作區；目前聚焦的工作區排在最前面'],
-  projectNone: ['Nothing to send with for this service. Save an environment id in the settings, or use a repository in Claude.', '此服務沒有可附上的項目。請在設定中填入環境編號，或在 Claude 使用儲存庫。'],
-  projectShows: ['What will be sent', '將送出的內容'],
-  projectSendWith: ['Send with this project', '附上此項目送出'],
-  projectEnvironment: ['Environment', '環境'],
-  projectCodexNote: ['Codex starts from this saved environment. This plugin sends no local files to Codex.', 'Codex 從此已存環境開始。外掛不會把本機檔案送給 Codex。'],
-  projectRepository: ['Repository', '儲存庫'],
-  projectGitHub: ['GitHub repository', 'GitHub 儲存庫'],
-  projectNoGitHub: ['No GitHub origin: Claude would upload this repository as a Git bundle, which holds its commit history and branches, not only the current files. You answer its question in the terminal.', '沒有 GitHub 遠端：Claude 會以 Git bundle 上傳此儲存庫，其中包含提交歷史與分支，而不只是目前的檔案。請在終端機回答它的詢問。'],
-  projectBranch: ['Branch', '分支'],
-  projectCommit: ['Commit', '提交'],
-  projectUnpushed: ['Commits not on GitHub yet', '尚未在 GitHub 上的提交'],
-  projectNoUpstream: ['This branch has no upstream. Its commits may not be on GitHub.', '此分支沒有上游，提交可能不在 GitHub 上。'],
-  projectClean: ['Uncommitted changes: none, so none are included.', '未提交的變更：無，因此不會包含任何變更。'],
-  projectRoute: ['Claude clones this GitHub branch if the Claude GitHub App is installed for it. Otherwise it uploads the repository.', '若已為此儲存庫安裝 Claude GitHub App，Claude 會複製此 GitHub 分支；否則會上傳此儲存庫。'],
-  projectAsk: ['If Claude asks to upload, answer in its terminal. This plugin never answers that question, and a Yes given earlier for this repository may mean it is not asked again.', '若 Claude 詢問是否上傳，請在它的終端機回答。外掛不會代答。你先前對此儲存庫回答過「是」，它可能不再詢問。'],
-  projectUnsupported: ['This service cannot send with a project.', '此服務無法附上專案送出。'],
-  projectSettings: ['The saved environment changed. Choose again.', '已存的環境已變更，請重新選擇。'],
-  projectBadEnvironment: ['That environment id does not fit this service.', '這個環境編號不符合此服務的格式。'],
-  projectNotRepository: ['This folder is not the top of a Git repository.', '此資料夾不是 Git 儲存庫的最上層。'],
-  projectNoCommit: ['The repository has no commit yet.', '儲存庫還沒有任何提交。'],
-  projectDetached: ['HEAD is detached. Check out a branch first.', 'HEAD 處於分離狀態，請先切換到分支。'],
-  projectUncommitted: ['Commit or stash your changes first. A folder with changes is never sent.', '請先提交或暫存變更。有變更的資料夾不會送出。'],
-  projectNoGit: ['Git was not found on PATH.', 'PATH 上找不到 Git。'],
-  projectChanged: ['The project changed after you checked it. Check it again.', '你核對後專案內容有變，請重新核對。']
+  ]
 } satisfies Record<string, Both>
 
 export function ui(lang: Lang, key: keyof typeof UI): string {
@@ -304,13 +347,18 @@ export const worker = {
       `${live} running (${waiting} waiting for you), ${queued} queued. The list is in the Cloud Tasks panel.`,
       `執行中 ${live} 個（其中 ${waiting} 個需要你處理），排隊 ${queued} 個。清單在「Cloud Tasks」面板。`
     ]),
-  notice: (lang: Lang, { provider, status, evidence }: TaskRecord): { title: string; body: string } => {
+  notice: (lang: Lang, record: TaskRecord): { title: string; body: string } => {
+    const { provider, status, evidence } = record
     const name = `Cloud Tasks · ${SERVICE_NAMES[provider]}`
     const task = pick(lang, ['See the Cloud Tasks panel.', '請在「雲端任務」查看進度。'])
     const { code, because } = evidence.at(-1)!
     // The status alone would not say what to do, or would tell of the turn before.
     if (status === 'unknown' || code === 'follow_up_not_sent') {
-      return { title: name, body: [reasonText(lang, code, because), adviceText(lang, code, true), task].filter(Boolean).join('\n') }
+      const answered = stoppedWithAnswer({ provider, status, reason: evidence.at(-1), reply: record.lastReply, replyTurn: record.replyTurn, turns: record.turns })
+      return {
+        title: answered ? `${name}: ${statusText(lang, 'unknown', false, true)}` : name,
+        body: [reasonText(lang, code, because), adviceText(lang, code, true), task].filter(Boolean).join('\n')
+      }
     }
     return { title: `${name}: ${statusText(lang, status)}`, body: task }
   }

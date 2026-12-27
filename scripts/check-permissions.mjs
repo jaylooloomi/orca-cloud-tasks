@@ -10,6 +10,7 @@ const METHODS = {
   'workspace.list': 'workspace:read',
   'terminal.create': 'terminal:send',
   'terminal.read': 'terminal:read',
+  'terminal.sendText': 'terminal:send',
   'terminal.focus': 'workspace:write',
   'notifications.show': 'notifications:show',
   'statusBar.update': undefined,

@@ -14,6 +14,11 @@ const TSC = join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc')
 const WINDOWS = process.platform === 'win32'
 /** A check that takes longer has failed. */
 const LIMIT = Number(process.argv[2] ?? 120)
+/**
+ * Without a given time, the two test runs have more: they are the slow checks. Measured: 81 to 135 s for one,
+ * and more than 120 s on Windows in CI.
+ */
+const TEST_LIMIT = Number(process.argv[2] ?? 300)
 
 /**
  * An empty folder, as the only place that vendor CLIs may be started from (src/providers/clis.ts). In
@@ -34,7 +39,7 @@ function stop(child) {
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => (running.forEach(stop), process.exit(1)))
 
 /** Resolves to the output, and to what is wrong unless the command ended with exit code 0. */
-function run([command, ...args], more = {}) {
+function run([command, ...args], more = {}, limit = LIMIT) {
   return new Promise((resolve) => {
     let output = ''
     const child = spawn(command, args, { cwd: ROOT, env: { ...ENV, ...more }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: !WINDOWS })
@@ -51,8 +56,8 @@ function run([command, ...args], more = {}) {
     // Not spawn's own `timeout`: up to Node 24.19 it kept this process alive when a program was missing.
     const timer = setTimeout(() => {
       stop(child)
-      end(`not finished after ${LIMIT} s`)
-    }, LIMIT * 1000)
+      end(`not finished after ${limit} s`)
+    }, limit * 1000)
     for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', (d) => (output += d))
     child.on('error', (err) => end(err.message))
     child.on('close', (code) => end(code === 0 ? undefined : `exit code ${code}`))
@@ -61,7 +66,7 @@ function run([command, ...args], more = {}) {
 
 /** Runs tests, and names the ones that were skipped. Reads what Node's reporter "spec" prints. */
 async function runTests(command, more) {
-  const { output, problem } = await run(command, more)
+  const { output, problem } = await run(command, more, TEST_LIMIT)
   if (problem !== undefined) return { problem }
   const lines = output.split(/\r?\n/)
   const count = (what) => Number(lines.map((l) => l.match(`^ℹ ${what} (\\d+)$`)?.[1]).find(Boolean))
@@ -89,6 +94,7 @@ const typings = hasOrca ? await run(orca('types')) : undefined
 const checks = [
   ['types: core and providers', () => node(TSC, '-p', 'tsconfig.core.json')],
   ['tests: core and providers', () => runTests([process.execPath, ...test])],
+  ['names: scripts and skill', () => node(join(ROOT, 'scripts', 'check-names.mjs'))],
   ['nothing private', () => list(scanRepository(ROOT))],
   ['permissions', () => list(checkPermissions(ROOT))],
   ['types: everything', async () => (typings.problem === undefined ? node(TSC, '-p', 'tsconfig.json', '--noEmit') : typings), 'orca'],

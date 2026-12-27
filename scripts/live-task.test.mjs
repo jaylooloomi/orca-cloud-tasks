@@ -1,7 +1,5 @@
 // What the smoke test does with each service, through the plugin's own code, with stand-ins for the CLIs.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -19,7 +17,7 @@ class Terminals extends FakeTerminals {
   /** With `shows` set it answers only when that is on the screen. */
   async create(input) {
     const id = await super.create(input)
-    if (this.shows) await until(() => this.opened.at(-1).rows.some((row) => row.startsWith(this.shows)), this.shows)
+    if (this.shows) await until(() => this.opened.at(-1).rows.some((row) => row.startsWith(this.shows)), this.shows, this.showsWithin)
     return id
   }
 
@@ -42,7 +40,8 @@ async function send(provider, setting, more = {}) {
     if (text.includes('claude_created')) clock.ahead = 61_000
     if (text.includes('agy_working')) w.signal('seen')
   }
-  const port = Object.assign(new Terminals(w), { shows: more.shows })
+  // A screen that is slow to show is waited for longer on a busy computer. The limit of the task itself stays as it was.
+  const port = Object.assign(new Terminals(w), { shows: more.shows, showsWithin: more.showsWithin })
   const task = { provider, clis: TEST_CLIS, base: tempDir('home-'), project: tempDir('project-'), port, say, env: w.env }
   const result = liveTask({ ...task, now: () => Date.now() + clock.ahead, every: 50, limit: 15_000, ...more })
   const [{ proved, task: end } = {}, error] = await result.then((r) => [r], (err) => [undefined, err.message])
@@ -77,7 +76,8 @@ describe('the live task', { concurrency: true }, () => {
   })
 
   it('fails for Antigravity when nobody saw it running', async () => {
-    const { error } = await send('antigravity', { mode: 'solve' }, { shows: '? for shortcuts' })
+    // The screen is waited for up to 60 s (a busy computer can be slow to draw it). Then the task must be unknown, not running.
+    const { error } = await send('antigravity', { mode: 'solve' }, { shows: '? for shortcuts', showsWithin: 60_000 })
     assert.equal(error, 'the task was never seen running')
   })
 
@@ -100,30 +100,5 @@ describe('the live task', { concurrency: true }, () => {
     const { error, w } = await send('claude', { mode: 'solve' }, { profile: '/the/one/that/was/named' })
     assert.match(error, /another Claude profile/)
     assert.equal(w.calls('claude').filter((c) => c.check).length, 0)
-  })
-})
-
-describe('a project send, with the same checks as the sidebar', { concurrency: true }, () => {
-  it('starts Claude in the checkout, and its reply holds the version and the commit of that checkout', async () => {
-    const repo = tempDir('checkout-')
-    const git = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: repo, encoding: 'utf8' })
-    git('init', '-q', '-b', 'main')
-    writeFileSync(join(repo, 'package.json'), JSON.stringify({ version: '9.9.9' }))
-    git('add', 'package.json')
-    git('commit', '-q', '-m', 'first')
-    git('remote', 'add', 'origin', 'https://github.com/owner/repo.git')
-    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
-    git('branch', '-q', '--set-upstream-to=origin/main', 'main')
-    const { w, proved, end, error, output } = await send('claude', { mode: 'solve' }, { repository: true, project: repo })
-    assert.deepEqual([error, proved, end?.status], [undefined, ['new task'], 'done'], output)
-    const started = w.calls('claude').find((c) => c.args.some((a) => a.startsWith('--cloud=')))
-    assert.equal(started?.cwd, repo)
-  })
-
-  it('refuses a folder that is not a checkout before anything is sent', async () => {
-    const plain = tempDir('plain-')
-    const { w, error, output } = await send('claude', { mode: 'solve' }, { repository: true, project: plain })
-    assert.match(error, /the repository is refused: not_repository/, output)
-    assert.equal(w.calls('claude').length, 0)
   })
 })

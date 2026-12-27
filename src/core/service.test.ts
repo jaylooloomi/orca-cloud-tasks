@@ -6,7 +6,8 @@ import { LaunchError, type Observation } from './provider'
 import { INVALID_ENVIRONMENT, ServiceError, TaskService, type Options, type ServiceErrorCode } from './service'
 import { MAX_STORED_TASKS, StorageError, TaskStore, type KeyValue } from './store'
 import { MAX_PROMPT_CHARS, MAX_REPLY_CHARS, type ProviderId, type TaskRecord } from './types'
-import { summaryOf } from './view'
+import { summaryOf, rowOf } from './view'
+import { stamp } from './history'
 
 async function build(over: Partial<Options> = {}, kv: KeyValue = memoryKv(), panelHost = false) {
   const clock = { now: 1_000_000 }
@@ -396,6 +397,24 @@ it('opens a conversation once when two windows ask for it at the same time', asy
 })
 
 describe('observing', () => {
+  it('keeps the archive stamp through a plain re-check and changes it only with new progress', async () => {
+    const { service, add, claude } = await build()
+    const t = await add('stamp')
+    await service.confirm(t.id)
+    claude.seen = { status: 'unknown', code: 'claude_no_answer' }
+    await service.observe(t.id)
+    const stampOf = () => stamp(rowOf(service.get(t.id)!))
+    const first = stampOf()
+    claude.seen = { status: 'unknown', code: 'claude_unreadable', detail: 'no access', patch: { checks: { count: 3, failures: 2, lastAt: 9 } } }
+    await service.check(t.id)
+    assert.equal(stampOf(), first)
+    claude.seen = { status: 'running', code: 'claude_working' }
+    await service.observe(t.id)
+    claude.seen = { status: 'unknown', code: 'claude_no_answer' }
+    await service.observe(t.id)
+    assert.notEqual(stampOf(), first)
+  })
+
   it('tells the person what is only an answer to their press, and keeps what is known of the task', async () => {
     const { service, add, claude, notified } = await build()
     const t = await add('a')
@@ -541,7 +560,9 @@ describe('observing', () => {
       const { status, evidence } = service.get(t.id)!
       assert.deepEqual([status, evidence.at(-1)!.code, evidence.at(-1)!.detail], ['unknown', code, 'red or blue?'])
     }
-    assert.equal(notified.filter((n) => n.endsWith('unknown')).length, 1, 'only an error is news: the others were asked for')
+    // An open question is news too, since somebody has to answer it (it was not news while it was only a check's word).
+    // The error is news. Working and an unclear end are not.
+    assert.equal(notified.filter((n) => n.endsWith('unknown')).length, 2, 'the open question and the error are news; working and an unclear end are not')
   })
 
   it('saves what a look must not lose before the look goes on, and only for the turn it belongs to', async () => {
