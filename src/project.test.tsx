@@ -3,7 +3,10 @@
 import { assert, mockHost, mount, mountWorker, test as run } from 'orca/testing'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { limited } from './core/fakes'
+import { limited, record } from './core/fakes'
+import { withDigest } from './core/project'
+import { plain } from './core/types'
+import { rowOf } from './core/view'
 import { github } from './providers/fixtures/github-kit'
 import { FakeTerminals, tempDir, TEST_CLIS, until, world } from './providers/fixtures/kit'
 import * as main from './worker'
@@ -234,6 +237,39 @@ test('refuses a project for another service, from an agent draft, or with anythi
     await until(() => f.w.calls('claude').length > 0, 'Claude')
     assert.equal(f.w.calls('claude').length, 1)
   } finally { await f.finish() }
+})
+
+test('the list tabs and dropdowns keep the pull request of a project task: filtered, archived and restored', async () => {
+  const project = withDigest({ kind: 'github', provider: 'claude', repository: 'acme/shop', branch: 'main', visibility: 'private', guarded: false })
+  const done = { status: 'done', turns: 1, replyTurn: 1, project } as const
+  const tasks = [
+    plain(rowOf(record({ ...done, id: 'a', provider: 'claude', shortTitle: 'Aa', lastReply: 'Pull request: https://github.com/acme/shop/pull/12' }))),
+    plain(rowOf(record({ ...done, id: 'b', provider: 'claude', shortTitle: 'Bb', lastReply: 'Which login?' }))),
+    plain(rowOf(record({ id: 'c', provider: 'codex', shortTitle: 'Cc', status: 'running', turns: 1 })))
+  ]
+  const host = mockHost({ requests: { 'tasks.list': () => ({ tasks, unreadable: 0, live: 0, maxLive: 2, enabled: { codex: true, claude: true, antigravity: true },
+    environment: { state: 'none' }, autoCheck: true, settingsRead: true, node: true }) } })
+  const v = await mount(panel, { host, locale: 'zh-TW' })
+  const service = { type: 'Select', label: '服務' }
+  const has = (...texts: string[]) => { for (const text of texts) assert.ok(JSON.stringify(v.tree()).includes(text), text) }
+  try {
+    has('任務 · 3', 'PR #12', '沒有 PR')
+    await v.select(service, 'codex')
+    assert.ok(!v.find(button('PR #12')))
+    await v.select(service, 'claude')
+    has('3 筆中的 2 筆', 'PR #12')
+    await v.press(button('整理'))
+    await v.press(button(/ · 2$/))
+    await v.press(button(/ · 2$/))
+    has('任務 · 1', '已封存 · 2')
+    await v.select({ type: 'Tabs' }, 'archived')
+    has('PR #12', '沒有 PR')
+    await v.press(button('PR #12'))
+    assert.deepEqual(host.callsOf('shell.openExternal').map(c => JSON.stringify(c).includes('https://github.com/acme/shop/pull/12')), [true])
+    await v.press(button(/ · 2$/))
+    has('任務 · 3', '已封存 · 0', 'PR #12')
+    assert.ok(!/acme/.test(JSON.stringify([v.persisted.plugin, v.persisted.workspace])))
+  } finally { await v.unmount() }
 })
 
 test('what an agent can call has no way to name a project', () => {
