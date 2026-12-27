@@ -136,6 +136,21 @@ test('a project that changed after it was shown is not sent, and is shown again 
   } finally { await f.finish() }
 })
 
+test('Claude that is turned off while the project is being read is not started', async () => {
+  const f = await fixture()
+  try {
+    f.site.add('acme/shop')
+    await pick(f)
+    await f.view.type(field, 'fix it')
+    const folder = join(f.home, '.orca-cloud-tasks', 'github', 'acme__shop')
+    const off = until(() => existsSync(folder), 'the fetch').then(() => f.host.respond('settings.get', { settings: { ...f.host.data().settings, claudeEnabled: false } }))
+    await Promise.all([f.view.press(button(SEND)), off])
+    await until(async () => ['failed', 'pending'].includes((await f.task())?.status ?? ''), 'the refusal')
+    assert.equal(f.host.callsOf('terminal.create').length, 0)
+    assert.equal(f.w.calls().length, 0)
+  } finally { await f.finish() }
+})
+
 test('an upload question is not answered: the task says what to check', async () => {
   const f = await fixture()
   try {

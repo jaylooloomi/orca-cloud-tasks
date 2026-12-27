@@ -187,6 +187,15 @@ export default function activate(orca: OrcaWorkerApi): void {
   const service = new TaskService({
     store,
     beforePanelLaunch: async (task) => {
+      // First, because it takes seconds: what the person switches off meanwhile is seen below.
+      if (task.project) {
+        const { repository, branch, digest } = task.project
+        if (task.provider !== 'claude' || task.workspace.path !== checkouts.pathOf(repository)) throw new ServiceError('task_changed')
+        // Read again: it can have waited in the queue. Another repository or branch than the person saw is not used.
+        const now = await projectNow(repository).catch(() => { throw new ServiceError('project_unreadable') })
+        if (now.digest !== digest) throw new ServiceError('project_changed')
+        await checkouts.prepare(repository, branch, await github.signedIn()).catch(() => { throw new ServiceError('project_unreadable') })
+      }
       if (task.provider !== 'codex') {
         const { rows } = await localWorkspaces(orca)
         if (!rows.some(w => w.id === task.workspace.id)) throw new ServiceError('no_workspace')
@@ -198,16 +207,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (feed.agentLive() + live > optionsOf(values).maxLive) throw new ServiceError('busy')
       }
       if (stopped || !optionsOf(values).enabled[task.provider] || task.environment) throw new ServiceError('task_changed')
-      if (task.project) {
-        const { repository, branch, digest } = task.project
-        if (task.provider !== 'claude' || task.workspace.path !== checkouts.pathOf(repository)) throw new ServiceError('task_changed')
-        // Read again: it can have waited in the queue. Another repository or branch than the person saw is not used.
-        const now = await projectNow(repository).catch(() => { throw new ServiceError('project_unreadable') })
-        if (now.digest !== digest) throw new ServiceError('project_changed')
-        await checkouts.prepare(repository, branch, await github.signedIn()).catch(() => { throw new ServiceError('project_unreadable') })
-        return
-      }
-      if (task.workspace.path !== runs.panelDirectory()) throw new ServiceError('task_changed')
+      if (!task.project && task.workspace.path !== runs.panelDirectory()) throw new ServiceError('task_changed')
     },
     providers: {
       codex: new CodexProvider({ runs }),
