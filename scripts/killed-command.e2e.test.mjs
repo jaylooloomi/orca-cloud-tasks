@@ -1,6 +1,6 @@
 // A chat that ends every process of its command, as Antigravity's command tool does with a Windows job object,
 // while the CLI is still at work. See scripts/fixtures/chat-world.mjs. CT_PLUGIN_SOURCE names another export of the
-// plugin to install: 1.3.4 fails the five tests that need the plugin to start the run, and passes the other three.
+// plugin to install: 1.3.4 fails the five tests that need the plugin to start the run, and passes the other four.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -52,8 +52,9 @@ test('the chat\'s command is ended with all it started while the CLI runs: the a
   await finish(w, call, started)
 })
 
-test('an MCP server is ended with all it started while the CLI runs: the answer still arrives', { skip, timeout: 180000 }, async t => {
-  const { w, mcp } = await setUp(t, { gated: true }, { session: true, job: true })
+// Antigravity's MCP server is in no job (measured), and lives apart from the chat's commands.
+test('the MCP tools start it themselves: the plugin is not asked, and the server\'s end does not cut the run off', { skip, timeout: 180000 }, async t => {
+  const { w, mcp } = await setUp(t, { gated: true, starts: false }, { session: true })
   const started = await mcp.call('cloud_dispatch', { provider: 'codex', prompt, requestId })
   assert.ok(started.id, JSON.stringify(started))
   await until('the CLI to have the text: ' + JSON.stringify(started), () => w.calls('codex').length)
@@ -62,11 +63,27 @@ test('an MCP server is ended with all it started while the CLI runs: the answer 
   const next = await mcpServer(w, { session: true })
   t.after(() => next.close())
   await finish(w, (name, args) => next.call(name, args), started)
+  assert.equal(existsSync(join(w.home, '.orca-cloud-tasks', 'agent-v1', 'starts')), false)
+})
+
+test('follow-ups by command go to the cloud task that the first turn made', { skip, timeout: 180000 }, async t => {
+  const { w, mcp } = await setUp(t, {})
+  const call = (name, args) => chatCall(w, mcp, name, args, { job: true })
+  let task = await call('cloud_dispatch', { provider: 'codex', prompt, requestId })
+  for (const turn of [1, 2, 3]) {
+    if (turn > 1) task = await call('cloud_continue', { id: task.id, after: turn - 1, prompt, requestId: String(turn).repeat(32) })
+    for (const end = Date.now() + 60000; ['starting', 'running'].includes(task.status) && Date.now() < end;) {
+      task = await call('cloud_wait', { id: task.id, timeoutMs: 5000 })
+    }
+    assert.deepEqual([task.status, task.turns], ['done', turn], JSON.stringify(task))
+  }
+  assert.deepEqual(w.calls('codex').map(c => c.args.slice(0, 3).join(' ')), ['exec --cloud --json', 'exec resume --cloud', 'exec resume --cloud'])
+  assert.ok(w.calls('codex').slice(1).every(c => c.args.includes('thread-standin-1')))
 })
 
 test('a plugin that starts nothing: the task is withdrawn and reported as not sent', { skip, timeout: 180000 }, async t => {
-  const { w, mcp } = await setUp(t, { starts: false }, { session: true })
-  const result = await mcp.call('cloud_dispatch', { provider: 'codex', prompt, requestId })
+  const { w, mcp } = await setUp(t, { starts: false })
+  const result = await chatCall(w, mcp, 'cloud_dispatch', { provider: 'codex', prompt, requestId }, { job: true })
   assert.deepEqual([result.status, result.reason, result.sent], ['failed', 'launch_failed', false], JSON.stringify(result))
   const dir = join(w.home, '.orca-cloud-tasks', 'agent-v1', 'jobs', 'runs', result.id + '-1')
   assert.equal(existsSync(join(dir, 'prompt.txt')), false, 'the text was taken back')
@@ -103,8 +120,8 @@ test('an Antigravity chat cannot choose the program: its own PATH is not used by
 })
 
 test('the app that started the run is ended: the run goes on (a stand-in app, not Orca)', { skip, timeout: 180000 }, async t => {
-  const { w, mcp } = await setUp(t, { gated: true }, { session: true })
-  const started = await mcp.call('cloud_dispatch', { provider: 'codex', prompt, requestId })
+  const { w, mcp } = await setUp(t, { gated: true })
+  const started = await chatCall(w, mcp, 'cloud_dispatch', { provider: 'codex', prompt, requestId }, { job: true })
   await until('the CLI to have the text', () => w.calls('codex').length)
   await w.endApp()
   writeFileSync(join(w.dir, 'release'), '')

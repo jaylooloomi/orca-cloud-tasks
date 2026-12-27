@@ -129,7 +129,8 @@ function regularFile(path) {
   try { return lstatSync(path).isFile() } catch { return false }
 }
 
-export function installedCaller(root) {
+/** `server`: this is the MCP server itself, which lives as long as its chat, not a script that a command runs. */
+export function installedCaller(root, { server = false } = {}) {
   const value = process.env.ORCA_CLI_COMMAND
   const session = process.env.ORCA_AGENT_SESSION_ID
   const home = homedir()
@@ -169,7 +170,7 @@ export function installedCaller(root) {
     await load('agent-runtime.mjs')
     const { executeTool, Refusal } = await load('agent-command.mjs')
     try {
-      return await executeTool(command, input, { run: (...args) => run(cli, ...args), session, home, tool: { installHash } })
+      return await executeTool(command, input, { run: (...args) => run(cli, ...args), session, home, tool: { installHash }, server })
     } catch (err) {
       if (err instanceof Refusal && /^[a-z_]{1,64}$/.test(err.message)) return { error: err.message }
       throw err
@@ -257,7 +258,7 @@ export function handler(call) {
 // Process one line at a time. Discard oversized lines without buffering the rest.
 // No application logs or exception text belong on this stream.
 export async function serve(root, input = process.stdin, output = process.stdout) {
-  const handle = handler(installedCaller(root))
+  const handle = handler(installedCaller(root, { server: true }))
   const send = value => output.write(JSON.stringify(value) + '\n')
   const malformed = { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }
   let line = '', skip = false

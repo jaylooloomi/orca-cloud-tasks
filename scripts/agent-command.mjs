@@ -105,14 +105,15 @@ export class PrivateRuns extends RunFolders {
     return file
   }
 }
-// How Codex's launcher starts. An Antigravity chat ends every process of its command, so there the running plugin
-// starts it, and only for a direct dispatch. Its MCP server is not ended with a command: that one can start the
-// rest itself. Any other chat starts it here, inside its own limits.
-function codexStart(root, { agent, direct, tool }) {
-  if (agent !== 'antigravity') return { node: process.execPath }
-  if (direct) return { start: task => requestStart(root, task) }
-  // Through a command there is no start that lasts: refused before the text is handed over.
-  return tool ? { node: process.execPath } : { start: async () => false }
+// How Codex's launcher starts. An Antigravity chat ends every process of its command, so for a command the running
+// plugin starts it, and only for a direct dispatch. Its MCP server is not ended with a command: that one starts it
+// itself, and says so through `server`, which only the server's own entry point sets. (`tool` does not tell the
+// server apart: scripts run by command pass it too.) Any other chat starts it here, inside its own limits.
+function codexStart(root, { agent, direct, server }) {
+  if (agent !== 'antigravity' || server) return { node: process.execPath }
+  // Through a command there is no start that lasts, except the plugin's: anything else is refused before the text
+  // is handed over.
+  return { start: direct ? task => requestStart(root, task) : async () => false }
 }
 function providers(root, base, run, place, host, empty, origin) {
   const clis = cliSource()
@@ -558,7 +559,7 @@ async function step(cmd, input, options, root) {
   options.currentHost = host
   if (!options.providers) {
     options.providers = providers(root, base, options.run, place, { get autoCheck() { return options.currentHost.autoCheck }, get path() { return options.currentHost.path } }, empty,
-      { agent: context.agent, direct, tool: !!options.tool })
+      { agent: context.agent, direct, server: options.server === true })
     for (const adapter of Object.values(options.providers)) {
       const observe = adapter.observe.bind(adapter)
       adapter.observe = (task, look) => observe(task, { ...look, awakeSince: options.awakeSince })

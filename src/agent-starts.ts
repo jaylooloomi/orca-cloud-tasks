@@ -1,25 +1,29 @@
 // In an Antigravity chat, Codex's launcher for the agent command is started by the running plugin, not by the
 // command. Antigravity runs a chat's command in a Windows job object, and ends every process in it when the
-// command ends, detached ones too (measured). The plugin is not in that job. Other chats keep the direct start.
+// command ends, detached ones too (measured). The plugin is not in that job. The MCP tools and other chats
+// keep the direct start.
 //
 // A request names a task and a turn, and nothing else. The plugin starts it only when the task it finds stored
 // is a new direct dispatch of an Antigravity chat, as Orca says now, and builds everything it runs itself: the
 // script and the arguments from the code it ships, the CLI and Node from its own PATH, with its own environment.
 //
-// What this does not do: the stored task is written by the chat's command. A process that can write these files
-// and knows the id of an Antigravity chat can make up a task and have its text sent with your Codex sign-in.
-// It cannot choose the program, the arguments, the folder or the environment.
+// What this does not do: everything it checks is in files that the chat's command writes. A process that can
+// write in ~/.orca-cloud-tasks/agent-v1 and knows both the id of an Antigravity chat and the id of its worktree
+// can make up a task and have its text sent with your Codex sign-in, while the plugin runs with Codex on. It can
+// also write the records of an earlier turn, and so have the text sent as a follow-up to any Codex cloud task
+// whose id it knows. It cannot choose the program, the arguments beside that id, the folder or the environment.
 import { execFile, spawn as spawnProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { directory, read } from './agent-files'
-import { bundledCli, hostPath, nodeOnPath } from './agent-feed'
+import { bundledCli, nodeOnPath } from './agent-feed'
+import { isSafeCloudId, parseCodexJsonl } from './core/codex-jsonl'
 import type { TaskRecord } from './core/types'
 import { cliSource } from './providers/clis'
 import { resumeArgs, startArgs } from './providers/codex'
-import { RunFolders } from './providers/runs'
+import { readEnds, RunFolders } from './providers/runs'
 import { RUN_SCRIPT } from './providers/scripts'
 
 const ID = /^[a-f0-9]{32}$/
@@ -92,8 +96,34 @@ async function showSession(session: string): Promise<unknown> {
   return answer.ok ? answer.result : undefined
 }
 
-/** The stored task that this request may start, with its owner; undefined when it may not. */
-function startable(root: string, id: string, turn: number, now: number): { task: TaskRecord; owner: string; text: string } | undefined {
+/** Everything a launch is made of, as plain values: nothing in it can change after it was checked. */
+type Snapshot = Readonly<{
+  owner: string; provider: 'codex'; turn: number; status: 'starting'; direct: true
+  text: string; textHash: string; cloudId: string | undefined; runDir: string
+}>
+
+/**
+ * Whether this plugin's records say that this task's conversation is that cloud task: the run of its first turn
+ * named it, and both that run and the one before this turn ended well. The records can be written by others.
+ */
+function follows(runs: RunFolders, db: { kv: Record<string, unknown> }, id: string, turn: number, cloudId: string, now: number): boolean {
+  if (!isSafeCloudId(cloudId)) return false
+  // A cloud task belongs to one task here.
+  if (Object.entries(db.kv).some(([key, other]) => key.startsWith('task.') && key !== 'task.' + id &&
+      (other as TaskRecord | null)?.cloudId === cloudId)) return false
+  const ended = (k: number): string | undefined => {
+    const run = { id, runDir: runs.pathOf(id, k) }
+    const dir = runs.dirOf(run)
+    return dir !== undefined && runs.read(run, now).exit?.code === 0 ? dir : undefined
+  }
+  const first = ended(1)
+  if (first === undefined || ended(turn - 1) === undefined) return false
+  const output = readEnds(join(first, 'out.jsonl'), 64 * 1024, 4 * 1024 * 1024)
+  return parseCodexJsonl(output.head, output.tail).threadId === cloudId
+}
+
+/** The stored task that this request may start; undefined when it may not. */
+function startable(root: string, runs: RunFolders, id: string, turn: number, now: number): Snapshot | undefined {
   const db = JSON.parse(read(join(root, 'private.json'), DATABASE_LIMIT))
   const task = db.kv?.['task.' + id] as TaskRecord | undefined
   const owner = db.owners?.[id]
@@ -108,8 +138,16 @@ function startable(root: string, id: string, turn: number, now: number): { task:
   const receipt = receipts.find(r => r.id === id && r.turn === turn)
   if (!receipt || receipt.direct !== true || receipt.smoke === true || receipt.text !== textHash(text) ||
       !Number.isSafeInteger(receipt.at) || now - receipt.at! > RECENT_MS || receipt.at! > now + 5000) return
-  return { task, owner, text }
+  // A first turn makes its cloud task: one that names a task already would follow up someone's.
+  const cloudId: unknown = task.cloudId
+  if (turn === 1 ? cloudId !== undefined : typeof cloudId !== 'string' || !follows(runs, db, id, turn, cloudId, now)) return
+  const runDir = runs.pathOf(id, turn)
+  if (task.runDir !== runDir) return
+  return Object.freeze({ owner, provider: 'codex', turn, status: 'starting', direct: true,
+    text, textHash: receipt.text, cloudId: cloudId as string | undefined, runDir })
 }
+
+const same = (a: Snapshot, b: Snapshot): boolean => (Object.keys(a) as (keyof Snapshot)[]).every(key => a[key] === b[key])
 
 /** Orca's own word, asked now: the chat that owns the task is an Antigravity chat on this computer. */
 async function fromAntigravity(root: string, owner: string, show: (session: string) => Promise<unknown>): Promise<boolean> {
@@ -124,22 +162,21 @@ async function fromAntigravity(root: string, owner: string, show: (session: stri
 
 async function start(root: string, id: string, turn: number, starter: Starter): Promise<void> {
   const now = starter.now ?? Date.now
-  const claimed = startable(root, id, turn, now())
-  if (!claimed || !starter.enabled() || !(await fromAntigravity(root, claimed.owner, starter.show ?? showSession))) return
-  // Asking Orca took a moment, in which the command can have given up.
-  const found = startable(root, id, turn, now())
+  const runs = new RunFolders(join(root, 'jobs'), cliSource())
+  const checked = startable(root, runs, id, turn, now())
+  if (!checked || !starter.enabled() || !(await fromAntigravity(root, checked.owner, starter.show ?? showSession))) return
+  // Asking Orca took a moment, in which the command can have given up, or the records can have changed. What
+  // is stored now must still be what was checked; only the checked values are used from here on.
+  const current = startable(root, runs, id, turn, now())
   const node = nodeOnPath()
-  if (!found || !node || !starter.enabled()) return
-  const { task, text } = found
-  const base = join(root, 'jobs')
-  const runs = new RunFolders(base, cliSource())
-  const dir = runs.pathOf(id, turn)
-  if (task.runDir !== dir) return
-  const args = task.cloudId ? resumeArgs(task.cloudId) : startArgs()
+  if (!current || !same(checked, current) || !node || !starter.enabled()) return
+  const { runDir: dir, cloudId, text } = checked
+  const args = cloudId === undefined ? startArgs() : resumeArgs(cloudId)
   const empty = runs.ensureNeutral()
   if (!directory(empty, false) || readdirSync(empty).length) return
   // Fails when the folder is there: started before, withdrawn, or made by someone else. Nothing in it is run.
-  runs.create(dir, { cli: 'codex', args, prompt: 'stdin', cwd: empty, textOnly: true, hostPath: hostPath() }, text)
+  // No hostPath: the launcher gets this process's PATH as its own, and none of it has to be written to disk.
+  runs.create(dir, { cli: 'codex', args, prompt: 'stdin', cwd: empty, textOnly: true }, text)
   writeFileSync(join(dir, 'run.cjs'), agentLauncher(empty), { mode: 0o600 })
   // Withdrawn while the files were written: the text does not stay.
   if (statSync(join(dir, 'taken'), { throwIfNoEntry: false })) return void remove(join(dir, 'prompt.txt'))

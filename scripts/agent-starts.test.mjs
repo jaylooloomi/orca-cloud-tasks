@@ -7,10 +7,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createHash } from 'node:crypto'
 
-const { execute } = await import('./agent-command.mjs')
-const { requestStart, startRequested, agentLauncher } = await import('../src/agent-starts.ts')
-const { CodexProvider, startArgs } = await import('../src/providers/codex.ts')
+const { execute, executeTool } = await import('./agent-command.mjs')
+const { requestStart, startRequested, agentLauncher, textHash } = await import('../src/agent-starts.ts')
+const { CodexProvider, startArgs, resumeArgs } = await import('../src/providers/codex.ts')
 const { RunFolders } = await import('../src/providers/runs.ts')
 const { cliSource } = await import('../src/providers/clis.ts')
 
@@ -21,8 +22,9 @@ const shown = (over = {}) => ({ orcaSessionId: session, kind: 'chat', state: 'wo
   places: [{ orcaSessionId: session, hostId: 'local', worktreeId: worktree, agent: 'antigravity', ...over }] })
 const orca = async (kind, action) => {
   if (kind === 'agent') return shown()
+  if (kind === 'mcp') return { servers: [{ pluginKey: 'jaylooloomi.cloud-tasks', agentsOff: [], enabledForNewWorkspaces: true, disabledWorkspaceCount: 0 }] }
   if (kind === 'plugin') return { plugins: [{ pluginKey: 'jaylooloomi.cloud-tasks', isDev: false, status: 'running', needsReconsent: false,
-    source: { kind: 'git', url: 'https://github.com/jaylooloomi/orca-cloud-tasks.git', resolvedCommit: 'a'.repeat(40) } }] }
+    source: { kind: 'git', contentHash: 'b'.repeat(64), url: 'https://github.com/jaylooloomi/orca-cloud-tasks.git', resolvedCommit: 'a'.repeat(40) } }] }
   if (kind === 'bot') return { item: { number: 7, chat: { id: session }, status: 'in_progress', lastEventId: 'e2', assignee: { kind: 'bot' } },
     events: [{ id: 'e2', kind: 'commented', actor: { kind: 'owner' }, at: Date.now(), data: { text: '派到雲端 Codex\n' + prompt, plain: true } }] }
   throw new Error('unexpected ' + kind + ' ' + action)
@@ -92,6 +94,9 @@ test('a genuine request: the plugin builds the run and starts its own Node, once
   assert.deepEqual([spec.cli, spec.args, spec.cwd], ['codex', startArgs(), join(w.root, 'jobs', 'empty')])
   assert.equal(readFileSync(join(w.dir, 'run.cjs'), 'utf8'), agentLauncher(spec.cwd))
   assert.equal(readFileSync(join(w.dir, 'prompt.txt'), 'utf8'), prompt)
+  // Nothing of the environment is on disk: the launcher has the PATH as its own.
+  assert.equal(spec.hostPath, undefined)
+  assert.equal(spec.env, undefined)
   // Replayed: the folder is there.
   w.ask()
   await startRequested(w.root, w.starter)
@@ -159,6 +164,84 @@ test('a stored task that does not fit is refused', async t => {
   }
 })
 
+/** The stored task made into its second turn, after a first run that named `cloud` and ended with `code`. */
+function secondTurn(w, { cloud = 'thread-first', named = cloud, code = 0 } = {}) {
+  const first = join(w.root, 'jobs', 'runs', w.id + '-1')
+  mkdirSync(first, { recursive: true })
+  writeFileSync(join(first, 'events.jsonl'), JSON.stringify({ t: Date.now(), type: 'exit', code }) + '\n')
+  writeFileSync(join(first, 'out.jsonl'), JSON.stringify({ type: 'thread.started', thread_id: named }) + '\n')
+  const next = join(w.root, 'jobs', 'runs', w.id + '-2')
+  w.change((db, task, receipt) => {
+    Object.assign(task, { turns: 2, followUp: 'And now?', cloudId: cloud, runDir: next })
+    db.routes[task.id].turn = 2
+    db.requests.second = { ...receipt, turn: 2, text: textHash('And now?') }
+  })
+  w.dir = next
+  w.ask({ version: 1, id: w.id, turn: 2 })
+}
+
+test('a first turn that names a cloud task already is refused', async t => {
+  const w = await dispatched(t)
+  w.change((db, task) => { task.cloudId = 'thread-of-another-task' })
+  w.ask()
+  await nothingStarts(w)
+})
+
+test('a follow-up goes to the cloud task that the first run of this task named', async t => {
+  const w = await dispatched(t)
+  secondTurn(w)
+  await startRequested(w.root, w.starter)
+  assert.equal(w.spawned.length, 1)
+  assert.deepEqual(JSON.parse(readFileSync(join(w.dir, 'run.json'), 'utf8')).args, resumeArgs('thread-first'))
+  assert.equal(readFileSync(join(w.dir, 'prompt.txt'), 'utf8'), 'And now?')
+})
+
+test('a follow-up to any other cloud task is refused', async t => {
+  const cases = {
+    'another id than the first run named': w => secondTurn(w, { cloud: 'thread-other', named: 'thread-first' }),
+    'no id': w => { secondTurn(w); w.change((db, task) => { delete task.cloudId }) },
+    'an earlier run that did not end well': w => secondTurn(w, { code: 1 }),
+    'no earlier run': w => { secondTurn(w); rmSync(join(w.root, 'jobs', 'runs', w.id + '-1'), { recursive: true }) },
+    'an id that another stored task holds': w => {
+      secondTurn(w)
+      w.change(db => { db.kv['task.' + 'd'.repeat(32)] = { id: 'd'.repeat(32), cloudId: 'thread-first' } })
+    }
+  }
+  for (const [name, arrange] of Object.entries(cases)) {
+    const w = await dispatched(t)
+    arrange(w)
+    await t.test(name, () => nothingStarts(w))
+  }
+})
+
+test('what is changed while Orca is asked is not started', async t => {
+  // Each change leaves a record that would pass by itself, so only the comparison with what was checked refuses it.
+  const owner = createHash('sha256').update(JSON.stringify([session, 'demo::/tmp/other'])).digest('hex')
+  const changes = {
+    'the owner': (db, task) => { db.owners[task.id] = task.workspace.id = db.routes[task.id].owner = owner },
+    'the provider': (db, task) => { task.provider = db.routes[task.id].provider = 'claude' },
+    'the turn': (db, task) => { task.turns = 2 },
+    'the text': (db, task, receipt) => { task.prompt = 'Something else.'; receipt.text = textHash(task.prompt) },
+    'the cloud id': (db, task) => { task.cloudId = 'thread-of-another-task' },
+    'the direct flag': (db, task, receipt) => { receipt.direct = false },
+    'the status': (db, task) => { task.status = 'running' }
+  }
+  for (const [name, edit] of Object.entries(changes)) {
+    const w = await dispatched(t)
+    w.starter.show = async () => { w.change(edit); return shown() }
+    w.ask()
+    await t.test(name, () => nothingStarts(w))
+  }
+  const w = await dispatched(t)
+  secondTurn(w)
+  w.starter.show = async () => {
+    writeFileSync(join(w.root, 'jobs', 'runs', w.id + '-1', 'out.jsonl'), JSON.stringify({ type: 'thread.started', thread_id: 'thread-other' }) + '\n')
+    w.change((db, task) => { task.cloudId = 'thread-other' })
+    return shown()
+  }
+  await t.test('the cloud id of a follow-up, with its record', () => nothingStarts(w))
+})
+
 test('an old dispatch is refused', async t => {
   const w = await dispatched(t)
   w.starter.now = () => Date.now() + 31_000
@@ -198,5 +281,12 @@ test('the request on disk holds the task id and turn, and nothing of the environ
 test('a send that an Antigravity chat\'s command cannot keep alive is refused before anything is sent', async t => {
   const { home } = sandbox(t)
   const result = await execute('start', { item: 7, event: 'e2', provider: 'codex', key: 'a'.repeat(32), prompt }, { home, session, run: orca })
+  assert.deepEqual([result.status, result.reason, result.sent], ['failed', 'launch_failed', false], JSON.stringify(result))
+})
+
+test('a script that a command runs is not taken for the MCP server, though it passes `tool` too', async t => {
+  const { home } = sandbox(t)
+  const result = await executeTool('start', { item: 7, event: 'e2', provider: 'codex', prompt },
+    { home, session, run: orca, tool: { installHash: 'b'.repeat(64) } })
   assert.deepEqual([result.status, result.reason, result.sent], ['failed', 'launch_failed', false], JSON.stringify(result))
 })
