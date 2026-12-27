@@ -4,6 +4,7 @@ import { stoppedWithAnswer } from './agy-answer'
 import { offersFollowUp } from './followup'
 import { clip, type Evidence, type ProviderId, type TaskRecord, type TaskStatus } from './types'
 import { scrub } from './private'
+import { missingPullOf, pullRequestOf, storedProject, type MissingPull } from './project'
 import { stopWay, type StopWay } from './stop'
 import { reasonToShow, unknownKind, type UnknownKind } from './unknown'
 
@@ -41,6 +42,8 @@ export interface TaskSummary {
 export interface TaskDetail extends TaskSummary {
   /** True only when the original terminal is still bound to a panel task. */
   hasTerminal?: true
+  /** The GitHub project of this task, and the pull request that its answer names: what Claude says, not what GitHub was asked. */
+  project?: { repository: string; branch: string; pullRequest?: { number: number; link: string }; noPull?: MissingPull }
   canRestore?: true
   /** Why a stopped task has no follow-up here: see TaskService.followUpNote. */
   followUpNote?: 'close_cli' | 'no_id'
@@ -77,10 +80,22 @@ export type TaskRow = Pick<TaskSummary, 'id' | 'provider' | 'panel' | 'shortTitl
   followUp?: true
   /** For an unknown task: what is known about it, one enumerated kind (core/unknown.ts). */
   unknownKind?: UnknownKind
+  /** The pull request that the answer of a project task names. */
+  pullRequest?: { number: number; link: string }
+  /** A finished project task whose answer names no pull request, and what that answer shows about the reason. */
+  noPull?: MissingPull
 }
+
+/** Only from the answer of the current turn. */
+const pullOf = (t: TaskRecord): ReturnType<typeof pullRequestOf> => (t.replyTurn === t.turns ? pullRequestOf(storedProject(t.project), t.lastReply) : undefined)
+
+const noPullOf = (t: TaskRecord): ReturnType<typeof missingPullOf> =>
+  (t.status === 'done' && t.replyTurn === t.turns ? missingPullOf(storedProject(t.project), t.lastReply) : undefined)
 
 /** Explicit allowlist for tasks.list. A new detail field must never reach the panel by default. */
 export function rowOf(t: TaskRecord): TaskRow {
+  const pull = pullOf(t)
+  const noPull = noPullOf(t)
   const why = t.status === 'unknown' ? unknownKind(reasonToShow(t.evidence)?.code) : undefined
   return {
     id: t.id,
@@ -95,7 +110,9 @@ export function rowOf(t: TaskRecord): TaskRow {
     updatedAt: t.updatedAt,
     turns: t.turns,
     ...(stoppedWithAnswer({ provider: t.provider, status: t.status, reason: t.evidence.at(-1), reply: t.lastReply, replyTurn: t.replyTurn, turns: t.turns }) ? { stoppedAnswer: true as const } : {}),
-    ...(why ? { unknownKind: why } : {})
+    ...(why ? { unknownKind: why } : {}),
+    ...(pull ? { pullRequest: pull } : {}),
+    ...(noPull ? { noPull } : {})
   }
 }
 
@@ -123,9 +140,13 @@ export function summaryOf(t: TaskRecord, draftEnvironment: string | undefined): 
 }
 
 export function detailOf(t: TaskRecord, draftEnvironment: string | undefined): TaskDetail {
+  const pull = pullOf(t)
+  const noPull = noPullOf(t)
+  const project = storedProject(t.project)
   return {
     ...summaryOf(t, draftEnvironment),
     ...(t.panel && t.terminalId ? { hasTerminal: true as const } : {}),
+    ...(project ? { project: { repository: project.repository, branch: project.branch, ...(pull ? { pullRequest: pull } : {}), ...(noPull ? { noPull } : {}) } } : {}),
     prompt: t.prompt,
     workspacePath: t.workspace.path,
     reply: t.lastReply,

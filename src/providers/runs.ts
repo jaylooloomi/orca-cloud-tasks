@@ -27,6 +27,8 @@ import { RUN_SCRIPT } from './scripts'
 /** What run.cjs starts. `args` never hold task text. */
 export interface RunSpec {
   textOnly?: boolean
+  /** The folder is one of ours for a GitHub project (checkout.ts): only Git's own data and no file of the project. */
+  checkout?: boolean
   cli: 'codex' | 'claude' | 'agy'
   args: readonly string[]
   /** How the CLI gets the text: on stdin, as `<prefix><text>` in one argument, or not at all. */

@@ -1,4 +1,5 @@
 // Shared data shapes. Nothing here imports Orca, so the core runs under plain Node in tests.
+import type { ProjectPreview } from './project'
 
 export const PROVIDERS = ['codex', 'claude', 'antigravity'] as const
 export type ProviderId = (typeof PROVIDERS)[number]
@@ -29,6 +30,9 @@ export const REASONS = [
   'folder_missing',
   'unsafe_path',
   'launch_failed',
+  // A project task, before anything was sent
+  'project_changed',
+  'project_unreadable',
   'launcher_silent',
   'follow_up_not_sent',
   // Starting: not known whether it was sent
@@ -40,6 +44,7 @@ export const REASONS = [
   'files_deleted',
   // The CLI in the terminal
   'terminal_asks',
+  'claude_wants_upload',
   'cli_waits',
   'cli_no_session',
   // Codex
@@ -139,6 +144,8 @@ export interface TaskRecord {
   runDir?: string
   /** Codex: the cloud environment that the person confirmed. Without one the cloud workspace is read-only. */
   environment?: string
+  /** A GitHub project that the person picked for this task in the sidebar, as it was shown to them. */
+  project?: ProjectPreview
   /** Vendor id: Codex thread, Claude session, or the Antigravity conversation that can be resumed. */
   cloudId?: string
   /** Page on the vendor's site, https only. */

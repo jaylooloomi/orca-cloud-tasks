@@ -180,6 +180,14 @@ function emptyDirectory(cwd) {
   } catch { return false }
 }
 
+/** A folder that checkout.ts made: directly in ours, and with nothing in it but Git's own data. */
+function bareCheckout(cwd) {
+  try {
+    return path.dirname(cwd) === path.resolve(__dirname, '..', '..', 'github') && fs.lstatSync(cwd).isDirectory() &&
+      fs.readdirSync(cwd).join() === '.git' && fs.lstatSync(path.join(cwd, '.git')).isDirectory()
+  } catch { return false }
+}
+
 function main() {
   const spec = JSON.parse(fs.readFileSync(file('run.json'), 'utf8'))
   if (spec.prompt !== 'none') {
@@ -225,7 +233,9 @@ function main() {
   // On Windows the copy has "Path", and two keys of that name would reach the child process as two variables.
   const env = { ...process.env, ...spec.env, PATH: dirs.join(path.delimiter), ...(WINDOWS ? { NoDefaultCurrentDirectoryInExePath: '1' } : { PWD: spec.cwd }) }
   for (const key of Object.keys(env)) if (key !== 'PATH' && /^path$/i.test(key)) delete env[key]
-  if (textOnly) {
+  // Nothing in this terminal may point the CLI at another repository, or make Claude upload instead of reading GitHub.
+  if (spec.checkout) delete env.CCR_FORCE_BUNDLE
+  if (textOnly || spec.checkout) {
     for (const key in env) if (/^(ORCA_|GIT_|NODE_OPTIONS$|OLDPWD$|INIT_CWD$)/i.test(key)) delete env[key]
     env.PWD = spec.cwd
   }
@@ -236,6 +246,7 @@ function main() {
     process.exit(3)
   }
   if (textOnly && !emptyDirectory(spec.cwd)) refuse('launch_failed', 'unsafe directory', 'Cannot verify an empty folder outside a project.')
+  if (spec.checkout && !bareCheckout(spec.cwd)) refuse('launch_failed', 'unsafe directory', 'Cannot verify the folder for the GitHub project.')
   if (spec.prompt === 'stdin') {
     const stdio = [fs.openSync(file('prompt.txt'), 'r'), fs.openSync(file('out.jsonl'), 'a', 0o600), fs.openSync(file('err.txt'), 'a', 0o600)]
     const how = { cwd: spec.cwd, env, stdio, windowsHide: true, detached: alone && !WINDOWS }

@@ -1,6 +1,7 @@
 // Only the preview panel receives these fixtures. Nothing enters worker storage.
 import { defineCheck } from 'orca/testing'
 import { record } from './core/fakes'
+import { withDigest } from './core/project'
 import { stamp } from './core/history'
 import { plain, type TaskRecord } from './core/types'
 import { rowOf } from './core/view'
@@ -34,12 +35,21 @@ function suggestion() {
   } }
 }
 
+const project = withDigest({ kind: 'github', provider: 'claude', repository: 'acme/webshop', branch: 'main', visibility: 'private', guarded: false })
+
 function countsScene() {
   const many = Array.from({ length: 220 }, (_, i) => sample('many' + i, '', { status: 'done' }))
   return { ...scene(many), persisted: { plugin: { 'history-archive-v1': many.slice(0, 120).map(stamp) } } }
 }
 
 export default defineCheck({
+  // A GitHub project: a pull request, a refused access, a refused push, and a question about an upload.
+  projects: scene([
+    sample('20', '修正結帳錯誤', { project, status: 'done', turns: 1, replyTurn: 1, lastReply: 'Pull request: https://github.com/acme/webshop/pull/128' }),
+    sample('22', '補上翻譯', { project, status: 'done', turns: 1, replyTurn: 1, lastReply: "fatal: unable to access 'https://github.com/acme/webshop/': The requested URL returned error: 403" }),
+    sample('23', '更新相依套件', { project, status: 'done', turns: 1, replyTurn: 1, lastReply: 'remote: Permission to acme/webshop.git denied to someone.' }),
+    sample('21', '更新說明文件', { project, status: 'needs_input', evidence: [{ at: 1, status: 'needs_input', code: 'claude_wants_upload' }] })
+  ]),
   suggestion: suggestion(),
   empty: scene([]),
   emptyLight: scene([], 'light'),

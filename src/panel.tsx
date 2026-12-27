@@ -5,6 +5,7 @@ import { displayName, type TaskDetail, type TaskRow } from './core/view'
 import { langOf, reasonText, SERVICE_NAMES, statusText, ui, unknownNext, type Lang } from './i18n'
 import type { Answer, PanelState } from './protocol'
 import { historyChanged, refreshHistory, taskHistory } from './history-controls'
+import { closeProject, CONNECT_PAGE, pickedProject, pickProject, projectOpen, projectPicker, projectProblem } from './panel-project'
 
 const tasks = atom<TaskRow[] | null>(null)
 const enabled = atom<PanelState['enabled'] | null>(null)
@@ -54,7 +55,7 @@ function canAsk(row: TaskRow) {
 
 function emptyComposer(selected: ProviderId | null = null) {
   return !read(busy) && !read(follow) && !read(requestKey) && !read(suggestion) &&
-    !read(draft) && read(service) === selected && !read(failed)
+    !read(draft) && !projectOpen() && read(service) === selected && !read(failed)
 }
 
 async function loadSuggestion(id: string, request: number, selected: ProviderId | null = null) {
@@ -80,6 +81,7 @@ function clearSuggestion() {
   set(edited, false)
   set(draft, '')
   set(service, null)
+  closeProject()
 }
 
 async function refresh() {
@@ -139,6 +141,8 @@ export function setup(ctx: PanelContext): void {
 
 function error(lang: Lang, result: Answer) {
   if (result.ok) return ''
+  const aboutProject = projectProblem(lang, result.code)
+  if (aboutProject) return aboutProject
   switch (result.code) {
     case 'busy': return ui(lang, 'busy')
     case 'no_workspace': return ui(lang, 'unsafe')
@@ -178,6 +182,7 @@ function servicePicker(lang: Lang, provider: ProviderId | null) {
                   if (read(busy) || read(follow) || !read(enabled)?.[p] || p === read(service)) return
                   if (read(suggestion)) set(edited, true)
                   set(service, p)
+                  closeProject()
                   set(notice, '')
                 }}>
                 <Box direction="row" gap="none" align="center" justify="center" minWidth={0}>
@@ -208,7 +213,10 @@ function compose(lang: Lang) {
   const slot = target ? target.id + ':' + target.after : ''
   const value = target ? read(replies)[slot] ?? '' : read(draft)
   const locked = read(busy)
-  const ready = !!(settings && provider && settings[provider] && !read(failed) && value.trim() &&
+  // Only for a new task of the person: never for a follow-up or an agent's draft.
+  const mayPick = !target && !source && provider === 'claude' && !!settings?.claude
+  const project = mayPick && projectOpen() ? pickedProject() : null
+  const ready = !!((!mayPick || !projectOpen() || project) && settings && provider && settings[provider] && !read(failed) && value.trim() &&
     (!source || source === waiting) && !(read(requestKey).startsWith('agent-') && !source && !target))
   const send = () => act(lang, async () => {
     if (!ready || !provider || target !== read(follow)) return t('changed')
@@ -221,11 +229,19 @@ function compose(lang: Lang) {
       return t('continued')
     }
     if (provider !== read(service) || value !== read(draft) || source !== read(suggestion) ||
-        (source && (source !== read(available) || shareWith !== read(sharing)))) return t('changed')
+        (source && (source !== read(available) || shareWith !== read(sharing))) ||
+        (mayPick && (projectOpen() ? !project || project !== pickedProject() : !!project))) return t('changed')
     const key = read(requestKey) || (source ? 'agent-' + source : globalThis.crypto.randomUUID())
     set(requestKey, key)
-    const result = await plugin.request('tasks.dispatch', { provider, prompt: value, key, ...(shareWith ? { shareWith } : {}) })
+    const result = await plugin.request('tasks.dispatch', { provider, prompt: value, key, ...(shareWith ? { shareWith } : {}),
+      ...(project ? { project: { repository: project.repository, digest: project.digest } } : {}) })
     if (!result.ok) {
+      const refused = projectProblem(lang, result.code)
+      if (refused) {
+        set(requestKey, '')
+        // Shown again as it is now. Sending it is a new decision.
+        if (project) { void pickProject(project.repository, refused); return '' }
+      }
       if (['prompt_size', 'prompt_characters', 'prompt_is_session', 'prompt_is_command', 'no_workspace', 'unknown_service', 'service_disabled'].includes(result.code)) set(requestKey, '')
       return error(lang, result)
     }
@@ -276,6 +292,7 @@ function compose(lang: Lang) {
         </Box>
       ) : null}
       {!target ? servicePicker(lang, provider) : null}
+      {mayPick ? projectPicker(lang, locked, () => set(notice, '')) : null}
       <Textarea label={target ? t('followLabel') : t('task')} labelHidden
         placeholder={target ? t('followLabel') : t('prompt')} value={value} rows={source ? 5 : 2}
         maxLength={MAX_PROMPT_CHARS} disabled={locked}
@@ -294,10 +311,10 @@ function compose(lang: Lang) {
               set(follow, null)
               if (waiting && emptyComposer()) await loadSuggestion(waiting, revision)
             }}>{t('cancel')}</Button>
-          : <Box grow minWidth={0}><Text muted size="xs">{t('textOnly')}</Text></Box>}
+          : <Box grow minWidth={0}><Text muted size="xs">{t(project ? 'sendsProject' : 'textOnly')}</Text></Box>}
         <Box shrink={false}>
           <Button size="sm" icon="cloud" variant="solid" tone="accent" disabled={!ready || locked} onPress={send}>
-            {locked ? t('sending') : target ? t(target.provider === 'antigravity' ? 'followSendAgy' : 'followSend') : t('send')}
+            {locked ? t('sending') : target ? t(target.provider === 'antigravity' ? 'followSendAgy' : 'followSend') : t(project ? 'sendProject' : 'send')}
           </Button>
         </Box>
       </Box>
@@ -365,6 +382,16 @@ function details(row: TaskRow, lang: Lang) {
       {d.reason?.code === 'claude_stopped' && d.reason.detail ? <Text size="sm">{d.reason.detail}</Text> : null}
       {followLine === 'close_cli' ? <Text size="sm">{t('closeCliFirst')}</Text> : followLine === 'no_id' ? <Text size="sm">{t('noConversationId')}</Text> : null}
       {followLine === 'claude_link' ? <Text size="sm">{t('claudeNoFollowUp')} {d.link}</Text> : null}
+      {d.project ? <Text muted size="sm">{`${d.project.repository} · ${d.project.branch}`}</Text> : null}
+      {d.project?.noPull ? (
+        <Stack gap="xs">
+          <Text tone="warning" size="sm">{t(NO_PULL[d.project.noPull])}</Text>
+          <Box direction="row" wrap gap="xs">
+            {d.project.noPull !== 'none' ? <Button size="sm" variant="outline" onPress={() => void shell?.openExternal(CONNECT_PAGE)}>{t('connectOpen')}</Button> : null}
+            {d.link ? <Button size="sm" variant="outline" onPress={() => void shell?.openExternal(d.link!)}>{t('sessionOpen')}</Button> : null}
+          </Box>
+        </Stack>
+      ) : null}
       {(current || state === 'stopped') && d.reply ? <Text>{answerText(d.reply)}</Text> : null}
       <Box direction="row" wrap gap="xs">
         {d.hasTerminal ? <Button size="sm" disabled={locked} onPress={() => act(lang, async () => {
@@ -384,11 +411,12 @@ function details(row: TaskRow, lang: Lang) {
               void showDetail()
             }}>{t('follow')}</Button> : null}
         {d.canRestore ? <Button size="sm" disabled={locked} onPress={() => {
-          if (read(draft).trim() || read(follow) || read(requestKey) || read(suggestion)) { set(notice, t('keep')); return }
+          if (read(draft).trim() || projectOpen() || read(follow) || read(requestKey) || read(suggestion)) { set(notice, t('keep')); return }
           set(draft, d.prompt)
           set(service, d.provider)
           set(requestKey, '')
           set(notice, t('restored'))
+          if (d.project) void pickProject(d.project.repository)
         }}>{t('restore')}</Button> : null}
       </Box>
       {stopPanel(lang, d, locked)}
@@ -453,6 +481,7 @@ function status(t: TaskRow, lang: Lang) {
     case 'pending': return <Text muted size="xs">{text}</Text>
     case 'failed': return <Text tone="danger" size="xs">{text}</Text>
     case 'done':
+      if (t.noPull) return <Badge tone="warning">{ui(lang, t.noPull === 'none' ? 'noPullRow' : 'noPullAccessRow')}</Badge>
       if (t.provider !== 'antigravity') {
         return t.turns > 0 && t.answeredTurn === t.turns
           ? <Badge tone="success">{ui(lang, 'answered')}</Badge>
@@ -461,6 +490,8 @@ function status(t: TaskRow, lang: Lang) {
   }
   return <Text muted size="xs">{statusText(lang, 'unknown', false, t.stoppedAnswer, t.unknownKind)}</Text>
 }
+
+const NO_PULL = { push: 'noPullPush', access: 'noPullAccess', none: 'noPull' } as const
 
 function defaultName(task: TaskRow) {
   return SERVICE_NAMES[task.provider] + ' #' + task.id.slice(0, 8)
@@ -494,9 +525,12 @@ export default function Panel() {
       {!error && list?.length === 0 ? <Text muted>{ui(lang, 'empty')}</Text> : null}
       {list?.length ? <Separator /> : null}
       {list?.length ? history.bar : null}
-      {history.visible.map(({ task, title }) => (
+      {history.visible.map(({ task, title }) => {
+        const pull = task.pullRequest
+        return (
         <Stack key={task.id} gap="xs">
-          <List>
+          <Box direction="row" align="center" gap="xs">
+          <Box grow minWidth={0}><List>
             <ListItem icon={read(expanded) === task.id ? 'expand' : 'next'} disabled={error || read(busy)} onPress={() => toggle(task)}>
               <Box direction="row" align="center" gap="xs" grow minWidth={0}>
                 {title === defaultName(task)
@@ -508,14 +542,17 @@ export default function Panel() {
                 <Box shrink={false}>{status(task, lang)}</Box>
               </Box>
             </ListItem>
-          </List>
+          </List></Box>
+          {pull ? <Box shrink={false}><Button size="xs" variant="outline" tooltip={ui(lang, 'openPull') + ' #' + pull.number} onPress={() => void shell?.openExternal(pull.link)}>{`PR #${pull.number}`}</Button></Box> : null}
+          </Box>
           {!error && read(expanded) === task.id ? (
             <Box background="muted" radius="md" padding="md">
               <Stack gap="xs">{details(task, lang)}{history.single(task)}</Stack>
             </Box>
           ) : null}
         </Stack>
-      ))}
+        )
+      })}
       {history.more}
     </Stack>
   )
