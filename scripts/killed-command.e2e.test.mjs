@@ -1,9 +1,10 @@
 // A chat that ends every process of its command, as Antigravity's command tool does with a Windows job object,
 // while the CLI is still at work. See scripts/fixtures/chat-world.mjs. CT_PLUGIN_SOURCE names another export of the
-// plugin to install: 1.3.4 fails the five tests that need the plugin to start the run, and passes the other four.
+// plugin to install. Of the 10 tests 1.3.4 fails six, those that need the plugin to start the run (the test that ends
+// the stand-in app then times out: its launcher ended with the command), and passes four.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { CAN_RUN, chatCall, chatWorld, mcpServer, WINDOWS } from './fixtures/chat-world.mjs'
 
@@ -79,6 +80,33 @@ test('follow-ups by command go to the cloud task that the first turn made', { sk
   }
   assert.deepEqual(w.calls('codex').map(c => c.args.slice(0, 3).join(' ')), ['exec --cloud --json', 'exec resume --cloud', 'exec resume --cloud'])
   assert.ok(w.calls('codex').slice(1).every(c => c.args.includes('thread-standin-1')))
+})
+
+// The plugin follows up only a task whose earlier runs are on record. Nothing of the plugin removes them.
+test('a follow-up by command after the first run folder is gone: not sent, said in words, and the MCP tools still can', { skip, timeout: 180000 }, async t => {
+  const { w, mcp } = await setUp(t, {})
+  const command = (name, args) => chatCall(w, mcp, name, args, { job: true })
+  let task = await command('cloud_dispatch', { provider: 'codex', prompt, requestId })
+  const done = async how => {
+    for (const end = Date.now() + 60000; ['starting', 'running'].includes(task.status) && Date.now() < end;) {
+      task = await how('cloud_wait', { id: task.id, timeoutMs: 5000 })
+    }
+    assert.equal(task.status, 'done', JSON.stringify(task))
+  }
+  await done(command)
+  rmSync(join(w.home, '.orca-cloud-tasks', 'agent-v1', 'jobs', 'runs', task.id + '-1'), { recursive: true })
+  const more = { id: task.id, after: 1, prompt, requestId: '2'.repeat(32) }
+  const refused = await command('cloud_continue', more)
+  assert.deepEqual([refused.sent, refused.reason, refused.status, refused.turns], [false, 'first_turn_record_missing', 'done', 1], JSON.stringify(refused))
+  assert.match(refused.action, /^Nothing was sent\..*first turn.*Start a new task.*沒有送出任何內容。.*第一輪.*新任務/)
+  assert.equal(w.calls('codex').length, 1)
+  // Nothing was spent: the same follow-up goes through the MCP server, which has the chat's session.
+  const tools = await mcpServer(w, { session: true })
+  t.after(() => tools.close())
+  task = await tools.call('cloud_continue', more)
+  await done((name, args) => tools.call(name, args))
+  assert.equal(task.turns, 2, JSON.stringify(task))
+  assert.deepEqual(w.calls('codex')[1].args.slice(0, 2), ['exec', 'resume'])
 })
 
 test('a plugin that starts nothing: the task is withdrawn and reported as not sent', { skip, timeout: 180000 }, async t => {

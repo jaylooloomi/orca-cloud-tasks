@@ -216,7 +216,7 @@ function main() {
   const textOnly = spec.textOnly || typeof agentCwd === 'string'
 
   // If this cannot be recorded, it throws, and nothing is sent.
-  note('launcher', { pid: process.pid, command: cli.command || cli.detail, args: cli.args, configDir: process.env.CLAUDE_CONFIG_DIR })
+  note('launcher', { pid: process.pid, command: cli.command || cli.detail, args: cli.args, configDir: spec.cli === 'claude' ? process.env.CLAUDE_CONFIG_DIR : undefined })
   fs.writeFileSync(file('alive'), '', { mode: 0o600 })
   setInterval(() => { try { const now = new Date(); fs.utimesSync(file('alive'), now, now) } catch {} }, 10000).unref()
 

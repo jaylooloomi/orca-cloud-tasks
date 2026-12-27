@@ -43,6 +43,20 @@ describe('the launcher', () => {
     }
   })
 
+  it('records the folder of the Claude configuration for a Claude run, and for no other', () => {
+    const w = world()
+    const env = { ...w.env, CLAUDE_CONFIG_DIR: tempDir() }
+    for (const [spec, recorded] of [
+      [{ cli: 'claude' }, env.CLAUDE_CONFIG_DIR],
+      [{ cli: 'codex', args: ['exec', '--skip-git-repo-check', '-'], prompt: 'stdin' }, undefined]
+    ] as Array<[Partial<RunSpec>, string | undefined]>) {
+      const { dir, script, view } = prepare('task text', spec)
+      assert.equal(start(script, w, env).status, 0)
+      assert.equal(view().launcher?.configDir, recorded)
+      assert.equal(readFileSync(join(dir, 'events.jsonl'), 'utf8').includes('configDir'), recorded !== undefined)
+    }
+  })
+
   it("finds each CLI and Node in the folders of Orca's PATH when the shell of a chat has a reduced PATH", () => {
     // What a chat's shell gave the owner: a PATH with no npm, Volta or Node folder. Orca's PATH is in run.json.
     const w = world()

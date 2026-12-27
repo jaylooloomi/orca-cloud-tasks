@@ -32,4 +32,4 @@ jobs:
           node-version: 24
       - run: npm ci
       # Orca is not installed on CI runners: the Orca checks print SKIPPED, which is not a pass.
-      - run: npm run verify -- 300
+      - run: npm run verify

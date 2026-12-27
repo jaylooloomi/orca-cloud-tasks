@@ -115,6 +115,12 @@ function codexStart(root, { agent, direct, server }) {
   // is handed over.
   return { start: direct ? task => requestStart(root, task) : async () => false }
 }
+// The plugin starts a follow-up only when the runs of the first turn and of the turn before are on record. Without
+// them it is refused here, before anything is spent: the task stays done, and the MCP tools can still follow it up.
+const RECORD_GONE = 'Nothing was sent. The record of this task\'s first turn (or of the turn before this one) is gone from this computer, so it cannot be followed up by command. Start a new task, or use the cloud_continue tool if this chat has the Cloud Tasks tools. ' +
+  '沒有送出任何內容。這個任務第一輪（或上一輪）的紀錄已不在這台電腦上，無法用指令續問。請開一個新任務；如果這個對話有 Cloud Tasks 工具，也可以用 cloud_continue 續問。'
+const recorded = (base, id, turn) => ['events.jsonl', 'out.jsonl'].every(name =>
+  lstatSync(join(base, 'runs', id + '-' + turn, name), { throwIfNoEntry: false })?.isFile())
 function providers(root, base, run, place, host, empty, origin) {
   const clis = cliSource()
   const runs = new PrivateRuns(base, clis, empty, host)
@@ -579,6 +585,10 @@ async function step(cmd, input, options, root) {
       requireThat(start ? !existing : existing?.provider === provider && existing.turns === input.after && canContinue(existing), 'invalid_turn')
       // Refused before any receipt is kept: a refusal must not spend the request or the turn.
       if (!start) requireThat(!service.busy(existing), 'cli_open')
+      if (!start && direct && provider === 'codex' && context.agent === 'antigravity' && options.server !== true &&
+          ![1, input.after].every(turn => recorded(base, id, turn))) {
+        return { ...summary(existing), sent: false, reason: 'first_turn_record_missing', action: RECORD_GONE }
+      }
       requireThat(!promptProblem(provider, input.prompt.trim()), 'invalid_prompt')
       requireThat(!db.grants[grant], 'instruction_already_used')
       if (!start) requireThat(store.list().filter(t => t.id.startsWith(id.slice(0, 8)) && db.owners[t.id] === owner).length === 1, 'ambiguous_task')
