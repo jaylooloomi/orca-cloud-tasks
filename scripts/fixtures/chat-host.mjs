@@ -13,6 +13,9 @@ const { AgentFeed } = await import(pathToFileURL(join(root, 'src', 'agent-feed.t
 const feed = new AgentFeed(home)
 const publish = () => feed.publish({ enabled: { codex: true, claude: true, antigravity: true }, maxLive: 4, autoCheck: true })
 publish()
+// As the worker does. An export of an older plugin, to see a test fail there, has no such module.
+const starts = join(root, 'src', 'agent-starts.ts')
+if (existsSync(starts) && !existsSync(join(world, 'no-starts'))) (await import(pathToFileURL(starts).href)).serveStarts(join(home, '.orca-cloud-tasks', 'agent-v1'), { enabled: () => true })
 process.stdout.write('ready\n')
 
 const terminals = []

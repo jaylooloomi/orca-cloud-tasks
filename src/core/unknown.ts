@@ -44,6 +44,7 @@ const KIND: Record<ReasonCode, UnknownKind> = {
   codex_turn_failed: 'other',
   codex_outcome_unknown: 'unreadable',
   codex_ended_early: 'unreadable',
+  codex_cut_off: 'unsent',
   codex_other_task: 'unreadable',
   claude_not_started: 'other',
   claude_created: 'other',

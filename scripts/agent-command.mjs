@@ -23,6 +23,7 @@ import { ClaudeChecks } from '../src/providers/claude-check.ts'
 import { AntigravityProvider } from '../src/providers/antigravity.ts'
 import { cliSource } from '../src/providers/clis.ts'
 import { OrcaTerminals } from './orca-terminals.mjs'
+import { agentLauncher, requestStart, textHash } from '../src/agent-starts.ts'
 import { verifiedSource } from './mcp-server.mjs'
 import { capabilities } from './capabilities.mjs'
 
@@ -99,14 +100,28 @@ export class PrivateRuns extends RunFolders {
     // The launcher looks for the CLI in its own PATH first, then in the folders that Orca's PATH had.
     args[1] = { ...args[1], textOnly: true, ...(this.host.path?.length ? { hostPath: this.host.path } : {}) }
     const file = super.create(...args)
-    const body = readFileSync(file, 'utf8')
     // Pin the path independently of run.json. A terminal can start well after the request.
-    writeFileSync(file, "'use strict'\nconst agentCwd = " + JSON.stringify(this.empty) +
-      "\nfor(const k of Object.keys(process.env))if(/^(ORCA_|GIT_|OLDPWD$|INIT_CWD$|NODE_OPTIONS$)/i.test(k))delete process.env[k]\n" + body)
+    writeFileSync(file, agentLauncher(this.empty))
     return file
   }
 }
-function providers(base, run, place, host, empty) {
+// How Codex's launcher starts. An Antigravity chat ends every process of its command, so for a command the running
+// plugin starts it, and only for a direct dispatch. Its MCP server is not ended with a command: that one starts it
+// itself, and says so through `server`, which only the server's own entry point sets. (`tool` does not tell the
+// server apart: scripts run by command pass it too.) Any other chat starts it here, inside its own limits.
+function codexStart(root, { agent, direct, server }) {
+  if (agent !== 'antigravity' || server) return { node: process.execPath }
+  // Through a command there is no start that lasts, except the plugin's: anything else is refused before the text
+  // is handed over.
+  return { start: direct ? task => requestStart(root, task) : async () => false }
+}
+// The plugin starts a follow-up only when the runs of the first turn and of the turn before are on record. Without
+// them it is refused here, before anything is spent: the task stays done, and the MCP tools can still follow it up.
+const RECORD_GONE = 'Nothing was sent. The record of this task\'s first turn (or of the turn before this one) is gone from this computer, so it cannot be followed up by command. Start a new task, or use the cloud_continue tool if this chat has the Cloud Tasks tools. ' +
+  '沒有送出任何內容。這個任務第一輪（或上一輪）的紀錄已不在這台電腦上，無法用指令續問。請開一個新任務；如果這個對話有 Cloud Tasks 工具，也可以用 cloud_continue 續問。'
+const recorded = (base, id, turn) => ['events.jsonl', 'out.jsonl'].every(name =>
+  lstatSync(join(base, 'runs', id + '-' + turn, name), { throwIfNoEntry: false })?.isFile())
+function providers(root, base, run, place, host, empty, origin) {
   const clis = cliSource()
   const runs = new PrivateRuns(base, clis, empty, host)
   const env = { ...process.env }
@@ -124,7 +139,7 @@ function providers(base, run, place, host, empty) {
     return terminal.handle
   }
   return {
-    codex: new CodexProvider({ runs, env, node: process.execPath }),
+    codex: new CodexProvider({ runs, env, ...codexStart(root, origin) }),
     claude: new ClaudeProvider({ runs, port, env: terminal, originalOnly: true, autoCheck: () => host.autoCheck, check: new ClaudeChecks(clis).run }),
     antigravity: new AntigravityProvider({ runs, port, env: terminal })
   }
@@ -204,7 +219,9 @@ async function authorize(root, session, run, tool) {
       owned[0].enabledForNewWorkspaces === true && owned[0].disabledWorkspaceCount === 0, 'scope_unverified')
   }
   return { host: currentHost(root), session, owner: hash(session, p.worktreeId), place: p.worktreeId,
-    chat: shown.kind === 'chat', busy: p.state === 'working', installHash: source.contentHash }
+    chat: shown.kind === 'chat', busy: p.state === 'working', installHash: source.contentHash,
+    // Orca's word for this session, never the caller's.
+    agent: p.agent }
 }
 
 function currentHost(root) {
@@ -547,7 +564,8 @@ async function step(cmd, input, options, root) {
   // Keep provider observations across polling steps while reloading committed state under the lock.
   options.currentHost = host
   if (!options.providers) {
-    options.providers = providers(base, options.run, place, { get autoCheck() { return options.currentHost.autoCheck }, get path() { return options.currentHost.path } }, empty)
+    options.providers = providers(root, base, options.run, place, { get autoCheck() { return options.currentHost.autoCheck }, get path() { return options.currentHost.path } }, empty,
+      { agent: context.agent, direct, server: options.server === true })
     for (const adapter of Object.values(options.providers)) {
       const observe = adapter.observe.bind(adapter)
       adapter.observe = (task, look) => observe(task, { ...look, awakeSince: options.awakeSince })
@@ -567,6 +585,10 @@ async function step(cmd, input, options, root) {
       requireThat(start ? !existing : existing?.provider === provider && existing.turns === input.after && canContinue(existing), 'invalid_turn')
       // Refused before any receipt is kept: a refusal must not spend the request or the turn.
       if (!start) requireThat(!service.busy(existing), 'cli_open')
+      if (!start && direct && provider === 'codex' && context.agent === 'antigravity' && options.server !== true &&
+          ![1, input.after].every(turn => recorded(base, id, turn))) {
+        return { ...summary(existing), sent: false, reason: 'first_turn_record_missing', action: RECORD_GONE }
+      }
       requireThat(!promptProblem(provider, input.prompt.trim()), 'invalid_prompt')
       requireThat(!db.grants[grant], 'instruction_already_used')
       if (!start) requireThat(store.list().filter(t => t.id.startsWith(id.slice(0, 8)) && db.owners[t.id] === owner).length === 1, 'ambiguous_task')
@@ -593,7 +615,7 @@ async function step(cmd, input, options, root) {
         db.keys[id] = access
         db.grants[grant] = key
         db.owners[id] = owner
-        db.requests[key] = { id, fingerprint, smoke, direct, turn: start ? 1 : input.after + 1 }
+        db.requests[key] = { id, fingerprint, smoke, direct, turn: start ? 1 : input.after + 1, at: Date.now(), text: textHash(input.prompt.trim()) }
         if (direct) {
           db.routes ??= {}
           address(root, owner, session)
@@ -660,6 +682,9 @@ async function step(cmd, input, options, root) {
     publishSlots(root, 'agent', liveCount(service.list()))
     const feed = writeFeed(root, task, row)
     if (!feed.row || !feed.reason) result.feedUnavailable = true
+  }
+  if (last?.code === 'codex_cut_off') {
+    result.action = 'The local run was cut off. The cloud may or may not have received the task. Tell the owner exactly that, ask them to look at Codex, and do not send it again.'
   }
   const pending = Object.values(db.inbox ?? {}).findLast(d => d.taskId === id && d.turn === turns && d.owner === owner &&
     d.tool === !!options.tool && d.status === status && d.reply === reply)

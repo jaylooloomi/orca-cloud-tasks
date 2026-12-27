@@ -139,5 +139,7 @@ export function decideCodex(facts: CodexFacts): Observation | undefined {
   if (refusal !== undefined && parsed.threadId === undefined && exit?.code) {
     return { status: 'failed', code: 'codex_refused', detail: refusal }
   }
+  // The launcher is gone and wrote no end of Codex: something ended it from outside.
+  if (!exit && id === undefined) return { status: 'unknown', code: 'codex_cut_off', detail: error, patch }
   return { status: 'unknown', code: 'codex_ended_early', detail: error ?? (exit?.code ? `exit ${exit.code}` : undefined), patch }
 }

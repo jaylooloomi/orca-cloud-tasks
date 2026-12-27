@@ -143,6 +143,10 @@ const REASON: Record<ReasonCode, Both> = {
     'The local Codex command ended without saying that the turn finished. A cloud task may exist and may still be running. It was not sent again. Look at Codex before you send it again.',
     '本機的 Codex 指令結束了，但沒有回報本輪完成。雲端任務可能已建立，也可能仍在執行，沒有自動重送。再次送出前，請先到 Codex 確認。'
   ],
+  codex_cut_off: [
+    'The local run was cut off before Codex said anything. The cloud may or may not have received the task. It was not sent again. Look at Codex before you send it again.',
+    '本機的執行在 Codex 回報任何內容前就被中斷了，雲端可能已收到任務，也可能沒有。沒有自動重送。再次送出前，請先到 Codex 確認。'
+  ],
   codex_other_task: ['Codex answered for a different cloud task than this one.', 'Codex 回覆的是另一個雲端任務。'],
   claude_not_started: [
     'Claude Code uploaded nothing and started no cloud session. Nothing was sent. It uploads a repository only after you have answered Yes in its terminal.',

@@ -47,6 +47,46 @@ static class Shim {
 }
 `
 
+/**
+ * A program that runs one command line in a Windows job object which ends every process in it when the command
+ * ends, detached ones too, with the limits measured on Antigravity's command tool: KILL_ON_JOB_CLOSE and
+ * BREAKAWAY_OK. It is in the job itself and holds its only handle, so its end closes the job.
+ */
+const JOB = String.raw`
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+static class Job {
+  [DllImport("kernel32.dll")] static extern IntPtr CreateJobObject(IntPtr security, string name);
+  [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int cls, byte[] info, int length);
+  [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+  static int Main() {
+    var job = CreateJobObject(IntPtr.Zero, null);
+    var limits = new byte[IntPtr.Size == 8 ? 144 : 112];
+    BitConverter.GetBytes(0x2800).CopyTo(limits, 16);
+    if (!SetInformationJobObject(job, 9, limits, limits.Length) || !AssignProcessToJobObject(job, Process.GetCurrentProcess().Handle)) return 97;
+    var line = Environment.CommandLine;
+    var rest = line.Substring(line.StartsWith("\"") ? line.IndexOf('"', 1) + 1 : line.IndexOf(' ')).TrimStart();
+    var end = rest.StartsWith("\"") ? rest.IndexOf('"', 1) + 1 : rest.IndexOf(' ');
+    var start = new ProcessStartInfo(rest.Substring(0, end).Trim('"'), rest.Substring(end)) { UseShellExecute = false };
+    var child = Process.Start(start);
+    child.WaitForExit();
+    return child.ExitCode;
+  }
+}
+`
+
+/** Builds JOB once for a world. Windows only. */
+export function jobRunner(w) {
+  const exe = join(w.dir, 'job.exe')
+  if (!existsSync(exe)) {
+    writeFileSync(join(w.dir, 'job.cs'), JOB)
+    const built = spawnSync(CSC, ['/nologo', `/out:${exe}`, join(w.dir, 'job.cs')], { encoding: 'utf8', windowsHide: true })
+    if (built.status !== 0) throw new Error('could not compile the job runner: ' + built.stdout + built.stderr)
+  }
+  return exe
+}
+
 function npmShim(target) {
   return ['@ECHO off', 'GOTO start', ':find_dp0', 'SET dp0=%~dp0', 'EXIT /b', ':start', 'SETLOCAL', 'CALL :find_dp0', '',
     'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ') ELSE (', '  SET "_prog=node"', '  SET PATHEXT=%PATHEXT:;.JS;=;%', ')', '',
@@ -54,14 +94,19 @@ function npmShim(target) {
 }
 
 // The stand-in Codex: it records what it got and answers with a word that a chat could not work out itself.
-const codexProgram = (dir, wordFile = 'codeword.txt') => `const fs = require('fs')
+const codexProgram = (dir, wordFile = 'codeword.txt', gated = false) => `const fs = require('fs')
 let text = ''
 process.stdin.setEncoding('utf8').on('data', d => (text += d)).on('end', () => {
   fs.appendFileSync(${JSON.stringify(join(dir, 'calls.jsonl'))}, JSON.stringify({ name: 'codex', args: process.argv.slice(2), stdin: text, path: process.env.PATH }) + '\\n')
+  const answer = () => {
   const word = fs.readFileSync(${JSON.stringify(join(dir, wordFile))}, 'utf8')
   for (const line of [{ type: 'thread.started', thread_id: 'thread-standin-1' }, { type: 'turn.started' },
     { type: 'item.completed', item: { type: 'agent_message', text: 'The code word is ' + word + '.', phase: 'final_answer' } },
     { type: 'turn.completed', usage: {} }]) process.stdout.write(JSON.stringify(line) + '\\n')
+  }
+  // A slow one says nothing until the test lets it.
+  const look = () => (${gated} && !fs.existsSync(${JSON.stringify(join(dir, 'release'))}) ? setTimeout(look, 100) : answer())
+  look()
 })
 `
 
@@ -88,7 +133,7 @@ function install(w, name, program, kind) {
  * Builds the world. `source`: the plugin's files to install (this repository, or an export of another commit).
  * `clis`: the vendor CLIs that Orca's PATH has, each 'npm' or 'volta'.
  */
-export async function chatWorld({ source = REPO, clis = { codex: 'volta', claude: 'npm', agy: 'npm' }, codeword = 'quartz-heron-7319', chatCodex } = {}) {
+export async function chatWorld({ source = REPO, clis = { codex: 'volta', claude: 'npm', agy: 'npm' }, codeword = 'quartz-heron-7319', chatCodex, gated = false, starts = true, agent = 'codex' } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ct-chat-')))
   const home = join(dir, 'home')
   const bin = join(dir, 'cli-bin')
@@ -131,8 +176,12 @@ export async function chatWorld({ source = REPO, clis = { codex: 'volta', claude
 
   const w = { dir, home, bin, volta, node, root, hash, codeword, orcaCli }
   writeFileSync(join(dir, 'codeword.txt'), codeword)
+  // What Orca says the chat is.
+  writeFileSync(join(dir, 'agent.txt'), agent)
+  // The stand-in app then keeps the lease fresh and starts no launcher.
+  if (!starts) writeFileSync(join(dir, 'no-starts'), '')
   for (const [name, kind] of Object.entries(clis)) {
-    const program = name === 'codex' ? codexProgram(dir)
+    const program = name === 'codex' ? codexProgram(dir, undefined, gated)
       : `process.env.FAKE_NAME = ${JSON.stringify(name)}\nprocess.env.FAKE_DIR = ${JSON.stringify(dir)}\nrequire(${JSON.stringify(FAKE_CLI)})\n`
     install(w, name, program, kind)
   }
@@ -163,10 +212,11 @@ export async function chatWorld({ source = REPO, clis = { codex: 'volta', claude
     const all = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []
     return name ? all.filter(c => c.name === name) : all
   }
+  w.endApp = () => new Promise(r => { host.once('exit', r); host.kill() })
   w.close = async () => {
     writeFileSync(join(dir, 'quit'), '')
     writeFileSync(join(dir, 'go'), '')
-    await Promise.race([new Promise(r => host.once('exit', r)), sleep(5000)])
+    if (host.exitCode === null && host.signalCode === null) await Promise.race([new Promise(r => host.once('exit', r)), sleep(5000)])
     host.kill()
     // A program that was just told to end can hold its folder for a moment (Antigravity waits in its terminal).
     for (let tries = 0; ; tries++) {
@@ -204,10 +254,13 @@ export function shellEnv(w, { path = BROKEN_PATH, without = [] } = {}) {
 }
 
 /** The manifest's own MCP server command, started as Codex starts it: without the Orca session. */
-export async function mcpServer(w) {
+export async function mcpServer(w, { session = false, job = false } = {}) {
   const [server] = JSON.parse(readFileSync(join(w.root, 'orca-plugin.json'), 'utf8')).contributes.mcpServers
   const env = baseEnv(w, [w.node, process.env.PATH].join(delimiter))
-  const child = spawn(process.execPath, server.args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  // Then this process looks for the CLI, so it must not have this computer's own PATH.
+  if (session) Object.assign(env, { ORCA_CLI_COMMAND: w.orcaCli, ORCA_AGENT_SESSION_ID: SESSION, PATH: [w.node, ...(WINDOWS ? [join(process.env.SystemRoot, 'System32')] : ['/usr/bin', '/bin'])].join(delimiter) })
+  const [file, args] = job ? [jobRunner(w), [process.execPath, ...server.args]] : [process.execPath, server.args]
+  const child = spawn(file, args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   const waiting = new Map()
   let buffer = '', errors = '', next = 0
   child.stderr.setEncoding('utf8').on('data', d => (errors += d))
@@ -234,13 +287,15 @@ export async function mcpServer(w) {
       const { result } = await ask('tools/call', { name, arguments: args })
       return JSON.parse(result.content[0].text)
     },
-    close: () => child.stdin.end()
+    close: () => child.stdin.end(),
+    ended: new Promise(r => child.on('exit', r))
   }
 }
 
 /** Runs a command in the chat's shell, as Codex runs it (PowerShell on Windows), and returns the JSON line. */
 export async function inShell(w, command, options) {
-  const [file, args] = WINDOWS ? [POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', command]] : ['/bin/sh', ['-c', command]]
+  let [file, args] = WINDOWS ? [POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', command]] : ['/bin/sh', ['-c', command]]
+  if (options?.job) [file, args] = [jobRunner(w), [file, ...args]]
   const child = spawn(file, args, { cwd: w.home, env: shellEnv(w, options), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
   let out = '', errors = ''
   child.stdout.setEncoding('utf8').on('data', d => (out += d))

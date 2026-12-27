@@ -34,7 +34,8 @@ const orca = async (kind, action, id, ...args) => {
 async function scenario(t, clis) {
   const w = world(clis)
   const home = mkdtempSync(join(realpathSync(tmpdir()), 'ct-e2e-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  // A launcher that has just refused can hold its folder for a moment.
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 }))
   const root = join(home, '.orca-cloud-tasks', 'agent-v1')
   mkdirSync(root, { recursive: true })
   writeFileSync(join(root, 'panel-slots.json'), '0')

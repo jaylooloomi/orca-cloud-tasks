@@ -49,6 +49,7 @@ export const REASONS = [
   'codex_turn_failed',
   'codex_outcome_unknown',
   'codex_ended_early',
+  'codex_cut_off',
   'codex_other_task',
   // Claude
   'claude_not_started',
