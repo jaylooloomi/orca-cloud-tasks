@@ -2,6 +2,7 @@
 import { defineCheck } from 'orca/testing'
 import { record } from './core/fakes'
 import { withDigest } from './core/project'
+import { stamp } from './core/history'
 import { plain, type TaskRecord } from './core/types'
 import { rowOf } from './core/view'
 import type { PanelState } from './protocol'
@@ -36,6 +37,11 @@ function suggestion() {
 
 const project = withDigest({ kind: 'github', provider: 'claude', repository: 'acme/webshop', branch: 'main', visibility: 'private', guarded: false })
 
+function countsScene() {
+  const many = Array.from({ length: 220 }, (_, i) => sample('many' + i, '', { status: 'done' }))
+  return { ...scene(many), persisted: { plugin: { 'history-archive-v1': many.slice(0, 120).map(stamp) } } }
+}
+
 export default defineCheck({
   // A GitHub project: one task whose answer names its pull request, and one where Claude wants to upload.
   projects: scene([
@@ -56,6 +62,8 @@ export default defineCheck({
     sample('11', '同步設定', { status: 'unknown', provider: 'codex', evidence: [{ at: 1, status: 'unknown', code: 'launch_unclear' }] }),
     sample('12', '更新文件', { status: 'unknown', provider: 'claude', evidence: [{ at: 1, status: 'unknown', code: 'claude_unreadable' }] })
   ]),
+  // Three-digit totals on both tabs, which is as wide as the tab row gets.
+  counts: countsScene(),
   narrow: scene([
     sample('6', '檢查購物車跨裝置結帳流程與付款服務的例外處理並補上測試', { status: 'needs_input' }),
     sample('7', '更新文件', { status: 'failed' }),

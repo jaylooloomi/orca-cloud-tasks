@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.5-informational" alt="version 1.3.5"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.6-informational" alt="version 1.3.6"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
   <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
@@ -65,9 +65,9 @@
 
 <img src="images/sidebar.png" width="420" alt="Orca 繁中側欄，已選取 Codex，下方是輸入框與三家服務的任務狀態">
 
-*圖片使用舊版文字選項與範例資料。現版三個選項等寬，並附[服務圖示](images/providers/README.md)。[查看展開的任務](images/panel.png)。*
+*圖片出自 1.0.0 版，沒有 1.3.6 的「任務／已封存」分頁和篩選選單。圖片使用舊版文字選項與範例資料。現版三個選項等寬，並附[服務圖示](images/providers/README.md)。[查看展開的任務](images/panel.png)。*
 
-**清單太長時**，按「篩選」組合服務和狀態。平常會保留所有進行中、待處理的工作，先列最近 10 筆已結束任務。按「整理 → 封存已結束」會一併整理符合條件的舊頁與失敗項目，請先核對筆數再確認。可從「已封存」還原。狀態不明的任務也能封存：有筆數時「整理」會出現「封存狀態不明」，展開單筆則有「封存這筆」。進行中、排隊、等待回答、草稿與尚未交付結果的任務不能封存。封存只影響顯示，不刪本機檔案或雲端對話。[保存期限與限制](docs/TASK-HISTORY.md)
+**清單太長時**，「任務」和「已封存」是兩個分頁，各自標示筆數。分頁下方固定一行，用狀態和服務兩個下拉選單篩選；每個選項標示會顯示幾筆，篩選中才出現「清除」。平常會保留所有進行中、待處理的工作，先列最近 10 筆已結束任務。按「整理 → 封存已結束」會一併整理符合條件的舊頁與失敗項目，請先核對筆數再確認。批次操作只處理符合目前篩選的任務。可在「已封存」分頁還原。狀態不明的任務也能封存：有筆數時「整理」會出現「封存狀態不明」，展開單筆則有「封存這筆」。進行中、排隊、等待回答、草稿與尚未交付結果的任務不能封存。封存只影響顯示，不刪本機檔案或雲端對話。[保存期限與限制](docs/TASK-HISTORY.md)
 
 | 服務 | 在側欄可以做什麼 |
 | --- | --- |
