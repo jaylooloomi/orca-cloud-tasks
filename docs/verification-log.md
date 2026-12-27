@@ -957,3 +957,5 @@ Windows。除了下面兩次真實執行與唯讀查詢，GitHub、GitHub CLI、
 - **修正**：程序不在時，再讀一次紀錄。
 - **測試**：讓 Codex 剛好在兩個步驟之間結束，結果固定，不靠時間。修正前，提早結束與未登入兩項失敗；修正後都通過。已完成的回覆，以及真的沒有紀錄的中斷，修正前後都正確。
 - 已執行（4a63441）：`npm run check`、兩種型別檢查、相關測試檔 281 項通過。最後一個 commit 的完整結果（`check`、`test`、`verify`、`verify:repeat`）寫在它的 PR 說明，這樣受測的 commit 就是發佈的 commit。
+- **be461b3 的結果**：`check`、`npm test`（895 項）與單獨一次 `verify` 都通過，但 `verify:repeat`（每項 900 秒）3 次只通過 2 次，所以也沒有達到發佈條件。失敗的是「antigravity: leaves a task as it is while the other drive is away…」，得到 `agy_closed` 而不是 `agy_stopped`。
+- **原因在測試，不在產品**：測試同時通知假的 CLI「完成工作」與「結束」，CLI 可能先看到結束。強制先結束時，af51999 與 be461b3 都是 4 次全部失敗；強制先完成時，兩者都是 4 次全部通過。測試現在先等工作完成的紀錄出現，再通知結束；判斷條件沒有改變。也查過 Provider 測試中其他送出這些通知的地方，沒有找到其他結果取決於先後順序的測試。
