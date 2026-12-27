@@ -929,3 +929,20 @@ Windows。除了下面兩次真實執行與唯讀查詢，GitHub、GitHub CLI、
   - Claude 的回覆說它會追蹤這個 PR 的 CI，失敗時會推送修正。README 與卡片已說明。
 - 獨立審查（7f4caef）後的修正，都先有會失敗的測試：基底分支名稱只接受英文字母、數字與 `. _ / -`，否則送出前拒絕（原本 `main$(id)` 會原樣進入給 Claude 的指令範例）；單純的 Git 403 只說「存取被拒」，不再說已修改或推送被拒；本機儲存的專案資料無效時不產生連結，也不影響其他任務（原本一筆壞資料會讓整個清單出錯）；同一專案同時送出時依序準備資料夾（原本會互相衝突而全部失敗，沒有送出）。
 - **未量測**：從安裝好的面板操作；畫面上的 PR 按鈕與面板的實際版面；私人專案；1.4.0 的新任務文字；macOS。
+
+## 1.4.1：1.4.0 的面板無法載入（2026-12-27）
+
+- **問題**：安裝 1.4.0 後，面板只顯示「Failed to fetch dynamically imported module: src/panel.tsx」，Orca 紀錄為「blocked script-src-elem node:: plugin frames have no network」。
+- **原因**：`src/panel.tsx` → `src/core/view.ts` → `src/core/project.ts`，最後一個檔案匯入 `node:crypto`。面板在瀏覽器框架中執行，沒有 Node。
+- **為什麼沒有測到**：所有測試與 `orca plugin check` 都在 Node 中執行面板，那裡可以匯入 `node:crypto`。兩次真實執行只用了 worker 程式。1.4.0 的紀錄寫明「從安裝好的面板操作」未量測，但仍然發佈了。
+- **修正**：摘要計算移到只有 worker 載入的 `src/core/project-digest.ts`。摘要值與 1.4.0 相同（測試比對固定值）。儲存格式沒有改變；面板在執行任何程式之前就停止，所以不會改動已儲存的資料（依程式推論，沒有檢查已安裝的資料）。
+- **新檢查** `scripts/check-frame.mjs`：從 `orca-plugin.json` 的每個 `entry` 追蹤執行時的匯入，遇到 Node 內建模組、Orca 不提供的套件或 `process`、`Buffer` 等名稱就失敗。
+
+| 版本 | 新檢查 | 無頭 Chrome | 無頭 Edge |
+| --- | --- | --- | --- |
+| 1.4.0（7994ec6） | 失敗，指出上述路徑 | 失敗，訊息相同 | 失敗，訊息相同 |
+| 1.3.6（ebcb9ef） | 通過 | 載入 | 載入 |
+| 1.4.1 | 通過 | 載入 | 載入 |
+
+- 瀏覽器測試由本機伺服器逐檔提供面板程式，Orca 的模組是替身；只證明所有檔案能載入，沒有畫出面板。
+- **未量測**：安裝在 Orca 中的 1.4.1；macOS。

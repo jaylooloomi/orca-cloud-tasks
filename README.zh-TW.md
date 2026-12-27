@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.4.0-informational" alt="version 1.4.0"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.4.1-informational" alt="version 1.4.1"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
   <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
@@ -81,7 +81,9 @@ Claude 和 Antigravity 需要一個開著的本機工作區來放置終端機。
 
 ### 修改 GitHub 專案（僅 Claude）
 
-> **1.4.0 新功能，實際成功過一次。** 在 Windows 上（2026-12-27），一個任務改了公開專案的一行並開出 PR，`main` 沒有變動。之前一次被拒，因為 Claude 連結的 GitHub 帳號沒有推送權限。兩次都是由測試程式啟動外掛本身的程式，不是從安裝好的面板操作。macOS、私人專案，以及畫面上的「**PR #…**」按鈕都還沒有驗證。
+> **請使用 1.4.1 以上。** 1.4.0 的面板在 Orca 中無法載入（顯示「Failed to fetch dynamically imported module」）。更新即可，任務和設定都不受影響。
+>
+> **1.4 新功能，實際成功過一次。** 在 Windows 上（2026-12-27），一個任務改了公開專案的一行並開出 PR，`main` 沒有變動。之前一次被拒，因為 Claude 連結的 GitHub 帳號沒有推送權限。兩次都是由測試程式啟動外掛本身的程式，不是從安裝好的面板操作。macOS、私人專案，以及畫面上的「**PR #…**」按鈕都還沒有驗證。
 
 1. 選 **Claude**，再按「**修改 GitHub 專案**」。用名稱搜尋，或貼上 GitHub 連結。
 2. 核對卡片：專案、「私人」或「公開」、基底分支，以及「完成後開 PR 到 main，不會合併」。

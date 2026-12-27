@@ -1,7 +1,7 @@
 // Changing a GitHub project in the cloud. The person picks one repository for one task in the sidebar; Claude
 // works on GitHub's copy of it and opens a pull request. The rules here are pure: what counts as a repository,
 // what is shown and confirmed, what is added to the text, and which pull request an answer names.
-import { createHash } from 'node:crypto'
+// The panel loads this file, so nothing here may need Node. The digest is in project-digest.ts.
 
 /** Only Claude: its CLI can be pointed at one GitHub repository, and its documentation says it can push there. */
 export type ProjectService = 'claude'
@@ -61,14 +61,6 @@ export function storedProject(value: unknown): ProjectPreview | undefined {
   const p = value as Partial<Record<keyof ProjectPreview, unknown>>
   return p.kind === 'github' && p.provider === 'claude' && typeof p.repository === 'string' && repositoryOf(p.repository) === p.repository &&
     typeof p.branch === 'string' && isBranch(p.branch) ? (value as ProjectPreview) : undefined
-}
-
-export function digestOf({ kind, provider, repository, branch, visibility }: ProjectFacts): string {
-  return createHash('sha256').update(JSON.stringify([kind, provider, repository, branch, visibility])).digest('hex')
-}
-
-export function withDigest(facts: ProjectFacts): ProjectPreview {
-  return { ...facts, digest: digestOf(facts) }
 }
 
 /** What the panel sends back: the repository that it showed and the digest of what it showed. */

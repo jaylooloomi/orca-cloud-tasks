@@ -1,7 +1,6 @@
 // Only the preview panel receives these fixtures. Nothing enters worker storage.
 import { defineCheck } from 'orca/testing'
 import { record } from './core/fakes'
-import { withDigest } from './core/project'
 import { stamp } from './core/history'
 import { plain, type TaskRecord } from './core/types'
 import { rowOf } from './core/view'
@@ -35,7 +34,7 @@ function suggestion() {
   } }
 }
 
-const project = withDigest({ kind: 'github', provider: 'claude', repository: 'acme/webshop', branch: 'main', visibility: 'private', guarded: false })
+const project = { kind: 'github', provider: 'claude', repository: 'acme/webshop', branch: 'main', visibility: 'private', guarded: false, digest: '0'.repeat(64) } as const
 
 function countsScene() {
   const many = Array.from({ length: 220 }, (_, i) => sample('many' + i, '', { status: 'done' }))
