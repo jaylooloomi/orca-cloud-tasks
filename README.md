@@ -65,7 +65,7 @@ Your checkout page has a **Pay** button. A customer double-clicks it on a slow c
 
 <img src="images/sidebar.png" width="420" alt="Orca sidebar in Traditional Chinese with a Codex task composer and task statuses for three providers">
 
-*Sample tasks from the earlier text picker. The three services now have [local icons](images/providers/README.md) and equal widths. [See an expanded task](images/panel.png).*
+*Images from version 1.0.0: they do not show the Tasks and Archived tabs or the filters of 1.3.6. Sample tasks from the earlier text picker. The three services now have [local icons](images/providers/README.md) and equal widths. [See an expanded task](images/panel.png).*
 
 **Keep the list short.** **Tasks** and **Archived** are two tabs that show how many each holds. Below them, one row filters by status and service; each choice says how many it would show, and **Clear** appears while a filter is on. All active and uncertain tasks stay visible by default, alongside the ten latest finished tasks. **Organize → Archive finished** covers all matching finished and failed tasks, including older pages. Check the count before confirming. A batch acts only on the tasks that match the filters. Restore them on the **Archived** tab. Unknown tasks can be archived the same way: **Organize → Archive unknown** appears when there are any, and an expanded task has **Archive task**. Running, waiting, queued, draft and undelivered tasks cannot be archived. Archiving leaves local files and cloud sessions untouched. [Retention and limits](docs/TASK-HISTORY.md)
 
