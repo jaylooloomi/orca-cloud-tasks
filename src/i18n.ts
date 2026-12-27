@@ -241,6 +241,7 @@ const UI = {
   useLink: ['Use', '使用'],
   privateProject: ['Private', '私人'],
   publicProject: ['Public', '公開'],
+  unknownInList: ['visibility unknown', '不知是否私人'],
   unknownProject: ['Private or public: unknown', '無法得知是否私人'],
   appNote: [
     'Claude pushes with its own GitHub connection: connect it at claude.ai/connect-github, or with /web-setup in Claude Code (in a company account, an admin may have to turn on Quick setup first). That GitHub account needs push rights here, and the project needs the Claude GitHub App. This plugin cannot check either one: the GitHub CLI on this computer says nothing about them.',

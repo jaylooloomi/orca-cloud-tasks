@@ -3,7 +3,7 @@ import { assert, mockHost, mount, test as run } from 'orca/testing'
 import { limited } from './core/fakes'
 import type { ProjectOffer } from './core/project'
 import * as panel from './panel'
-import { shortName } from './panel-project'
+import { listNames, shortName } from './panel-project'
 import type { ErrorCode } from './core/service'
 import type { PanelState } from './protocol'
 
@@ -98,7 +98,7 @@ test('a pasted link that is not in the list is offered in it, and opens with Ent
   const p = await picker()
   await p.open()
   await p.type('https://github.com/other/lib/tree/main')
-  assert.deepEqual([p.select().closed, p.select().options], ['Use other/lib', [{ value: 'other/lib', label: 'Use other/lib' }]])
+  assert.deepEqual([p.select().closed, p.select().options], ['Use other/lib', [{ value: 'other/lib', label: 'Use other/lib · visibility unknown' }]])
   await p.type('https://github.com/other/lib', true)
   assert.ok(p.tree().includes('other/lib') && p.tree().includes(p.t.card))
   await p.finish()
@@ -124,6 +124,61 @@ test('the closed list says that it is loading, empty or not readable, and the no
     assert.deepEqual([q.select().closed, q.tree().includes(note)], [closed, true], closed)
     await q.finish()
   }
+})
+
+test('a project whose visibility is not known says so in the list, and is never taken for a public one', async () => {
+  for (const [locale, unknown, hidden] of [['en', 'visibility unknown', 'Private'], ['zh-TW', '不知是否私人', '私人']] as const) {
+    const p = await picker({ locale, source: 'workspaces', projects: [{ repository: 'acme/a' }, { repository: 'acme/b', private: true }, { repository: 'acme/c', private: false }] })
+    await p.open()
+    assert.deepEqual(p.select().options.map((o) => o.label), [`acme/a · ${unknown}`, `acme/b · ${hidden}`, 'acme/c'])
+    await p.finish()
+  }
+})
+
+test('Enter in an empty search chooses nothing, also when there is only one project', async () => {
+  const p = await picker({ projects: many(1) })
+  await p.open()
+  for (const text of ['', '  ']) {
+    await p.type(text, true)
+    assert.ok(!p.names().includes('projects.preview') && !p.tree().includes('Press Enter'))
+  }
+  await p.type('app', true)
+  assert.ok(p.tree().includes(p.t.card))
+  await p.finish()
+})
+
+for (const way of ['Enter', 'the list']) test(`a link chosen with ${way} while the list still loads stays chosen when the list arrives`, async () => {
+  let answer: (value: Listed) => void = () => {}
+  const p = await picker({ list: () => new Promise((r) => (answer = r)) })
+  // Every act waits for the list too, so none is awaited until it has arrived; a letter is typed when the one before is there.
+  const acts: Promise<void>[] = []
+  const act = async (done: Promise<void>, shows: string) => {
+    acts.push(done)
+    for (let i = 0; i < 400 && !p.tree().includes(shows); i++) await new Promise((r) => setTimeout(r, 5))
+    assert.ok(p.tree().includes(shows), `${shows} is not in ${p.tree()}`)
+  }
+  const link = 'https://github.com/other/lib'
+  await act(p.open(), p.t.search)
+  for (let i = 0; i < link.length; i++) await act(p.view.type({ label: p.t.search }, link[i]!), `"${link.slice(0, i + 1)}"`)
+  await act(way === 'Enter' ? p.view.submit({ label: p.t.search }) : p.view.select({ type: 'Select', label: p.t.list }, 'other/lib'), p.t.card)
+  assert.deepEqual(p.names(), ['tasks.list', 'projects.list', 'projects.preview'])
+  answer(way === 'Enter' ? { ok: true, source: 'gh', projects: many(3), more: false } : { ok: false, code: 'project_unreadable' })
+  await Promise.all(acts)
+  assert.ok(p.tree().includes('other/lib') && p.tree().includes(p.t.card) && !p.tree().includes('acme/') && !p.tree().includes('could not be read'), p.tree())
+  assert.deepEqual(p.names(), ['tasks.list', 'projects.list', 'projects.preview'])
+  await p.finish()
+})
+
+test('two long names that would be shortened to the same text are shown in full', async () => {
+  const [a, b] = ['one', 'two'].map((x) => `acme-international-research/service-${x}-with-the-same-ending`) as [string, string]
+  assert.equal(shortName(a), shortName(b))
+  const p = await picker({ projects: [a, b, 'acme/web'].map((repository) => ({ repository, private: false })) })
+  await p.open()
+  assert.deepEqual(p.select().options.map((o) => o.label.replaceAll('\u200b', '')), [a, b, 'acme/web'])
+  await p.type('service-one')
+  assert.equal(p.select().options[0]!.label.replaceAll('\u200b', ''), a, 'also when the other one is filtered out')
+  assert.equal(listNames([a])(a), shortName(a))
+  await p.finish()
 })
 
 test('the closed and the open picker keep the same space, whatever they say', async () => {
