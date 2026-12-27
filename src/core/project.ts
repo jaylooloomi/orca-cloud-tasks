@@ -52,8 +52,17 @@ export function repositoryOf(text: string | undefined): string | undefined {
  * that the text for Claude shows. Git itself allows more, such as `$(id)`. The owner of a repository chooses this name.
  */
 export function isBranch(name: string): boolean {
-  return name.length <= 200 && /^[A-Za-z0-9._/-]+$/.test(name) && !/^[-/]|\.\.|\/\/|\/$|\.lock(?:\/|$)|\.$|(?:^|\/)\./.test(name)
+  return new TextEncoder().encode(name).length <= 200 && /^[\p{L}\p{M}\p{N}._/+#%@-]+$/u.test(name) &&
+    !/^[-/]|\.\.|\/\/|\/$|\.lock(?:\/|$)|\.$|(?:^|\/)\./.test(name) &&
+    // First in a word, these mean something: a comment (#), a forced update (+), a file (@), an alias (%). Two % are a variable of cmd.
+    !/^[+#%@]|%.*%/.test(name) && !UNCLEAR.test(name) && name.normalize('NFC') === name
 }
+
+/**
+ * Letters that would make the shown name another one than the real one: invisible ones, those of scripts that run from
+ * right to left and turn the text around them, marks without a letter, and letters that look like quotes, | or !.
+ */
+const UNCLEAR = /\p{Default_Ignorable_Code_Point}|[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]|(?<![\p{L}\p{M}\p{N}])\p{M}|[\u01C0-\u01C3\u02B0-\u02FF]/u
 
 /** The project of a stored task, when it is still one that this plugin would have stored. */
 export function storedProject(value: unknown): ProjectPreview | undefined {

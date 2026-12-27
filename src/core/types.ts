@@ -32,6 +32,7 @@ export const REASONS = [
   'launch_failed',
   // A project task, before anything was sent
   'project_changed',
+  'project_branch',
   'project_unreadable',
   'launcher_silent',
   'follow_up_not_sent',

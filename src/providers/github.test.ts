@@ -53,13 +53,27 @@ describe('GitHub projects', () => {
 
   it('refuses a base branch whose name could be read as a command, with and without the GitHub CLI', async () => {
     const { site, hub, checkouts } = setUp()
-    const names = ['main$(id)', 'main`id`', "main'x", 'main;id', 'main&id']
+    const names = ['main$(id)', 'main`id`', "main'x", 'main;id', 'main&id', '#x', '%PATH%', '功能$(id)', 'ma\u200Bin']
     names.forEach((branch, i) => site.add(`acme/r${i}`, { branch }))
     for (const i of names.keys()) await assert.rejects(hub.facts(`acme/r${i}`), code('project_branch'), names[i])
     site.signOut()
     for (const i of names.keys()) await assert.rejects(hub.facts(`acme/r${i}`), code('project_branch'), names[i])
     await assert.rejects(checkouts.prepare('acme/r0', names[0]!), code('project_branch'))
     assert.ok(!existsSync(checkouts.root))
+  })
+
+  // Real names of Git: made, read in both ways, asked for in an address, and fetched with the real Git.
+  for (const [branch, address] of [['feat/#123', 'feat%2F%23123'], ['a+b', 'a%2Bb'], ['50%25', '50%2525'], ['user@host', 'user%40host'], ['功能/über', '%E5%8A%9F%E8%83%BD%2F%C3%BCber']] as const) it(`reads and prepares the base branch ${branch}`, async () => {
+    const { site, hub, checkouts } = setUp()
+    const last = site.add('acme/shop', { branch, protected: true }).commit('two.txt')
+    const seen = await hub.facts('acme/shop')
+    assert.deepEqual([seen.branch, seen.guarded], [branch, true])
+    assert.ok(site.calls().includes(` repos/acme/shop/branches/${address} `), site.calls())
+    site.signOut()
+    assert.equal((await hub.facts('acme/shop')).branch, branch)
+    const dir = await checkouts.prepare('acme/shop', branch)
+    assert.deepEqual([site.git(dir, 'rev-parse', 'HEAD'), site.git(dir, 'rev-parse', '@{upstream}'), site.git(dir, 'symbolic-ref', 'HEAD'), site.git(dir, 'status', '--porcelain')], [last, last, `refs/heads/${branch}`, ''])
+    assert.equal(site.git(dir, 'config', '--get', `branch.${branch}.remote`), 'origin')
   })
 
   it('without the GitHub CLI, asks Git and does not guess the visibility', async () => {

@@ -407,15 +407,16 @@ test('cloud_continue for Antigravity: one turn per request, a wrong turn is refu
   assert.deepEqual(agy.sent, ['first', 'second'])
 })
 
-test('a task refused before sending says so in its result; an unclear one is not called unsent', async t => {
+// Also a base branch whose name is not passed on: the reason itself, not that the project changed.
+for (const code of ['cli_missing', 'project_branch']) test(`a task refused before sending (${code}) says so in its result; an unclear one is not called unsent`, async t => {
   const { home, root, host, publish } = sandbox(t)
   const codex = new FakeProvider('codex')
   const options = { home, session, run: fakeOrca, providers: { codex, claude: new FakeProvider('claude'), antigravity: new FakeProvider('antigravity') } }
   const refusedKey = 'd'.repeat(32)
   const { id } = await execute('start', { item: 7, event: 'e2', provider: 'codex', key: refusedKey, prompt: 'job' }, options)
-  codex.seen = { status: 'failed', code: 'cli_missing', patch: {} }
+  codex.seen = { status: 'failed', code, patch: {} }
   const refused = await execute('wait', { id, key: refusedKey, timeoutMs: 0 }, options)
-  assert.deepEqual([refused.reason, refused.sent], ['cli_missing', false])
+  assert.deepEqual([refused.reason, refused.sent], [code, false])
   assert.match(refused.action, /Nothing was sent/)
   const unclearKey = 'e'.repeat(32)
   const { id: other } = await execute('start', { item: 7, event: 'e7', provider: 'codex', key: unclearKey, prompt: 'sample' }, options)

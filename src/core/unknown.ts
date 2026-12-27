@@ -7,7 +7,8 @@ export type UnknownKind = typeof UNKNOWN_KINDS[number]
 
 // `other` (no text of its own) is used only for codes that cannot be the last reason of an unknown task:
 // created, confirmed, slot_free, follow_up (transitions, status pending or starting); node_missing, launcher_silent,
-// launch_failed, cli_missing, cli_shim, cli_start_failed, folder_missing, unsafe_path (refused before sending: failed);
+// launch_failed, cli_missing, cli_shim, cli_start_failed, folder_missing, unsafe_path,
+// project_changed, project_branch, project_unreadable (refused before sending: failed);
 // terminal_asks, agy_question (needs_input); codex_running, claude_created, agy_working (running or starting);
 // codex_done, claude_turn_ended (done); codex_refused, codex_turn_failed, claude_not_started, claude_stopped (failed).
 // claude_working and claude_question are not in this list: a check that leaves a Claude task unknown keeps its code
@@ -25,6 +26,7 @@ const KIND: Record<ReasonCode, UnknownKind> = {
   unsafe_path: 'other',
   launch_failed: 'other',
   project_changed: 'other',
+  project_branch: 'other',
   project_unreadable: 'other',
   launcher_silent: 'other',
   follow_up_not_sent: 'followup_unsent',
@@ -81,7 +83,7 @@ const KIND: Record<ReasonCode, UnknownKind> = {
 // whose message says "Nothing was sent" is here. Unclear outcomes (launch_unclear, restart_unconfirmed, cli_no_session,
 // codex_outcome_unknown, ...) are not: the service page must be checked before anything is sent again.
 export const REFUSED_BEFORE_SENDING: readonly ReasonCode[] = ['node_missing', 'cli_missing', 'cli_shim', 'cli_start_failed',
-  'folder_missing', 'unsafe_path', 'launch_failed', 'project_changed', 'project_unreadable', 'launcher_silent', 'codex_refused', 'follow_up_not_sent', 'restart_unsent']
+  'folder_missing', 'unsafe_path', 'launch_failed', 'project_changed', 'project_branch', 'project_unreadable', 'launcher_silent', 'codex_refused', 'follow_up_not_sent', 'restart_unsent']
 
 export function unknownKind(code: ReasonCode | undefined): UnknownKind | undefined {
   return code === undefined ? undefined : KIND[code]

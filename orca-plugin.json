@@ -116,7 +116,7 @@
       {
         "key": "retentionDays",
         "title": "Keep local task files for (days)",
-        "description": "Output and launch files in the .orca-cloud-tasks folder of your home folder are deleted this many days after a task ended. Its entry stays in the list. The list holds up to 100 tasks: then the ones that finished or failed first make room for new ones.",
+        "description": "Output and launch files in the .orca-cloud-tasks folder of your home folder are deleted this many days after a task ended. A Claude task whose outcome is not known keeps them. Its entry stays in the list. The list holds up to 100 tasks: then the ones that finished or failed first make room for new ones.",
         "type": "integer",
         "default": 7,
         "minimum": 1,

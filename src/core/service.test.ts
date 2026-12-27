@@ -919,6 +919,22 @@ describe('removing', () => {
     assert.deepEqual(files.deleted, [])
   })
 
+  it('keeps the files that are needed to ask for an unknown outcome, until it is known or the task is removed', async () => {
+    const { service, add, claude, files } = await build({ maxLive: 3 })
+    const [a, b] = [await add('a'), await add('b')]
+    for (const t of [a, b]) await service.confirm(t.id)
+    claude.seen = { status: 'unknown', code: 'claude_checks_over' }
+    for (const t of [a, b]) await service.observe(t.id)
+    claude.needs = true
+    await service.cleanUp(Infinity)
+    assert.deepEqual([files.deleted, !!service.get(a.id)!.runDir], [[], true])
+    await service.forget(b.id, { warned: true })
+    assert.deepEqual(files.deleted, [b.id])
+    claude.needs = false
+    await service.cleanUp(Infinity)
+    assert.deepEqual([files.deleted, service.get(a.id)!.runDir], [[b.id, a.id], undefined])
+  })
+
   it('releases the files of tasks that ended long ago and keeps their entries', async () => {
     const { service, add, claude, clock, files } = await build()
     const [a, b] = [await add('a'), await add('b')]

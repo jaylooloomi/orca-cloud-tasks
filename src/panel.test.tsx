@@ -676,6 +676,15 @@ test('an unsent Antigravity follow-up can be retried with the same turn, and not
   assert.deepEqual(sent, [{ id: 'agy-task', after: 2, text: 'again' }])
 })
 
+test('an unsent Codex follow-up can be retried in the same conversation', async () => {
+  const sent = await openAgy(record({ id: 'codex-task', provider: 'codex', panel: true, status: 'done', turns: 2, replyTurn: 1, lastReply: 'one', cloudId: 'thread-1', prompt: 'first', followUp: 'second', shortTitle: 'Agy job',
+    evidence: [{ at: 1, status: 'done', code: 'follow_up_not_sent', because: 'cli_missing' }] }))
+  await panel!.press(button('Follow up'))
+  await panel!.type({ label: 'Follow-up' }, 'again')
+  await panel!.press(button('Ask Codex again'))
+  assert.deepEqual(sent, [{ id: 'codex-task', after: 2, text: 'again' }])
+})
+
 test('stopping asks first, sends one Esc request for a running Antigravity turn, and only says it was requested', async () => {
   const t = record({ id: 'stop-task', provider: 'antigravity', panel: true, status: 'running', turns: 1, terminalId: 'term-1', cloudId: 'conv-1', prompt: 'Count from 1 to 40, one number per line.' })
   const stops: unknown[] = []

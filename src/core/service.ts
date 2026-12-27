@@ -117,6 +117,7 @@ export const NOT_SENT: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'unsafe_path',
   'launch_failed',
   'project_changed',
+  'project_branch',
   'project_unreadable',
   'launcher_silent',
   'codex_refused',
@@ -450,13 +451,14 @@ export class TaskService {
 
   /**
    * Deletes the files of removed tasks, and of tasks that ended before `olderThan`; those keep their
-   * entry in the list. What is still in use stays until the next time.
+   * entry in the list. What is still in use, or still needed to ask how a task went, stays until the next time.
    */
   async cleanUp(olderThan: number): Promise<void> {
     await this.cleanRemoved()
     for (const { id } of this.list()) {
       const t = this.get(id)
       if (!t || t.runDir === undefined || t.status === 'pending' || this.isFollowed(t) || t.updatedAt >= olderThan) continue
+      if (this.deps.providers[t.provider].needsFiles?.(t)) continue
       if (!this.deps.removeFiles?.(id)) continue
       await this.deps.store.mutate(() => {
         const cur = this.get(id)
@@ -565,7 +567,7 @@ export class TaskService {
           if (!this.deps.beforePanelLaunch) throw Error('No panel host')
           await this.deps.beforePanelLaunch(task)
         } catch (err) {
-          const code = err instanceof ServiceError && (err.code === 'project_changed' || err.code === 'project_unreadable') ? err.code : 'launch_failed'
+          const code = err instanceof ServiceError && (err.code === 'project_changed' || err.code === 'project_branch' || err.code === 'project_unreadable') ? err.code : 'launch_failed'
           throw new LaunchError({ code }, true)
         }
       }
