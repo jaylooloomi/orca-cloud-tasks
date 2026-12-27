@@ -42,6 +42,7 @@ async function verify({ tests = PASSES, orcaTests = PASSES, files = 'tests/*.tes
   put('orca-plugin.json', '{}')
   put('src/worker.ts', '')
   put('node_modules/typescript/bin/tsc', '')
+  put('scripts/check-frame.mjs', '')
   put('.gitignore', 'node_modules\n')
   const file = (text) => `import { describe, it } from 'node:test'\n${text}\n`
   put('tests/a.test.mjs', file(tests))
@@ -80,7 +81,7 @@ function linkOrCopy(from, to) {
 describe('npm run verify', { concurrency: true }, () => {
   it('passes when everything has run', async () => {
     const { code, last, skipped, output } = await verify()
-    assert.deepEqual([code, last, skipped], [0, 'RESULT: PASS, all 9 checks', []], output)
+    assert.deepEqual([code, last, skipped], [0, 'RESULT: PASS, all 10 checks', []], output)
   })
 
   it('lets no step of Orca start a CLI that is installed: each gets an empty folder, which is gone afterwards', async () => {

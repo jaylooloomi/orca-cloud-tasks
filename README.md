@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.4.0-informational" alt="version 1.4.0"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.4.1-informational" alt="version 1.4.1"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
   <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
@@ -81,7 +81,9 @@ Claude and Antigravity need an active local workspace to host a terminal. The pl
 
 ### Change a GitHub project (Claude only)
 
-> **New in 1.4.0, tested once for real.** On Windows (2026-12-27), one task changed one line of a public repository and opened a pull request; `main` did not change. A run before it was refused, because the GitHub account connected to Claude could not push. Both used the plugin's own code started by a test script, not the installed panel. macOS, a private repository and the drawn **PR #…** button were not verified.
+> **Use 1.4.1 or later.** The panel of 1.4.0 does not load in Orca ("Failed to fetch dynamically imported module"). Updating is enough; your tasks and settings stay as they are.
+>
+> **New in 1.4, tested once for real.** On Windows (2026-12-27), one task changed one line of a public repository and opened a pull request; `main` did not change. A run before it was refused, because the GitHub account connected to Claude could not push. Both used the plugin's own code started by a test script, not the installed panel. macOS, a private repository and the drawn **PR #…** button were not verified.
 
 1. Select **Claude**, then **Change a GitHub project**. Search your repositories by name, or paste a GitHub link.
 2. Check the card: repository, **Private** or **Public**, base branch, and "Opens a pull request into main, does not merge".

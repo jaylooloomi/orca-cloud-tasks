@@ -4,7 +4,7 @@
 // Used by scripts/codex-chat.e2e.test.mjs. It never starts a real vendor CLI (CLOUD_TASKS_CLIS_WITHIN).
 import { spawn, spawnSync } from 'node:child_process'
 import {
-  chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
+  chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync,
   renameSync, rmSync, symlinkSync, writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -211,6 +211,13 @@ export async function chatWorld({ source = REPO, clis = { codex: 'volta', claude
     const file = join(dir, 'calls.jsonl')
     const all = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []
     return name ? all.filter(c => c.name === name) : all
+  }
+  /** For the message of a test that fails: what the stand-in app and its terminals wrote. */
+  w.said = () => {
+    const terminals = join(dir, 'terminals')
+    const outs = existsSync(terminals) ? readdirSync(terminals).filter(n => n.endsWith('.out')) : []
+    return [`\n[stand-in app: ${host.exitCode ?? host.signalCode ?? 'still running'}] ${failed.slice(-600)}`,
+      ...outs.slice(-5).map(n => `\n[${n}] ${readFileSync(join(terminals, n), 'utf8').slice(-600)}`)].join('')
   }
   w.endApp = () => new Promise(r => { host.once('exit', r); host.kill() })
   w.close = async () => {

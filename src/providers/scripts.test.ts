@@ -11,7 +11,7 @@ import { LaunchError } from '../core/provider'
 import { ClaudeChecks } from './claude-check'
 import type { CliSource } from './clis'
 import { startArgs } from './codex'
-import { CAN_COMPILE, ended, FakeTerminals, forwarded, nodeOnly, nodeShim, npmShim, outOfReach, plant, tempDir, TEST_CLIS, until, versionManager, WINDOWS, world, type World } from './fixtures/kit'
+import { CAN_COMPILE, ended, FakeTerminals, forwarded, heard, helpersSaid, nodeOnly, nodeShim, npmShim, outOfReach, plant, tempDir, TEST_CLIS, until, versionManager, WINDOWS, world, type World } from './fixtures/kit'
 import type { Racer } from './fixtures/race'
 import { quotePath, readRun, RunFolders, terminalCommand, type RunSpec } from './runs'
 import { STATUSLINE_SCRIPT } from './scripts'
@@ -147,9 +147,9 @@ describe('the launcher', () => {
     const w = world()
     const { script, view } = prepare('once')
     const runs = await Promise.all(
-      Array.from({ length: 4 }, () => ended(spawn(process.execPath, [script], { env: w.env, stdio: 'ignore' })))
+      Array.from({ length: 4 }, () => ended(heard('launcher', spawn(process.execPath, [script], { env: w.env, stdio: ['ignore', 'ignore', 'pipe'] }))))
     )
-    assert.deepEqual(runs.sort(), [0, 3, 3, 3])
+    assert.deepEqual(runs.sort(), [0, 3, 3, 3], `${runs.join()}${helpersSaid()}`)
     const again = start(script, w)
     assert.equal(again.status, 3)
     assert.match(again.stderr, /already started or withdrawn. Nothing was sent/)
@@ -294,7 +294,7 @@ describe('the launcher', () => {
 
     w.set('claude', { mode: 'trust' })
     const killed = prepare('x')
-    const child = spawn(process.execPath, [killed.script], { env: w.env, stdio: 'ignore' })
+    const child = heard('launcher', spawn(process.execPath, [killed.script], { env: w.env, stdio: ['ignore', 'ignore', 'pipe'] }))
     await until(() => killed.view().alive, 'the launcher')
     child.kill('SIGKILL')
     await until(() => !killed.view().alive, 'the end')
@@ -567,9 +567,10 @@ describe('run folders', () => {
     assert.deepEqual(clean(), kept)
     // Deny reads but permit deletion, so the lock itself cannot protect the stop file.
     const shell = join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    const lock = spawn(shell, ['-NoProfile', '-NonInteractive', '-Command',
-      "$f = [IO.File]::Open($env:EVENT_FILE, 'Open', 'Read', 'Delete'); try { [Console]::ReadLine() } finally { $f.Dispose() }"
-    ], { windowsHide: true, env: { ...process.env, EVENT_FILE: events } })
+    const lock = heard('lock', spawn(shell, ['-NoProfile', '-NonInteractive', '-Command',
+      // Refused while the test itself is reading the file, so it tries again.
+      "for ($i = 0; !$f -and $i -lt 1000; $i++) { try { $f = [IO.File]::Open($env:EVENT_FILE, 'Open', 'Read', 'Delete') } catch { if (!$i) { $e = $_.Exception.InnerException; [Console]::Error.WriteLine('refused: ' + $e.GetType().Name + ' ' + $e.HResult.ToString('X8')) }; Start-Sleep -Milliseconds 5 } }; try { [Console]::ReadLine() } finally { $f.Dispose() }"
+    ], { windowsHide: true, env: { ...process.env, EVENT_FILE: events } }))
     try {
       await until(() => view().unread === true, 'the event file lock')
       assert.equal(view().alive, false)
@@ -785,12 +786,12 @@ describe('the status recorder', () => {
     const data = (agent_state: string): string => JSON.stringify({ agent_state, conversation_id: 'c1' })
     run(dir, data('working'))
     // This one starts now, and gets its data only after the next one has finished.
-    const slow = spawn(process.execPath, [join(dir, 'statusline.cjs')], { stdio: ['pipe', 'ignore', 'ignore'] })
+    const slow = heard('status line', spawn(process.execPath, [join(dir, 'statusline.cjs')], { stdio: ['pipe', 'ignore', 'pipe'] }))
     await new Promise((r) => setTimeout(r, 300))
     run(dir, data('working'))
     slow.stdin.end(data('idle'))
     await ended(slow)
     const newest = readRun(dir, Date.now()).states.sort((a, b) => a.s - b.s).at(-1)
-    assert.equal(newest?.state, 'working')
+    assert.equal(newest?.state, 'working', `${newest?.state}${helpersSaid()}`)
   })
 })

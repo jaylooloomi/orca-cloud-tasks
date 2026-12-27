@@ -105,11 +105,13 @@ const roles = {
     log({ osc7501: process.env.AGY_CLI_OSC7501 }) // Last: a test may read the settings as soon as it sees this line.
     if (mode === 'silent') return when('quit', () => process.exit(0))
     const rule = '─'.repeat(40)
-    const report = (agent_state, conversation_id = '', more = {}) =>
-      spawnSync(settings.statusLine.command, {
+    const report = (agent_state, conversation_id = '', more = {}) => {
+      const r = spawnSync(settings.statusLine.command, {
         shell: true,
         input: JSON.stringify({ agent_state, conversation_id, email: 'person@example.com', cwd: process.cwd(), ...more })
       })
+      if (r.status !== 0) process.stderr.write(`status line for ${agent_state}: ${r.status} ${r.error || ''} ${r.stderr}\n`)
+    }
     const resumed = args.map((a) => /^--conversation=(.*)$/.exec(a)).find(Boolean)
     const id = resumed ? resumed[1] : 'local-1'
     const box = () => print(rule, '>', rule, '? for shortcuts')

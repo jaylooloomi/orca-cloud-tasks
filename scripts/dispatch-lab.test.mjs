@@ -37,6 +37,8 @@ test('offline MCP to worker and back', { timeout: 15000 }, async t => {
       silent: true, execArgv: [], env: { CLOUD_TASKS_CLIS_WITHIN: empty }, windowsHide: true
     })
     t.after(() => { if (child.connected) child.kill() })
+    let said = ''
+    child.stderr.setEncoding('utf8').on('data', d => (said += d))
     child.on('message', async params => {
       try { child.send(await dispatch(service, () => context, params, kv)) }
       catch { child.send({ isError: true, content: [{ type: 'text', text: 'Unknown outcome' }] }) }
@@ -47,7 +49,9 @@ test('offline MCP to worker and back', { timeout: 15000 }, async t => {
       const id = notify ? undefined : ++n
       child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, id, params }) + '\n')
       if (notify) return
-      const response = JSON.parse((await lines.next()).value)
+      const { value } = await lines.next()
+      assert.ok(value, `the server ended without an answer (${child.exitCode}): ${said}`)
+      const response = JSON.parse(value)
       assert.equal(response.id, id)
       assert.equal(response.error, undefined)
       return response.result

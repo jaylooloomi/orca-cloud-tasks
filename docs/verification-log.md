@@ -929,3 +929,36 @@ Windows。除了下面兩次真實執行與唯讀查詢，GitHub、GitHub CLI、
   - Claude 的回覆說它會追蹤這個 PR 的 CI，失敗時會推送修正。README 與卡片已說明。
 - 獨立審查（7f4caef）後的修正，都先有會失敗的測試：基底分支名稱只接受英文字母、數字與 `. _ / -`，否則送出前拒絕（原本 `main$(id)` 會原樣進入給 Claude 的指令範例）；單純的 Git 403 只說「存取被拒」，不再說已修改或推送被拒；本機儲存的專案資料無效時不產生連結，也不影響其他任務（原本一筆壞資料會讓整個清單出錯）；同一專案同時送出時依序準備資料夾（原本會互相衝突而全部失敗，沒有送出）。
 - **未量測**：從安裝好的面板操作；畫面上的 PR 按鈕與面板的實際版面；私人專案；1.4.0 的新任務文字；macOS。
+
+## 1.4.1：1.4.0 的面板無法載入（2026-12-27）
+
+- **問題**：安裝 1.4.0 後，面板只顯示「Failed to fetch dynamically imported module: src/panel.tsx」，Orca 紀錄為「blocked script-src-elem node:: plugin frames have no network」。
+- **原因**：`src/panel.tsx` → `src/core/view.ts` → `src/core/project.ts`，最後一個檔案匯入 `node:crypto`。面板在瀏覽器框架中執行，沒有 Node。
+- **為什麼沒有測到**：所有測試與 `orca plugin check` 都在 Node 中執行面板，那裡可以匯入 `node:crypto`。兩次真實執行只用了 worker 程式。1.4.0 的紀錄寫明「從安裝好的面板操作」未量測，但仍然發佈了。
+- **修正**：摘要計算移到只有 worker 載入的 `src/core/project-digest.ts`。摘要值與 1.4.0 相同（測試比對固定值）。儲存格式沒有改變；面板在執行任何程式之前就停止，所以不會改動已儲存的資料（依程式推論，沒有檢查已安裝的資料）。
+- **新檢查** `scripts/check-frame.mjs`：從 `orca-plugin.json` 的每個 `entry` 追蹤所有執行時的匯入，遇到 Node 內建模組或 Orca 不提供的套件就失敗。`process`、`Buffer` 等只有 Node 才有的名稱，只檢查常見用法；間接用法（例如 `const { process: p } = globalThis`）不一定找得到。
+
+| 版本 | 新檢查 | 無頭 Chrome | 無頭 Edge |
+| --- | --- | --- | --- |
+| 1.4.0（7994ec6） | 失敗，指出上述路徑 | 失敗，訊息相同 | 失敗，訊息相同 |
+| 1.3.6（ebcb9ef） | 通過 | 載入 | 載入 |
+| 1.4.1 | 通過 | 載入 | 載入 |
+
+- 瀏覽器測試由本機伺服器逐檔提供面板程式，Orca 的模組是替身；只證明所有檔案能載入，沒有畫出面板。
+- f18eafd 的 `verify`（每項 300 秒）未通過，有兩個原因。其一是真的問題：新檢查匯入 `typescript`，`orca plugin test` 的載入器拒絕匯入套件；已改用 `createRequire`，同一組測試在 `npm test` 與 `orca plugin test` 都會執行。其二是負載：電腦同時有其他工作（CPU 80% 以上），兩組測試到 300 秒時被中止，一項限時 15 秒的測試也因此失敗（單獨執行約 1.2 秒）。之後的 `verify` 與 `verify:repeat` 在命令列指定每項上限 900 秒（`npm run verify -- 900`、`npm run verify:repeat -- 3 900`）；程式的預設上限沒有改變，也沒有略過任何檢查。
+- 高負載時另見一次既有的時間差：Codex 執行剛結束時，原因可能顯示為 `codex_cut_off` 而不是 `codex_ended_early`，狀態同樣是不明。單獨重跑 4 次都正常。這是真的問題，修正見下一節。
+- **未量測**：安裝在 Orca 中的 1.4.1；macOS。
+
+## 1.4.1：執行剛結束時的時間差（2026-12-27）
+
+- **發現**：只有面板修正的 af51999 沒有達到發佈條件。它的 `verify:repeat`（每項 900 秒）3 次只通過 2 次，另外兩次與單獨一次 `verify` 都通過。失敗的是 `is unknown after "no-thread"`，得到 `codex_cut_off` 而不是 `codex_ended_early`。較早一次完整的 `orca plugin test` 也出現過同樣的結果，所以不是偶發的雜訊。
+- **原因**：`readRun` 先讀執行紀錄，再查程序是否還在。Codex 若在兩者之間結束，紀錄中的結束就會漏看。
+- **影響**：被拒絕的啟動（例如未登入）可能顯示為狀態不明，而不是失敗；提早結束可能顯示為被中斷。已完成的回覆不受影響。
+- **修正**：程序不在時，再讀一次紀錄。
+- **測試**：讓 Codex 剛好在兩個步驟之間結束，結果固定，不靠時間。修正前，提早結束與未登入兩項失敗；修正後都通過。已完成的回覆，以及真的沒有紀錄的中斷，修正前後都正確。
+- 已執行（4a63441）：`npm run check`、兩種型別檢查、相關測試檔 281 項通過。最後一個 commit 的完整結果（`check`、`test`、`verify`、`verify:repeat`）寫在它的 PR 說明，這樣受測的 commit 就是發佈的 commit。
+- **be461b3 的結果**：`check`、`npm test`（895 項）與單獨一次 `verify` 都通過，但 `verify:repeat`（每項 900 秒）3 次只通過 2 次，所以也沒有達到發佈條件。失敗的是「antigravity: leaves a task as it is while the other drive is away…」，得到 `agy_closed` 而不是 `agy_stopped`。
+- **原因在測試，不在產品**：測試同時通知假的 CLI「完成工作」與「結束」，CLI 可能先看到結束。強制先結束時，af51999 與 be461b3 都是 4 次全部失敗；強制先完成時，兩者都是 4 次全部通過。測試現在先等工作完成的紀錄出現，再通知結束；判斷條件沒有改變。當時也查過其他測試，但漏掉了下一項。
+- **a06141b 的結果**：`check`、`npm test`（895 項）與單獨一次 `verify` 都通過，但 `verify:repeat`（每項 900 秒）3 次仍只通過 2 次。失敗的是「keeps a stop request with an unread launcher record and retries after unlock」，等待檔案鎖定 15 秒後逾時。
+- **原因最可能也在測試**：測試每 25 毫秒讀一次紀錄檔，輔助程式則只嘗試鎖定一次；兩者碰在一起時，Windows 拒絕鎖定，輔助程式不會重試。強制碰在一起時，4 次都鎖不住；沒有碰在一起時，4 次都鎖住。失敗的那一次沒有留下輔助程式的錯誤訊息，所以不能直接證明。輔助程式現在會重試，強制碰在一起時 4 次都鎖住；判斷條件沒有改變。這項測試在 1.4.1 之前就有。
+- **輔助程式的錯誤輸出**：逾時或失敗時，測試訊息現在會附上輔助程式的狀態與錯誤輸出。再次強制讓檔案鎖定失敗時，訊息直接寫出 `refused: IOException 80070020`（檔案正由另一個程式使用）。

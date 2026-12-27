@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { isBranch, missingPullOf, parseSent, projectText, pullRequestOf, repositoryOf, withDigest, type ProjectFacts } from './project'
+import { isBranch, missingPullOf, parseSent, projectText, pullRequestOf, repositoryOf, type ProjectFacts } from './project'
+import { withDigest } from './project-digest'
 import { record } from './fakes'
 import { detailOf, rowOf } from './view'
 
@@ -31,6 +32,12 @@ describe('a GitHub project', () => {
     assert.deepEqual(parseSent({ repository: 'acme/shop', digest }), { repository: 'acme/shop', digest })
     for (const input of [null, 'x', {}, { repository: 'acme/shop' }, { repository: 'https://github.com/acme/shop', digest }, { repository: 'acme/shop', digest: 'x' }, { repository: 'acme/shop', digest, branch: 'dev' }])
       assert.equal(parseSent(input), undefined, JSON.stringify(input))
+  })
+
+  it('has the same digest as in 1.4.0, so a task that waits is still the one that was shown', () => {
+    const expected = '1daa0ab02c1a6e7ca961c7889b3699e0c469f8aaf833e78bfa4efcaa82a07629'
+    assert.deepEqual([withDigest(facts).digest, withDigest({ ...facts, guarded: true }).digest], [expected, expected])
+    assert.equal(withDigest({ ...facts, repository: 'Acme/api.v2', branch: 'release/1.0', visibility: 'unknown' }).digest, '63415f0a209b3bb39ae2803e918a3eec564e5e3a1a19842b184f58f5c3685a85')
   })
 
   it('puts no other name than a safe one into the text for Claude', () => {

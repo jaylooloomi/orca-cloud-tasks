@@ -14,8 +14,8 @@ const prompt = 'Reply with the code word.'
 const requestId = 'b'.repeat(32)
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
-async function until(what, found) {
-  for (const end = Date.now() + 60000; !found(); await sleep(100)) assert.ok(Date.now() < end, 'timed out waiting for ' + what)
+async function until(w, what, found) {
+  for (const end = Date.now() + 60000; !found(); await sleep(100)) if (Date.now() >= end) assert.fail('timed out waiting for ' + what + w.said())
 }
 
 async function setUp(t, options, server) {
@@ -35,7 +35,7 @@ async function finish(w, call, started) {
   for (const end = Date.now() + 60000; ['starting', 'running'].includes(done.status) && Date.now() < end;) {
     done = await call('cloud_wait', { id: started.id, timeoutMs: 5000 })
   }
-  assert.equal(done.status, 'done', JSON.stringify(done))
+  assert.equal(done.status, 'done', JSON.stringify(done) + w.said())
   assert.equal(done.reply, `The code word is ${w.codeword}.`)
   assert.deepEqual(await call('cloud_ack', done.delivery), { acknowledged: true })
   assert.deepEqual(await call('cloud_inbox', {}), { pending: [] })
@@ -49,7 +49,7 @@ test('the chat\'s command is ended with all it started while the CLI runs: the a
   const started = await call('cloud_dispatch', { provider: 'codex', prompt, requestId })
   assert.ok(started.id, JSON.stringify(started))
   // The job of the dispatch command has been closed by now.
-  await until('the CLI to have the text: ' + JSON.stringify(started), () => w.calls('codex').length)
+  await until(w, 'the CLI to have the text: ' + JSON.stringify(started), () => w.calls('codex').length)
   await finish(w, call, started)
 })
 
@@ -58,7 +58,7 @@ test('the MCP tools start it themselves: the plugin is not asked, and the server
   const { w, mcp } = await setUp(t, { gated: true, starts: false }, { session: true })
   const started = await mcp.call('cloud_dispatch', { provider: 'codex', prompt, requestId })
   assert.ok(started.id, JSON.stringify(started))
-  await until('the CLI to have the text: ' + JSON.stringify(started), () => w.calls('codex').length)
+  await until(w, 'the CLI to have the text: ' + JSON.stringify(started), () => w.calls('codex').length)
   mcp.close()
   await mcp.ended
   const next = await mcpServer(w, { session: true })
@@ -121,7 +121,7 @@ test('a plugin that starts nothing: the task is withdrawn and reported as not se
 test('a launcher that vanishes without an end: the run was cut off, and nothing is sent again', { skip, timeout: 180000 }, async t => {
   const { w, mcp } = await setUp(t, { gated: true }, { session: true })
   const started = await mcp.call('cloud_dispatch', { provider: 'codex', prompt, requestId })
-  await until('the CLI to have the text: ' + JSON.stringify(started), () => w.calls('codex').length)
+  await until(w, 'the CLI to have the text: ' + JSON.stringify(started), () => w.calls('codex').length)
   const events = join(w.home, '.orca-cloud-tasks', 'agent-v1', 'jobs', 'runs', started.id + '-1', 'events.jsonl')
   process.kill(JSON.parse(readFileSync(events, 'utf8').split('\n')[0]).pid)
   const result = await mcp.call('cloud_wait', { id: started.id, timeoutMs: 5000 })
@@ -150,9 +150,9 @@ test('an Antigravity chat cannot choose the program: its own PATH is not used by
 test('the app that started the run is ended: the run goes on (a stand-in app, not Orca)', { skip, timeout: 180000 }, async t => {
   const { w, mcp } = await setUp(t, { gated: true })
   const started = await chatCall(w, mcp, 'cloud_dispatch', { provider: 'codex', prompt, requestId }, { job: true })
-  await until('the CLI to have the text', () => w.calls('codex').length)
+  await until(w, 'the CLI to have the text', () => w.calls('codex').length)
   await w.endApp()
   writeFileSync(join(w.dir, 'release'), '')
   const events = join(w.home, '.orca-cloud-tasks', 'agent-v1', 'jobs', 'runs', started.id + '-1', 'events.jsonl')
-  await until('the end of Codex', () => readFileSync(events, 'utf8').includes('"type":"exit"'))
+  await until(w, 'the end of Codex', () => readFileSync(events, 'utf8').includes('"type":"exit"'))
 })
