@@ -908,3 +908,4 @@ Windows，Orca 1.4.322，Node.js 24.13.0，GitHub 安裝版 `0a63e48ff42a6d6b1a8
 - 本機 Codex、本機 Claude 在外掛不啟動任何東西時，各 1 次以直接啟動拿到答案。
 - 結束啟動任務的替身 App 後，任務仍完成。**真實 Orca 關閉或更新外掛時的行為未量測**。
 - **未量測**：真實雲端任務；安裝在 Orca 中的 1.3.5；Orca 中的 Codex 對話；macOS。
+- 2026-12-27：第二次執行 Cloud Tasks 的 GitHub 專案測試。
