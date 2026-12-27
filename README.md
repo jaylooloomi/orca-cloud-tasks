@@ -81,13 +81,15 @@ Claude and Antigravity need an active local workspace to host a terminal. The pl
 
 ### Change a GitHub project (Claude only)
 
-> **Not yet proven end to end.** This path is tested with stand-ins. No real pull request has been made with it yet.
+> **Not yet proven end to end.** One real run (2026-12-27) started from GitHub without an upload, and then GitHub refused Claude's push, so there was no pull request. Everything after the start is tested with stand-ins only.
 
 1. Select **Claude**, then **Change a GitHub project**. Search your repositories by name, or paste a GitHub link.
 2. Check the card: repository, **Private** or **Public**, base branch, and "Opens a pull request into main, does not merge".
 3. Say what to change and click **Send and open a PR** once. When Claude names a pull request of that repository, the row shows a **PR #…** button.
 
-- **Before the first use**, install the [Claude GitHub App](https://github.com/apps/claude/installations/new) for the repository, and connect GitHub to the same Claude account that the `claude` command uses. The plugin cannot check either one.
+- **Before the first use**, do two things in the Claude account that the `claude` command uses: connect a GitHub account that may push to the repository at [claude.ai/connect-github](https://claude.ai/connect-github), and install the [Claude GitHub App](https://github.com/apps/claude/installations/new) for the repository. The plugin cannot check either one. The GitHub CLI on your computer says nothing about them: it can have push rights while Claude has none.
+- **If there is no pull request**, the row says **Changed, no PR** when the answer shows that GitHub refused Claude's push, and **No PR** otherwise. Expand it for the next step. Continue in the same cloud session instead of sending a new task. The row does not follow what happens there.
+- **Session links.** By default Claude adds a link to its cloud session to commits and pull requests. The plugin asks it not to, and to check each commit message before it pushes. This is a request, not a guarantee, so look at the commits before you merge. To turn the link off for a repository, commit `"attribution": { "sessionUrl": false }` in its `.claude/settings.json` ([documentation](https://code.claude.com/docs/en/settings-reference#attribution-sessionurl)). Your own settings on this computer do not reach a cloud session.
 - **If Claude asks to upload the repository**, it could not read it from GitHub. Answer **No**. The plugin never answers for you.
 - **Claude may ask once per repository whether you trust a folder.** The plugin makes it below `~/.orca-cloud-tasks/github`. It holds Git data only (one commit and its file list, no files) and is deleted after the start.
 - **Protect your base branch.** Claude is told to push only to a new `claude/…` branch and never to merge. That is an instruction, not a barrier: [Claude's own documentation](https://code.claude.com/docs/en/cloud-environments) says to use GitHub branch rules for that. The card warns you when the branch is not protected.

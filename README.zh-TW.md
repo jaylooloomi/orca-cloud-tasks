@@ -81,13 +81,15 @@ Claude 和 Antigravity 需要一個開著的本機工作區來放置終端機。
 
 ### 修改 GitHub 專案（僅 Claude）
 
-> **尚未完成實機驗證。** 目前只用替身工具測試過，還沒有用它開過真實的 PR。
+> **尚未完成實機驗證。** 真實執行過一次（2026-12-27）：有從 GitHub 啟動，沒有要求上傳，但 GitHub 拒絕了 Claude 的推送，所以沒有 PR。啟動之後的步驟目前只用替身工具測試過。
 
 1. 選 **Claude**，再按「**修改 GitHub 專案**」。用名稱搜尋，或貼上 GitHub 連結。
 2. 核對卡片：專案、「私人」或「公開」、基底分支，以及「完成後開 PR 到 main，不會合併」。
 3. 寫下要改什麼，按一次「**送出並開 PR**」。Claude 的回覆提到這個專案的 PR 後，該列會出現「**PR #…**」按鈕。
 
-- **第一次使用前**，請為該專案安裝 [Claude GitHub App](https://github.com/apps/claude/installations/new)，並確認 GitHub 連結的是 `claude` 指令所用的同一個 Claude 帳號。外掛無法代為檢查這兩件事。
+- **第一次使用前**，請在 `claude` 指令所用的 Claude 帳號完成兩件事：到 [claude.ai/connect-github](https://claude.ai/connect-github) 連結有該專案推送權限的 GitHub 帳號，並為該專案安裝 [Claude GitHub App](https://github.com/apps/claude/installations/new)。外掛無法檢查這兩件事。這台電腦的 GitHub CLI 也不能證明：它可以推送，不代表 Claude 可以。
+- **沒有 PR 時**，若回覆顯示 GitHub 拒絕了 Claude 的推送，該列會顯示「**已修改，沒有 PR**」，其他情況顯示「**沒有 PR**」。展開可看下一步。請在同一個雲端工作階段繼續，不要送出新任務。之後的進度不會顯示在這一列。
+- **工作階段連結。** Claude 預設會在 commit 和 PR 加上雲端工作階段的連結。外掛會要求它不要加，並在每次推送前檢查 commit 訊息。這是請求，不是保證，合併前請自己看過 commit。若要在某個專案關閉，請在它的 `.claude/settings.json` 提交 `"attribution": { "sessionUrl": false }`（[官方文件](https://code.claude.com/docs/en/settings-reference#attribution-sessionurl)）。你電腦上的個人設定不會套用到雲端工作階段。
 - **若 Claude 詢問是否上傳專案**，表示它無法從 GitHub 讀取，請回答 **No**。外掛不會替你回答。
 - **每個專案可能會問一次是否信任資料夾。** 外掛把它建立在 `~/.orca-cloud-tasks/github` 底下，只有 Git 資料（一個 commit 和檔案清單，沒有任何檔案內容），啟動後會刪除。
 - **請保護基底分支。** 外掛會要求 Claude 只推送到新的 `claude/…` 分支，也不要合併。這是指示，不是防護：[Claude 官方文件](https://code.claude.com/docs/en/cloud-environments)建議用 GitHub 的分支規則來限制。分支沒有保護時，卡片會提醒。

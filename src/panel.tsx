@@ -5,7 +5,7 @@ import { displayName, type TaskDetail, type TaskRow } from './core/view'
 import { langOf, reasonText, SERVICE_NAMES, statusText, ui, unknownNext, type Lang } from './i18n'
 import type { Answer, PanelState } from './protocol'
 import { historyChanged, refreshHistory, taskHistory } from './history-controls'
-import { closeProject, pickedProject, pickProject, projectOpen, projectPicker, projectProblem } from './panel-project'
+import { closeProject, CONNECT_PAGE, pickedProject, pickProject, projectOpen, projectPicker, projectProblem } from './panel-project'
 
 const tasks = atom<TaskRow[] | null>(null)
 const enabled = atom<PanelState['enabled'] | null>(null)
@@ -383,7 +383,15 @@ function details(row: TaskRow, lang: Lang) {
       {followLine === 'close_cli' ? <Text size="sm">{t('closeCliFirst')}</Text> : followLine === 'no_id' ? <Text size="sm">{t('noConversationId')}</Text> : null}
       {followLine === 'claude_link' ? <Text size="sm">{t('claudeNoFollowUp')} {d.link}</Text> : null}
       {d.project ? <Text muted size="sm">{`${d.project.repository} · ${d.project.branch}`}</Text> : null}
-      {current && d.project && !d.project.pullRequest ? <Text tone="warning" size="sm">{t('noPull')}</Text> : null}
+      {d.project?.noPull ? (
+        <Stack gap="xs">
+          <Text tone="warning" size="sm">{t(d.project.noPull === 'access' ? 'noPullAccess' : 'noPull')}</Text>
+          <Box direction="row" wrap gap="xs">
+            {d.project.noPull === 'access' ? <Button size="sm" variant="outline" onPress={() => void shell?.openExternal(CONNECT_PAGE)}>{t('connectOpen')}</Button> : null}
+            {d.link ? <Button size="sm" variant="outline" onPress={() => void shell?.openExternal(d.link!)}>{t('sessionOpen')}</Button> : null}
+          </Box>
+        </Stack>
+      ) : null}
       {(current || state === 'stopped') && d.reply ? <Text>{answerText(d.reply)}</Text> : null}
       <Box direction="row" wrap gap="xs">
         {d.hasTerminal ? <Button size="sm" disabled={locked} onPress={() => act(lang, async () => {
@@ -473,6 +481,7 @@ function status(t: TaskRow, lang: Lang) {
     case 'pending': return <Text muted size="xs">{text}</Text>
     case 'failed': return <Text tone="danger" size="xs">{text}</Text>
     case 'done':
+      if (t.noPull) return <Badge tone="warning">{ui(lang, t.noPull === 'access' ? 'noPullAccessRow' : 'noPullRow')}</Badge>
       if (t.provider !== 'antigravity') {
         return t.turns > 0 && t.answeredTurn === t.turns
           ? <Badge tone="success">{ui(lang, 'answered')}</Badge>

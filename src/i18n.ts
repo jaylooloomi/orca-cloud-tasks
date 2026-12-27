@@ -239,17 +239,31 @@ const UI = {
   privateProject: ['Private', '私人'],
   publicProject: ['Public', '公開'],
   unknownProject: ['Private or public: unknown', '無法得知是否私人'],
-  appNote: ['Claude needs its GitHub App on this project. This plugin cannot check that.', 'Claude 需要在這個專案安裝它的 GitHub App，外掛無法代為檢查。'],
+  appNote: [
+    'Claude pushes with its own GitHub connection (claude.ai/connect-github). That GitHub account needs push rights here, and the project needs the Claude GitHub App. This plugin cannot check either one: the GitHub CLI on this computer says nothing about them.',
+    'Claude 用它自己的 GitHub 連結推送（claude.ai/connect-github）：連結的 GitHub 帳號要有這個專案的推送權限，專案也要安裝 Claude GitHub App。外掛無法檢查這兩件事，這台電腦的 GitHub CLI 登入也不能證明。'
+  ],
+  connectOpen: ['Check Claude’s GitHub connection', '檢查 Claude 的 GitHub 連結'],
   appOpen: ['Check the GitHub App', '檢查 GitHub App'],
   asksNote: ['Its terminal may ask whether you trust the folder: it holds no project files. If it asks to upload, answer No.', '終端機可能會問是否信任資料夾，裡面沒有專案檔案。若問要不要上傳，請回答 No。'],
   sendProject: ['Send and open a PR', '送出並開 PR'],
   sendsProject: ['Only your text is sent', '只送出你的文字'],
   openPull: ['Open pull request', '開啟 PR'],
-  noPull: ['The answer names no pull request of this project. Check the session before you send again.', '回覆中沒有這個專案的 PR。再次送出前，請先查看工作階段。'],
+  noPull: [
+    'No pull request, and the answer shows no refused access. Read the answer first. If the change is made, ask in the same cloud session to push it and open the pull request. Do not send a new task. This row does not follow what happens there.',
+    '沒有 PR，回覆也沒有顯示是權限被拒。請先看回覆；如果已經改好，就在同一個雲端工作階段請 Claude 推送並開 PR，不要送出新任務。之後的進度不會顯示在這一列。'
+  ],
+  noPullAccess: [
+    'Changed in the cloud, but no pull request: GitHub refused Claude’s push. Reconnect GitHub at claude.ai/connect-github with an account that may push to this project. Then ask in the same cloud session to push again. Do not send a new task. This row does not follow what happens there.',
+    '雲端已修改，但沒有 PR：GitHub 拒絕了 Claude 的推送。請到 claude.ai/connect-github，改用有這個專案推送權限的 GitHub 帳號重新連結，再到同一個雲端工作階段請 Claude 重新推送，不要送出新任務。之後的進度不會顯示在這一列。'
+  ],
+  noPullRow: ['No PR', '沒有 PR'],
+  noPullAccessRow: ['Changed, no PR', '已修改，沒有 PR'],
+  sessionOpen: ['Open the cloud session', '開啟雲端工作階段'],
   git_missing: ['Git was not found. Install it and start Orca again.', '找不到 Git，請安裝後重新啟動 Orca。'],
   project_not_supported: ['Only Claude can change a GitHub project from here.', '目前只有 Claude 能從這裡修改 GitHub 專案。'],
   project_not_found: ['GitHub shows no such project to this computer’s account.', '這台電腦登入的 GitHub 帳號看不到這個專案。'],
-  project_read_only: ['Your GitHub account cannot push to this project.', '你的 GitHub 帳號沒有這個專案的寫入權限。'],
+  project_read_only: ['The account of the GitHub CLI on this computer cannot push to this project.', '這台電腦的 GitHub CLI 登入帳號沒有這個專案的寫入權限。'],
   project_archived: ['This project is archived, so it cannot be changed.', '這個專案已封存，無法修改。'],
   project_unreadable: ['GitHub could not be read. Nothing was sent. Try again.', '無法讀取 GitHub，沒有送出任何內容，請再試一次。'],
   project_changed: ['The project changed since it was shown. Nothing was sent. Check it again.', '專案資料已改變，沒有送出，請重新核對。'],

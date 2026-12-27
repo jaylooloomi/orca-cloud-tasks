@@ -6,6 +6,8 @@ import { langOf, project as projectText, ui, type Lang } from './i18n'
 
 /** Where the person sees and changes which repositories the Claude GitHub App covers. */
 const APP_PAGE = 'https://github.com/apps/claude/installations/new'
+/** Where the person connects a GitHub account to their Claude account: the one that Claude pushes with. */
+export const CONNECT_PAGE = 'https://claude.ai/connect-github'
 const SHOWN = 6
 
 const open = atom(false)
@@ -88,6 +90,7 @@ export function projectPicker(lang: Lang, locked: boolean, touched: () => void) 
           {note}
           <Box direction="row" wrap gap="xs">
             <Button size="xs" variant="outline" disabled={locked} onPress={press(() => void openPicker())}>{t('changeProject')}</Button>
+            <Button size="xs" variant="ghost" disabled={locked} onPress={() => void shell?.openExternal(CONNECT_PAGE)}>{t('connectOpen')}</Button>
             <Button size="xs" variant="ghost" disabled={locked} onPress={() => void shell?.openExternal(APP_PAGE)}>{t('appOpen')}</Button>
             <Button size="xs" variant="ghost" disabled={locked} onPress={press(closeProject)}>{t('noProject')}</Button>
           </Box>

@@ -71,7 +71,7 @@ test('service, project by name, text, one press: Claude starts from GitHub, and 
     f.site.add('acme/site')
     f.w.transcript(transcript('Done.\n  Pull request: https://github.com/acme/shop/pull/12'))
     await pick(f)
-    for (const text of ['acme/shop', '私人', '從 main 開新分支，完成後開 PR 到 main，不會合併。', '沒有保護 main', 'GitHub App']) assert.ok(f.tree().includes(text), text)
+    for (const text of ['acme/shop', '私人', '從 main 開新分支，完成後開 PR 到 main，不會合併。', '沒有保護 main', 'Claude GitHub App', 'claude.ai/connect-github', '外掛無法檢查這兩件事', 'GitHub CLI 登入也不能證明']) assert.ok(f.tree().includes(text), text)
     assert.equal(f.view.find(button(SEND))?.disabled, true, 'without a text')
     await f.view.type(field, 'fix the login')
     assert.equal(f.w.calls().length, 0, 'nothing is started before the press')
@@ -93,6 +93,32 @@ test('service, project by name, text, one press: Claude starts from GitHub, and 
     // Names go neither to storage of the panel, nor to notices, nor to the log.
     assert.ok(!/acme/.test(JSON.stringify([f.view.persisted.plugin, f.view.persisted.workspace, f.host.callsOf('notifications.show'), f.host.callsOf('terminal.create')])))
     assert.deepEqual(readdirSync(f.project), [])
+  } finally { await f.finish() }
+})
+
+for (const [name, reply, badge, text, absent] of [
+  ['a refused push', "fatal: unable to access 'https://github.com/acme/shop/': The requested URL returned error: 403", '已修改，沒有 PR', '雲端已修改，但沒有 PR：GitHub 拒絕了 Claude 的推送', '回覆也沒有顯示'],
+  ['an answer that shows no cause', 'Which of the two logins do you mean?', '沒有 PR', '沒有 PR，回覆也沒有顯示是權限被拒', '拒絕了 Claude 的推送']
+] as const) test(name + ': the row and its detail say that there is no pull request, and no more than is known', async () => {
+  const f = await fixture()
+  try {
+    f.site.add('acme/shop')
+    f.w.transcript(transcript(reply))
+    await pick(f)
+    await f.view.type(field, 'fix the login')
+    await f.view.press(button(SEND))
+    const { id } = await f.task()
+    await until(async () => { await f.worker.request('tasks.check', { id }); return (await f.task()).status === 'done' }, 'done')
+    await f.refresh()
+    assert.ok(f.view.find({ type: 'Badge', text: badge }), f.tree())
+    assert.ok(!f.view.find({ type: 'Badge', text: '已回覆' }) && !f.view.find(button(/^PR #/)))
+    await f.view.press(item(/Claude.*#/))
+    await f.shown(text)
+    assert.ok(!f.tree().includes(absent) && f.tree().includes('不要送出新任務'))
+    assert.equal(!!f.view.find(button('檢查 Claude 的 GitHub 連結')), badge === '已修改，沒有 PR')
+    await f.view.press(button('開啟雲端工作階段'))
+    assert.deepEqual(f.host.callsOf('shell.openExternal').map((c) => JSON.stringify(c).includes('claude.ai/code/session_EXAMPLE1')), [true])
+    assert.equal(f.w.calls('claude').filter((c) => !c.check).length, 1, 'nothing is sent again')
   } finally { await f.finish() }
 })
 

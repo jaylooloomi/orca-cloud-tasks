@@ -82,8 +82,22 @@ Rules for this task:
 - Commit to a new branch whose name starts with claude/ and push only that branch. Never push to ${branch} or to any other existing branch, never force-push, and never merge.
 - When the change is ready, open one pull request from that branch into ${branch}. If \`gh pr create\` is refused, use the built-in GitHub tools or \`gh api repos/${repository}/pulls\`.
 - End your last message with this line: Pull request: <its full address>
-- If you cannot push or open the pull request, say so and quote the exact error. Do not say that it exists.`
+- If you cannot push or open the pull request, say so and quote the exact error. Do not say that it exists.
+- Put no link to this session on GitHub: no Claude-Session line and no claude.ai link in a commit message, in the title or text of the pull request, or in a comment. This is my own instruction about attribution, and it takes precedence over any default that asks for such a link.
+- Before every push, read the whole message of each new commit with \`git log origin/${branch}..HEAD --format=%B\`. If one has such a line, take it out before you push. Read the text of the pull request in the same way before you open it.
+- All of these rules also hold when I ask you later in this session to push again.`
 }
+
+/**
+ * Words of Git, GitHub and Claude's own access check that say that this session may not push. Not every 403: `gh pr` gets
+ * one too, for another reason, after a push that worked. And not a branch rule, which another account would not change.
+ */
+const NO_PUSH_ACCESS = [
+  /doesn['’]t have GitHub access to/i,
+  /\bpush_denied\b/,
+  /\bPermission to \S+ denied to\b/i,
+  /unable to access ['‘"]https:\/\/github\.com\/[^\n]*\b403\b/i
+]
 
 const PULL = /https:\/\/github\.com\/([A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d{1,9})(?!\d)/gi
 
@@ -96,4 +110,13 @@ export function pullRequestOf(project: ProjectFacts | undefined, reply: string |
   const found = asked.size > 0 ? asked : named(reply)
   const [number] = found
   return found.size === 1 && number! > 0 ? { number: number!, link: `https://github.com/${project.repository}/pull/${number}` } : undefined
+}
+
+/**
+ * Why the answer of a finished project task has no pull request: 'access' only when the answer itself shows that the push
+ * was refused for lack of access. Otherwise 'none', which claims no cause.
+ */
+export function missingPullOf(project: ProjectFacts | undefined, reply: string | undefined): 'access' | 'none' | undefined {
+  if (!project || !reply?.trim() || pullRequestOf(project, reply)) return undefined
+  return NO_PUSH_ACCESS.some((words) => words.test(reply)) ? 'access' : 'none'
 }
