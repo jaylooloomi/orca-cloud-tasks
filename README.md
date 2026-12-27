@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.5-informational" alt="version 1.3.5"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.3.6-informational" alt="version 1.3.6"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
   <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
@@ -67,7 +67,7 @@ Your checkout page has a **Pay** button. A customer double-clicks it on a slow c
 
 *Sample tasks from the earlier text picker. The three services now have [local icons](images/providers/README.md) and equal widths. [See an expanded task](images/panel.png).*
 
-**Keep the list short.** Filter by status and service. All active and uncertain tasks stay visible by default, alongside the ten latest finished tasks. **Organize → Archive finished** covers all matching finished and failed tasks, including older pages. Check the count before confirming. Restore them from **Archived**. Unknown tasks can be archived the same way: **Organize → Archive unknown** appears when there are any, and an expanded task has **Archive task**. Running, waiting, queued, draft and undelivered tasks cannot be archived. Archiving leaves local files and cloud sessions untouched. [Retention and limits](docs/TASK-HISTORY.md)
+**Keep the list short.** **Tasks** and **Archived** are two tabs that show how many each holds. Below them, one row filters by status and service; each choice says how many it would show, and **Clear** appears while a filter is on. All active and uncertain tasks stay visible by default, alongside the ten latest finished tasks. **Organize → Archive finished** covers all matching finished and failed tasks, including older pages. Check the count before confirming. A batch acts only on the tasks that match the filters. Restore them on the **Archived** tab. Unknown tasks can be archived the same way: **Organize → Archive unknown** appears when there are any, and an expanded task has **Archive task**. Running, waiting, queued, draft and undelivered tasks cannot be archived. Archiving leaves local files and cloud sessions untouched. [Retention and limits](docs/TASK-HISTORY.md)
 
 | Service | What to expect in the sidebar |
 | --- | --- |

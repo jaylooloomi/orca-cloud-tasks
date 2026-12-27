@@ -1,5 +1,6 @@
 import { afterEach, assert, hostError, mockHost, mount, test as anyTest, type TestPanel } from 'orca/testing'
 import { limited, record } from './core/fakes'
+import { stamp } from './core/history'
 import { MAX_STORED_TASKS } from './core/store'
 import { plain, REASONS, type TaskRecord } from './core/types'
 import { detailOf, rowOf, type TaskRow } from './core/view'
@@ -74,7 +75,9 @@ for (const theme of ['dark', 'light'] as const) test(theme + ' prioritises waiti
     task({ id: 'e', shortTitle: '登入問題', status: 'needs_input' })
   ]
   const { tree } = await show(() => state(tasks), 'zh-TW', theme)
-  const positions = ['登入問題','待你確認','執行任務','執行中','排隊任務','排隊中','新項目','失敗','舊項目','本輪結束'].map(s => tree().indexOf(s))
+  // The status choices above the rows carry some of these words too: each is looked for after the one before it.
+  let after = tree().indexOf('登入問題')
+  const positions = ['登入問題','待你確認','執行任務','執行中','排隊任務','排隊中','新項目','失敗','舊項目','本輪結束'].map(s => after = tree().indexOf(s, after))
   assert.ok(positions.every((p, i) => p > (positions[i - 1] ?? -1)))
   assert.ok(tree().includes('"shrink":false') && tree().includes('"truncate":true'))
 })
@@ -137,6 +140,12 @@ const field = { label: '新任務' }
 const selectedService = (p: TestPanel) => ['Codex', 'Claude', 'Antigravity'].filter(name =>
   p.find(button(name))?.props.current === true)
 const send = button('派到雲端')
+const statusSelect = { type: 'Select', label: '狀態' }
+const serviceSelect = { type: 'Select', label: '服務' }
+const tabs = { type: 'Tabs' }
+const options = (p: TestPanel, query: { type: string; label: string }) =>
+  p.find(query)!.props.options as { value: string; label: string; disabled?: boolean }[]
+const tabLabels = (p: TestPanel) => (JSON.stringify(p.tree()).match(/(任務|已封存) · \d+/g) ?? [])
 test('filtering and archiving keep active tasks, never touch the composer or make a provider call', async () => {
   let items = [
     task({ id: 'one', provider: 'claude', status: 'failed', shortTitle: 'First' }),
@@ -147,9 +156,8 @@ test('filtering and archiving keep active tasks, never touch the composer or mak
   const v = panel!
   await v.press(button('Codex'))
   await v.type(field, 'unsent')
-  await v.press(button('篩選'))
-  await v.press(button('已結束'))
-  await v.press(button('Claude · 1'))
+  await v.select(statusSelect, 'ended')
+  await v.select(serviceSelect, 'claude')
   assert.equal(v.findAll(row).length, 1)
   assert.ok(tree().includes('First') && !tree().includes('Second') && tree().includes('未顯示的待處理任務'))
   await v.press(button('整理'))
@@ -163,11 +171,11 @@ test('filtering and archiving keep active tasks, never touch the composer or mak
   await v.press(button('封存已結束 · 2'))
   await v.press(button('確認封存 · 2'))
   assert.ok(tree().includes('沒有符合的任務'))
-  await v.press(button('清除篩選'))
+  await v.press(button('清除'))
   assert.equal(v.findAll(row).length, 2)
   assert.ok(tree().includes('Third') && tree().includes('Second'))
   assert.ok(!JSON.stringify(v.persisted.plugin).includes('First'))
-  await v.press(button('已封存 · 2'))
+  await v.select(tabs, 'archived')
   assert.equal(v.findAll(row).length, 2)
   await v.press(button('還原符合項目 · 2'))
   assert.equal(v.findAll(row).length, 4)
@@ -182,7 +190,7 @@ test('a new turn empties the archive without trapping the next archive operation
   await v.press(button('整理'))
   await v.press(button('封存已結束 · 1'))
   await v.press(button('確認封存 · 1'))
-  await v.press(button('已封存 · 1'))
+  await v.select(tabs, 'archived')
   items = [task({ id: 'alpha', status: 'running', shortTitle: 'Alpha', provider: 'codex', turns: 2 }),
     task({ id: 'beta', status: 'failed', shortTitle: 'Beta' })]
   await refresh()
@@ -199,10 +207,9 @@ test('an unknown task, agent-started or stopped with its answer, is archived and
   ]
   const { tree, refresh } = await show(() => state(items))
   const v = panel!
-  await v.press(button('篩選'))
-  await v.press(button('已結束'))
+  await v.select(statusSelect, 'ended')
   assert.ok(tree().includes('未顯示的待處理任務'))
-  await v.press(button('清除篩選'))
+  await v.press(button('清除'))
   await v.press(button('整理'))
   assert.ok(v.find(button('封存狀態不明 · 2')))
   assert.ok(v.find(button('封存已結束 · 1')))
@@ -213,11 +220,91 @@ test('an unknown task, agent-started or stopped with its answer, is archived and
   items = [...items]
   await refresh()
   assert.ok(!tree().includes('Stale') && !tree().includes('Stopped'))
-  await v.press(button('已封存 · 2'))
+  await v.select(tabs, 'archived')
   assert.ok(tree().includes('Stale') && tree().includes('Stopped'))
   await v.press(button('還原符合項目 · 2'))
   assert.ok(tree().includes('Stale') && tree().includes('Stopped'))
 })
+const filed = (fields: Partial<TaskRecord>) => {
+  const item = task({ status: 'failed', ...fields })
+  return { item, mark: stamp(item) }
+}
+
+test('the tabs show totals, the options count what the other choice leaves, and nothing empty can be chosen', async () => {
+  const items = [
+    task({ id: 'a', provider: 'codex', status: 'failed', shortTitle: 'Aa' }),
+    task({ id: 'b', provider: 'claude', status: 'done', shortTitle: 'Bb' }),
+    task({ id: 'c', provider: 'claude', status: 'running', shortTitle: 'Cc' })
+  ]
+  const { tree } = await show(() => state(items))
+  const v = panel!
+  assert.deepEqual(tabLabels(v), ['任務 · 3', '已封存 · 0'])
+  assert.equal(v.find({ type: 'Tab', label: '已封存 · 0' })?.props.disabled, true)
+  // Always there, with nothing to clear and nothing said about a filter.
+  assert.ok(v.find(statusSelect) && v.find(serviceSelect))
+  assert.ok(!v.find(button('清除')) && !tree().includes('筆中的'))
+  assert.deepEqual(options(v, serviceSelect).map(o => [o.label, !!o.disabled]),
+    [['全部服務', false], ['Codex · 1', false], ['Claude · 2', false], ['Antigravity · 0', true]])
+  await v.select(serviceSelect, 'codex')
+  assert.deepEqual(options(v, statusSelect).map(o => [o.label, !!o.disabled]),
+    [['全部狀態', false], ['進行中 · 0', true], ['待處理 · 0', true], ['已結束 · 1', false], ['失敗 · 1', false]])
+  assert.ok(tree().includes('3 筆中的 1 筆'))
+  assert.deepEqual(tabLabels(v), ['任務 · 3', '已封存 · 0'])
+  await v.select(statusSelect, 'failures')
+  assert.deepEqual(options(v, serviceSelect).map(o => o.label), ['全部服務', 'Codex · 1', 'Claude · 0', 'Antigravity · 0'])
+  await v.press(button('清除'))
+  assert.equal(v.findAll(row).length, 3)
+  assert.equal(v.valueOf(statusSelect), 'all')
+  assert.equal(v.valueOf(serviceSelect), 'all')
+})
+
+test('a choice that runs out stays chosen, says that nothing matches, and can be cleared', async () => {
+  let items = [task({ id: 'a', provider: 'codex', status: 'failed', shortTitle: 'Aa' }),
+    task({ id: 'b', provider: 'claude', status: 'done', shortTitle: 'Bb' })]
+  const { tree, refresh } = await show(() => state(items))
+  const v = panel!
+  await v.select(serviceSelect, 'codex')
+  await v.select(statusSelect, 'failures')
+  items = [items[1]!]
+  await refresh()
+  assert.equal(v.valueOf(serviceSelect), 'codex')
+  assert.equal(v.valueOf(statusSelect), 'failures')
+  assert.equal(options(v, serviceSelect).find(o => o.value === 'codex')?.disabled, false)
+  assert.equal(options(v, statusSelect).find(o => o.value === 'failures')?.disabled, false)
+  assert.ok(tree().includes('沒有符合的任務') && tree().includes('1 筆中的 0 筆'))
+  await v.press(button('清除'))
+  assert.equal(v.findAll(row).length, 1)
+})
+
+test('marks stored by 1.3.5 load as the archive; switching tabs resets the filters; a batch takes the matches only', async () => {
+  const one = filed({ id: 'a', provider: 'codex', shortTitle: 'Aa' })
+  const two = filed({ id: 'b', provider: 'claude', shortTitle: 'Bb' })
+  const three = task({ id: 'c', provider: 'claude', status: 'done', shortTitle: 'Cc' })
+  const host = mockHost({ requests: { 'tasks.list': () => state([one.item, two.item, three]) } })
+  panel = await mount(panelModule, { host, locale: 'en', persisted: { plugin: { 'history-archive-v1': [one.mark, two.mark] } } })
+  const v = panel
+  const text = () => JSON.stringify(v.tree())
+  assert.ok(text().includes('Tasks · 1') && text().includes('Archived · 2'))
+  await v.select({ type: 'Select', label: 'Service' }, 'claude')
+  await v.select(tabs, 'archived')
+  assert.equal(v.valueOf({ type: 'Select', label: 'Service' }), 'all')
+  assert.equal(v.findAll(row).length, 2)
+  assert.deepEqual(options(v, { type: 'Select', label: 'Status' }).map(o => o.value), ['all', 'failures'])
+  await v.select({ type: 'Select', label: 'Service' }, 'codex')
+  assert.ok(text().includes('1 of 2') && text().includes('Archived · 2'))
+  await v.press(button('Organize'))
+  assert.ok(text().includes('Batch actions apply only to the filtered matches.'))
+  await v.press(button('Restore matches · 1'))
+  assert.ok(text().includes('Archived · 1') && text().includes('No matching tasks'))
+  await v.press(button('Clear'))
+  // The last one restored leaves the archive, with no filter in force.
+  await v.select({ type: 'Select', label: 'Service' }, 'claude')
+  await v.press(button('Restore matches · 1'))
+  assert.equal(v.valueOf({ type: 'Select', label: 'Service' }), 'all')
+  assert.ok(text().includes('Tasks · 3') && text().includes('Archived · 0'))
+  assert.equal(v.findAll(row).length, 3)
+})
+
 const answered = () => record({ panel: true, id: 'codex-turn', turns: 1, replyTurn: 1, lastReply: 'this answer',
   prompt: 'private original', provider: 'codex', cloudId: 'demo', status: 'done' })
 

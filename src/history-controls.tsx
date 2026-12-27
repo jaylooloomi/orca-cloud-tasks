@@ -1,10 +1,10 @@
-import { atom, Box, Button, read, set, Stack, Text } from 'orca'
+import { atom, Box, Button, read, Select, set, Stack, Tab, Tabs, Text } from 'orca'
 import { FILTERS, group, history, MAX_MARKS, PAGE, signature, stamp, unknownOf, type Filter } from './core/history'
 import { PROVIDERS, type ProviderId } from './core/types'
 import type { TaskRow } from './core/view'
 import { SERVICE_NAMES, ui, type Lang } from './i18n'
 
-const mode = atom<'filter' | 'manage' | null>(null)
+const managing = atom(false)
 const status = atom<Filter>('all')
 const service = atom<ProviderId | null>(null)
 const filed = atom(false)
@@ -12,7 +12,7 @@ const limit = atom(PAGE)
 const page = atom(0)
 const pending = atom<string | null>(null)
 const archived = atom<string[]>('history-archive-v1', [], { persist: 'plugin' })
-const labels = { all: 'historyAll', active: 'historyActive', attention: 'historyAttention',
+const labels = { all: 'allStatuses', active: 'historyActive', attention: 'historyAttention',
   ended: 'historyEnded', failures: 'historyFailed' } as const
 
 export function historyChanged() {
@@ -26,7 +26,11 @@ function storedMarks() {
 export function refreshHistory(tasks: TaskRow[]) {
   const marks = storedMarks()
   const current = history(tasks.map(task => ({ task })), marks, read(filed), read(status), read(service), PAGE)
-  if (!current.archivedCount) set(filed, false)
+  if (read(filed) && !current.archivedCount) {
+    set(filed, false)
+    set(status, 'all')
+    set(service, null)
+  }
   if (read(pending) && read(pending) !== signature('ended', current.eligible) && read(pending) !== signature('unknown', current.unknown)) historyChanged()
 }
 
@@ -39,9 +43,11 @@ export function taskHistory<T extends { task: TaskRow }>(ordered: T[], lang: Lan
   const inArchive = read(filed) && snapshot.archivedCount > 0
   const view = read(filed) && !inArchive ? history(ordered, marks, false, kind, provider, read(limit)) : snapshot
   const filtered = kind !== 'all' || provider !== null
-  const summary = [provider ? SERVICE_NAMES[provider] : '', kind === 'all' ? '' : t(labels[kind])].filter(Boolean).join(' · ')
-  const tools = read(mode)
+  // What the current tab holds without a filter. The tabs show totals: a filter never changes them.
+  const total = inArchive ? view.archivedCount : ordered.length - view.archivedCount
+  const organizing = read(managing)
   const count = (label: string, n: number) => label + ' · ' + n
+  const found = (status: Filter, service: ProviderId | null) => history(ordered, marks, inArchive, status, service, PAGE).count
   function resetView() {
     collapse()
     set(page, 0)
@@ -53,10 +59,9 @@ export function taskHistory<T extends { task: TaskRow }>(ordered: T[], lang: Lan
     set(service, null)
     resetView()
   }
-  function switchList() {
-    set(filed, !inArchive)
+  function showTab(tab: string) {
+    set(filed, tab === 'archived')
     resetFilters()
-    set(mode, 'manage')
   }
   function move(keys: string[]) {
     if (disabled || !keys.length) return
@@ -67,7 +72,8 @@ export function taskHistory<T extends { task: TaskRow }>(ordered: T[], lang: Lan
     }
     set(archived, [...next].slice(-MAX_MARKS))
     set(filed, inArchive && keys.length < view.archivedCount)
-    resetView()
+    if (inArchive && keys.length === view.archivedCount) resetFilters()
+    else resetView()
   }
   // One confirmation for one batch: a change of its set, or of the other batch, cancels it.
   const batch = (kind: 'ended' | 'unknown', keys: string[], label: 'archiveBatch' | 'archiveUnknown') => {
@@ -83,62 +89,50 @@ export function taskHistory<T extends { task: TaskRow }>(ordered: T[], lang: Lan
       <Button size="xs" variant="outline" disabled={!keys.length} onPress={() => set(pending, key)}>{count(t(label), keys.length)}</Button>
     )
   }
-  const toggle = (next: 'filter' | 'manage') => {
-    historyChanged()
-    set(mode, tools === next ? null : next)
-  }
+  // A choice that would show nothing cannot be made. The one in force stays, whatever it shows now.
+  const option = (value: string, label: string, n: number, chosen: boolean) =>
+    ({ value, label: count(label, n), disabled: !n && !chosen })
   const bar = (
     <Stack gap="xs">
-      <Box direction="row" align="center" gap="xs" wrap>
-        <Box grow minWidth={0}><Text muted size="xs">{count(t(inArchive ? 'archivedList' : 'historyTasks'), view.count)}</Text></Box>
-        <Button size="xs" variant={tools === 'filter' || filtered ? 'outline' : 'ghost'} onPress={() => toggle('filter')}>{t('filterList')}</Button>
-        <Button size="xs" variant={tools === 'manage' ? 'outline' : 'ghost'} disabled={disabled} onPress={() => toggle('manage')}>{t('manageList')}</Button>
+      <Box direction="row" align="center" gap="xs">
+        <Box grow minWidth={0}>
+          <Tabs label={t('listTabs')} value={inArchive ? 'archived' : 'tasks'} onChange={showTab}>
+            <Tab value="tasks" label={count(t('historyTasks'), ordered.length - view.archivedCount)} />
+            <Tab value="archived" label={count(t('archivedList'), view.archivedCount)} disabled={!view.archivedCount} />
+          </Tabs>
+        </Box>
+        <Box shrink={false}>
+          <Button size="xs" variant={organizing ? 'outline' : 'ghost'} disabled={disabled}
+            onPress={() => { historyChanged(); set(managing, !organizing) }}>{t('manageList')}</Button>
+        </Box>
       </Box>
-      {filtered || inArchive ? (
-        <Box direction="row" align="center" wrap gap="xs">
-          {filtered ? <Text muted size="xs">{summary}</Text> : null}
-          {filtered ? <Button size="xs" variant="ghost" onPress={resetFilters}>{t('resetList')}</Button> : null}
-          {inArchive ? <Button size="xs" variant="ghost" onPress={switchList}>{t('backList')}</Button> : null}
-        </Box>
-      ) : null}
+      <Box direction="row" align="center" gap="xs" wrap>
+        <Select label={t('statusFilter')} labelHidden value={kind}
+          options={FILTERS.filter(k => !inArchive || k === 'all' || k === 'failures').map(k =>
+            k === 'all' ? { value: k, label: t(labels[k]) } : option(k, t(labels[k]), found(k, provider), kind === k))}
+          onChange={value => { set(status, value as Filter); resetView() }} />
+        <Select label={t('serviceFilter')} labelHidden value={provider ?? 'all'}
+          options={[{ value: 'all', label: t('anyService') },
+            ...PROVIDERS.map(p => option(p, SERVICE_NAMES[p], found(kind, p), provider === p))]}
+          onChange={value => { set(service, value === 'all' ? null : value as ProviderId); resetView() }} />
+        {filtered ? <Button size="xs" variant="ghost" onPress={resetFilters}>{t('resetList')}</Button> : null}
+        {filtered ? <Text muted size="xs">{t('filteredCount').replace('{n}', String(view.count)).replace('{total}', String(total))}</Text> : null}
+      </Box>
       {view.hiddenAttention ? <Text size="xs" tone="warning">{count(t('hiddenAttention'), view.hiddenAttention)}</Text> : null}
-      {tools === 'filter' ? (
-        <Box background="muted" radius="md" padding="xs">
-          <Stack gap="xs">
-            <Box direction="row" align="center" wrap gap="xs">
-              {FILTERS.filter(k => !inArchive || k === 'all' || k === 'failures').map(k =>
-                <Button key={k} size="xs" variant={kind === k ? 'outline' : 'ghost'}
-                  onPress={() => { set(status, k); resetView() }}>{t(labels[k])}</Button>)}
-            </Box>
-            <Box direction="row" align="center" wrap gap="xs">
-              <Button size="xs" variant={provider ? 'ghost' : 'outline'} onPress={() => { set(service, null); resetView() }}>{t('anyService')}</Button>
-              {PROVIDERS.map(p => {
-                const n = history(ordered, marks, inArchive, kind, p, PAGE).count
-                return <Button key={p} size="xs" variant={provider === p ? 'outline' : 'ghost'}
-                  onPress={() => { set(service, p); resetView() }}>{count(SERVICE_NAMES[p], n)}</Button>
-              })}
-            </Box>
-          </Stack>
-        </Box>
-      ) : null}
-      {tools === 'manage' && !disabled ? (
+      {organizing && !disabled ? (
         <Stack gap="xs">
           <Text size="xs" muted>{t('archiveNote')}</Text>
+          {filtered ? <Text size="xs" muted>{t('batchFiltered')}</Text> : null}
           <Box direction="row" align="center" wrap gap="xs">
             {inArchive ? (
               <Button size="xs" variant="outline" disabled={!view.eligible.length}
                 onPress={() => move(view.eligible)}>{count(t('restoreBatch'), view.eligible.length)}</Button>
             ) : batch('ended', view.eligible, 'archiveBatch')}
             {!inArchive && view.unknown.length ? batch('unknown', view.unknown, 'archiveUnknown') : null}
-            {!inArchive && view.archivedCount > 0 ? (
-              <Button size="xs" variant="ghost" onPress={switchList}>{count(t('archivedList'), view.archivedCount)}</Button>
-            ) : null}
           </Box>
         </Stack>
       ) : null}
-      {!view.count ? <Text size="sm" muted>{t('noMatches')}</Text> : null}
-      {!tools && !filtered && !inArchive && view.archivedCount > 0 ?
-        <Button size="xs" variant="ghost" onPress={switchList}>{count(t('archivedList'), view.archivedCount)}</Button> : null}
+      {!view.count ? <Text size="sm" muted>{t(filtered ? 'noMatches' : 'listEmpty')}</Text> : null}
     </Stack>
   )
   const single = (row: TaskRow) => group(row) === 'ended' || unknownOf(row)

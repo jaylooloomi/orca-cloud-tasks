@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.6 (2026-12-27)
+
+- **Simpler task list controls.** **Tasks** and **Archived** are now two tabs, each with its total, in place of the **Archived** and **Back to tasks** buttons. Under them, a status choice and a service choice are always there, in place of the **Filter** button and its rows of buttons.
+- A choice says how many tasks it would show with the other one, and cannot be made when that is none. **Clear** and the "3 of 19" count appear only while a filter is on. Switching tabs resets the filters.
+- **Organize** is unchanged; while a filter is on, it says that a batch takes only the matching tasks.
+- The stored archive of 1.3.5 loads as it is. No new permission.
+
 ## 1.3.5 (2026-12-27)
 
 - **Fix lost answers from Antigravity chats.** On Windows, when an Antigravity chat sent a Codex task by running a command, the task was cut off the moment that command ended, and it came back as unknown (`codex_ended_early`) with no answer. Antigravity runs each command in a Windows job object that ends every process in it when the command ends, detached ones too (measured). For a direct dispatch by command from a chat that Orca says is an Antigravity chat, the running plugin now starts the launcher; it is not in that job.
