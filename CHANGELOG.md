@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.2 (2026-12-28)
+
+- **The GitHub project list shows every project that was read.** It stopped at six before. Now all of them are there, at most the 300 that changed last, and it still says when GitHub may have more.
+- **The list floats over the panel.** Before, it opened inside the panel and pushed the task field down. Now a search field stays in place and the list under it is Orca's own drop-down list: opening the picker, loading, typing and closing do not move what is below. The card of a chosen project still takes its own space.
+- The closed list says what it holds: the number of projects or matches, that it is loading, or that there is no match. **Private** stands after the name as text. A very long name is shortened in the middle; the card shows all of it.
+- Searching, pasting a link, and Enter on a single match work as before. Choosing a project only opens its card, and never sends.
+- With Claude selected, the panel keeps the space of the picker free also while it is closed. That is what stops the movement.
+- No component that Orca gives to a panel can search inside a floating list, so the search field stays outside of it, and Orca decides how tall the list is.
+- Tested on Windows in headless Chrome with the source of Orca 1.4.322's own controls: widths 320 and 520, both languages, a short sidebar, keyboard, and 300 projects. Not tested: 1.4.2 installed in Orca. The same seven permissions and one MCP server.
+
 ## 1.4.1 (2026-12-27)
 
 - **Fix: the panel of 1.4.0 did not load.** Orca showed only "Failed to fetch dynamically imported module: src/panel.tsx". A file that the panel shares with the worker imported `node:crypto`. A panel runs in a browser frame, which has no Node. That code is now in a file that only the worker loads.
