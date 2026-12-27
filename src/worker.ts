@@ -192,7 +192,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         const { repository, branch, digest } = task.project
         if (task.provider !== 'claude' || task.workspace.path !== checkouts.pathOf(repository)) throw new ServiceError('task_changed')
         // Read again: it can have waited in the queue. Another repository or branch than the person saw is not used.
-        const now = await projectNow(repository).catch(() => { throw new ServiceError('project_unreadable') })
+        const now = await projectNow(repository).catch((err: unknown) => { throw new ServiceError(err instanceof ServiceError && err.code === 'project_branch' ? 'project_changed' : 'project_unreadable') })
         if (now.digest !== digest) throw new ServiceError('project_changed')
         await checkouts.prepare(repository, branch, await github.signedIn()).catch(() => { throw new ServiceError('project_unreadable') })
       }
@@ -299,7 +299,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     toldUnread = false
     changed()
   }
-  /** The Git folders of project tasks go as soon as no start can need them. */
+  /** The Git folders of project tasks go when no start can need them and they are ten minutes old. */
   const sweep = (): void => checkouts.sweep(new Set(service.list()
     .filter((t) => t.project && !t.cloudId && (t.status === 'pending' || isLive(t.status))).map((t) => t.workspace.path)))
   // Not awaited by the panel: a look can take minutes, when several Claude checks are due.

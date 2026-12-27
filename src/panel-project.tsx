@@ -19,7 +19,7 @@ const problem = atom('')
 /** An answer that comes after the person went on is dropped. */
 let current = 0
 
-const PROBLEMS = ['git_missing', 'project_not_supported', 'project_not_found', 'project_read_only', 'project_archived', 'project_unreadable', 'project_changed'] as const
+const PROBLEMS = ['git_missing', 'project_not_supported', 'project_not_found', 'project_read_only', 'project_archived', 'project_branch', 'project_unreadable', 'project_changed'] as const
 /** The text for a refusal that is about the project. Nothing was sent then. */
 export function projectProblem(lang: Lang, code: string): string | undefined {
   const known = PROBLEMS.find((c) => c === code)
@@ -87,6 +87,7 @@ export function projectPicker(lang: Lang, locked: boolean, touched: () => void) 
           {project.guarded === true ? null : <Text tone="warning" size="xs">{projectText.unguarded(lang, project.branch, project.guarded === false)}</Text>}
           <Text muted size="xs">{t('appNote')}</Text>
           <Text muted size="xs">{t('asksNote')}</Text>
+          <Text muted size="xs">{t('afterNote')}</Text>
           {note}
           <Box direction="row" wrap gap="xs">
             <Button size="xs" variant="outline" disabled={locked} onPress={press(() => void openPicker())}>{t('changeProject')}</Button>

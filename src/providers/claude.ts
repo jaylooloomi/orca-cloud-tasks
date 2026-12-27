@@ -2,7 +2,7 @@
 // What the session does after that is read with the CLI's own session reader (claude-check.ts).
 import { isSessionId } from '../core/claude-stream'
 import { decideClaude, readTranscript, type ClaudeReading } from '../core/claude-transcript'
-import { projectText } from '../core/project'
+import { projectText, storedProject } from '../core/project'
 import { LaunchError, type LookOptions, type Observation, type OpenResult, type Provider } from '../core/provider'
 import { delayAfter, isDue, MAX_CHECKS, since } from '../core/schedule'
 import { holdsSlot } from '../core/scheduler'
@@ -115,7 +115,8 @@ export class ClaudeProvider implements Provider {
     if (endedAt === undefined) {
       const asks = asksPerson(rows, sentText(task))
       // Claude cannot read the project from GitHub then. Nobody answers this but the person, and the panel says what it means.
-      if (task.project && asks !== undefined && /\bupload\b/i.test(asks.split(task.project.repository.split('/')[1]!).join(''))) return { status: 'needs_input', code: 'claude_wants_upload' }
+      const project = storedProject(task.project)
+      if (project && asks !== undefined && /\bupload\b/i.test(asks.split(project.repository.split('/')[1]!).join(''))) return { status: 'needs_input', code: 'claude_wants_upload' }
       if (asks !== undefined) return { status: 'needs_input', code: 'terminal_asks', detail: asks }
       return this.silence.after(task, now, awakeSince, 'cli_waits')
     }

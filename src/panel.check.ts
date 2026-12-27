@@ -43,10 +43,11 @@ function countsScene() {
 }
 
 export default defineCheck({
-  // A GitHub project: one task whose answer names its pull request, and one where Claude wants to upload.
+  // A GitHub project: a pull request, a refused access, a refused push, and a question about an upload.
   projects: scene([
     sample('20', '修正結帳錯誤', { project, status: 'done', turns: 1, replyTurn: 1, lastReply: 'Pull request: https://github.com/acme/webshop/pull/128' }),
     sample('22', '補上翻譯', { project, status: 'done', turns: 1, replyTurn: 1, lastReply: "fatal: unable to access 'https://github.com/acme/webshop/': The requested URL returned error: 403" }),
+    sample('23', '更新相依套件', { project, status: 'done', turns: 1, replyTurn: 1, lastReply: 'remote: Permission to acme/webshop.git denied to someone.' }),
     sample('21', '更新說明文件', { project, status: 'needs_input', evidence: [{ at: 1, status: 'needs_input', code: 'claude_wants_upload' }] })
   ]),
   suggestion: suggestion(),

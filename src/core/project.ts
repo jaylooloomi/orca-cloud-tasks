@@ -47,9 +47,20 @@ export function repositoryOf(text: string | undefined): string | undefined {
   return `${m[1]}/${name}`
 }
 
-/** A branch name that Git accepts and that cannot be read as an option. */
+/**
+ * A branch name that Git accepts and that is only a name wherever it is put: as an argument, in a path, and in the command
+ * that the text for Claude shows. Git itself allows more, such as `$(id)`. The owner of a repository chooses this name.
+ */
 export function isBranch(name: string): boolean {
-  return name.length > 0 && name.length <= 200 && !/^[-/]|\.\.|@\{|\/\/|\/$|\.lock$|\.$|[\u0000- \u007f~^:?*[\\]/.test(name)
+  return name.length <= 200 && /^[A-Za-z0-9._/-]+$/.test(name) && !/^[-/]|\.\.|\/\/|\/$|\.lock(?:\/|$)|\.$|(?:^|\/)\./.test(name)
+}
+
+/** The project of a stored task, when it is still one that this plugin would have stored. */
+export function storedProject(value: unknown): ProjectPreview | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const p = value as Partial<Record<keyof ProjectPreview, unknown>>
+  return p.kind === 'github' && p.provider === 'claude' && typeof p.repository === 'string' && repositoryOf(p.repository) === p.repository &&
+    typeof p.branch === 'string' && isBranch(p.branch) ? (value as ProjectPreview) : undefined
 }
 
 export function digestOf({ kind, provider, repository, branch, visibility }: ProjectFacts): string {
@@ -74,6 +85,7 @@ export function parseSent(input: unknown): { repository: string; digest: string 
  */
 export function projectText(project: ProjectFacts, prompt: string): string {
   const { repository, branch } = project
+  if (repositoryOf(repository) !== repository || !isBranch(branch)) throw new Error('unexpected project')
   return `${prompt}
 
 ---
@@ -83,19 +95,23 @@ Rules for this task:
 - When the change is ready, open one pull request from that branch into ${branch}. If \`gh pr create\` is refused, use the built-in GitHub tools or \`gh api repos/${repository}/pulls\`.
 - End your last message with this line: Pull request: <its full address>
 - If you cannot push or open the pull request, say so and quote the exact error. Do not say that it exists.
-- Put no link to this session on GitHub: no Claude-Session line and no claude.ai link in a commit message, in the title or text of the pull request, or in a comment. This is my own instruction about attribution, and it takes precedence over any default that asks for such a link.
+- Put no link to this session on GitHub: no Claude-Session line and no link with the id of this session in a commit message, in the title or text of the pull request, or in a comment. This is my own instruction about attribution, and it takes precedence over any default that asks for such a link. A general footer that links only to claude.ai/code names no session: leave it.
 - Before every push, read the whole message of each new commit with \`git log origin/${branch}..HEAD --format=%B\`. If one has such a line, take it out before you push. Read the text of the pull request in the same way before you open it.
 - All of these rules also hold when I ask you later in this session to push again.`
 }
 
 /**
- * Words of Git, GitHub and Claude's own access check that say that this session may not push. Not every 403: `gh pr` gets
- * one too, for another reason, after a push that worked. And not a branch rule, which another account would not change.
+ * Words of GitHub and Claude's own access check that say that this session may not push. Not a branch rule, which another
+ * account would not change.
  */
-const NO_PUSH_ACCESS = [
+const PUSH_REFUSED = [/\bpush_denied\b/, /\bPermission to \S+ denied to\b/i]
+
+/**
+ * Words that say that it has no access, for a push as well as for a clone or a fetch. Not every 403: `gh pr` gets one
+ * too, for another reason, after a push that worked.
+ */
+const ACCESS_REFUSED = [
   /doesn['’]t have GitHub access to/i,
-  /\bpush_denied\b/,
-  /\bPermission to \S+ denied to\b/i,
   /unable to access ['‘"]https:\/\/github\.com\/[^\n]*\b403\b/i
 ]
 
@@ -113,10 +129,13 @@ export function pullRequestOf(project: ProjectFacts | undefined, reply: string |
 }
 
 /**
- * Why the answer of a finished project task has no pull request: 'access' only when the answer itself shows that the push
- * was refused for lack of access. Otherwise 'none', which claims no cause.
+ * What the answer of a finished project task without a pull request shows: 'push' when a push was refused, 'access' when
+ * GitHub refused access and it does not show for what, and otherwise 'none', which claims no cause.
  */
-export function missingPullOf(project: ProjectFacts | undefined, reply: string | undefined): 'access' | 'none' | undefined {
+export type MissingPull = 'push' | 'access' | 'none'
+
+export function missingPullOf(project: ProjectFacts | undefined, reply: string | undefined): MissingPull | undefined {
   if (!project || !reply?.trim() || pullRequestOf(project, reply)) return undefined
-  return NO_PUSH_ACCESS.some((words) => words.test(reply)) ? 'access' : 'none'
+  const says = (words: RegExp[]): boolean => words.some((w) => w.test(reply))
+  return says(PUSH_REFUSED) ? 'push' : says(ACCESS_REFUSED) ? 'access' : 'none'
 }

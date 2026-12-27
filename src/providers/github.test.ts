@@ -51,6 +51,17 @@ describe('GitHub projects', () => {
     await assert.rejects(hub.facts('acme/none'), code('project_not_found'))
   })
 
+  it('refuses a base branch whose name could be read as a command, with and without the GitHub CLI', async () => {
+    const { site, hub, checkouts } = setUp()
+    const names = ['main$(id)', 'main`id`', "main'x", 'main;id', 'main&id']
+    names.forEach((branch, i) => site.add(`acme/r${i}`, { branch }))
+    for (const i of names.keys()) await assert.rejects(hub.facts(`acme/r${i}`), code('project_branch'), names[i])
+    site.signOut()
+    for (const i of names.keys()) await assert.rejects(hub.facts(`acme/r${i}`), code('project_branch'), names[i])
+    await assert.rejects(checkouts.prepare('acme/r0', names[0]!), code('project_branch'))
+    assert.ok(!existsSync(checkouts.root))
+  })
+
   it('without the GitHub CLI, asks Git and does not guess the visibility', async () => {
     const { site, hub } = setUp()
     site.add('acme/shop', { branch: 'trunk', private: true })
@@ -82,6 +93,17 @@ describe('the folder that Claude starts in', () => {
     const next = repo.commit('two.txt')
     assert.equal(await checkouts.prepare('acme/shop', 'main'), dir)
     assert.deepEqual([site.git(dir, 'rev-parse', 'HEAD'), site.git(dir, 'status', '--porcelain')], [next, ''])
+  })
+
+  it('prepares one folder for one start at a time, also after one that failed', async () => {
+    const { site, checkouts } = setUp()
+    const repo = site.add('acme/shop')
+    site.add('acme/api')
+    const last = repo.commit('two.txt')
+    const all = await Promise.allSettled(['main', 'main', 'nope', 'main', 'main'].map((branch) => checkouts.prepare('acme/shop', branch)).concat(checkouts.prepare('acme/api', 'main')))
+    assert.deepEqual(all.map((r) => r.status), ['fulfilled', 'fulfilled', 'rejected', 'fulfilled', 'fulfilled', 'fulfilled'])
+    const dir = checkouts.pathOf('acme/shop')
+    assert.deepEqual([site.git(dir, 'rev-parse', 'HEAD'), site.git(dir, 'status', '--porcelain'), readdirSync(dir)], [last, '', ['.git']])
   })
 
   it('does not use a folder that holds anything else, a missing branch or a repository that is gone', async () => {

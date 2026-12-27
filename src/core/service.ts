@@ -32,6 +32,7 @@ export type ServiceErrorCode =
   | 'project_not_found'
   | 'project_read_only'
   | 'project_archived'
+  | 'project_branch'
   | 'project_unreadable'
   | 'project_changed'
 

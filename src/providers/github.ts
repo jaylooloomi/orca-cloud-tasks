@@ -10,7 +10,7 @@ const PAGES = [1, 2, 3]
 const PER_PAGE = 100
 const MAX_OUTPUT = 4 * 1024 * 1024
 
-export type GitHubProblem = 'git_missing' | 'project_not_found' | 'project_read_only' | 'project_archived' | 'project_unreadable'
+export type GitHubProblem = 'git_missing' | 'project_not_found' | 'project_read_only' | 'project_archived' | 'project_branch' | 'project_unreadable'
 
 export class GitHubError extends Error {
   constructor(readonly code: GitHubProblem) {
@@ -144,9 +144,10 @@ export class GitHub {
       const seen = await this.api(gh, `repos/${repository}`, '{name: .full_name, branch: .default_branch, private, archived, push: .permissions.push}')
       if (seen.code === 0) {
         const r = json(seen.out) as { name?: unknown; branch?: unknown; private?: unknown; archived?: unknown; push?: unknown } | undefined
-        if (typeof r?.name !== 'string' || repositoryOf(r.name) !== r.name || typeof r.branch !== 'string' || !isBranch(r.branch) || typeof r.private !== 'boolean') throw new GitHubError('project_unreadable')
+        if (typeof r?.name !== 'string' || repositoryOf(r.name) !== r.name || typeof r.branch !== 'string' || typeof r.private !== 'boolean') throw new GitHubError('project_unreadable')
         if (r.archived === true) throw new GitHubError('project_archived')
         if (r.push === false) throw new GitHubError('project_read_only')
+        if (!isBranch(r.branch)) throw new GitHubError('project_branch')
         const rule = await this.api(gh, `repos/${r.name}/branches/${encodeURIComponent(r.branch)}`, '.protected')
         const guarded = rule.code === 0 ? json(rule.out) : undefined
         return {
@@ -161,8 +162,9 @@ export class GitHub {
     const git = findProgram('git', this.env())!
     const seen = await runProgram(git, ['ls-remote', '--symref', addressOf(repository), 'HEAD'], this.options())
     if (seen.code !== 0) throw new GitHubError(/not found|authentication|could not read username|prompts disabled|denied/i.test(seen.err) ? 'project_not_found' : 'project_unreadable')
-    const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(seen.out)?.[1]
-    if (branch === undefined || !isBranch(branch)) throw new GitHubError('project_unreadable')
+    const branch = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(seen.out)?.[1]
+    if (branch === undefined) throw new GitHubError('project_unreadable')
+    if (!isBranch(branch)) throw new GitHubError('project_branch')
     return { kind: 'github', provider: 'claude', repository, branch, visibility: 'unknown' }
   }
 }

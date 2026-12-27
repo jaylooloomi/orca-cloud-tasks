@@ -1,6 +1,6 @@
 // The folder that Claude is started in for a project task. `claude --cloud` takes the repository and the branch
 // from the Git folder it starts in, so this makes the smallest one that is true: one commit, its list of files
-// and no file at all. It is never the person's own folder, and it is deleted when no start needs it any more.
+// and no file at all. It is never the person's own folder, and it is deleted later, when no start needs it any more (sweep).
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isBranch, repositoryOf } from '../core/project'
@@ -13,6 +13,8 @@ const PRIVATE_DIR = { recursive: true, mode: 0o700 } as const
 
 export class Checkouts {
   readonly root: string
+  /** The last start for each folder. Git refuses two changes of one folder at a time. */
+  private readonly last = new Map<string, Promise<unknown>>()
 
   constructor(base: string, private readonly options: () => ProgramOptions) {
     this.root = join(base, 'github')
@@ -25,10 +27,20 @@ export class Checkouts {
   }
 
   /** Makes the folder or brings it up to date. Whatever goes wrong, nothing has been sent. */
-  async prepare(repository: string, branch: string, gh?: string): Promise<string> {
+  prepare(repository: string, branch: string, gh?: string): Promise<string> {
+    // Names that differ only in case are one folder on Windows and macOS.
+    const key = repository.toLowerCase()
+    const mine = (this.last.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => this.make(repository, branch, gh))
+    this.last.set(key, mine)
+    const over = (): void => { if (this.last.get(key) === mine) this.last.delete(key) }
+    mine.then(over, over)
+    return mine
+  }
+
+  private async make(repository: string, branch: string, gh?: string): Promise<string> {
     const git = findProgram('git', this.options().env ?? process.env)
     if (git === undefined) throw new GitHubError('git_missing')
-    if (!isBranch(branch)) throw new GitHubError('project_unreadable')
+    if (!isBranch(branch)) throw new GitHubError('project_branch')
     const dir = this.pathOf(repository)
     for (const folder of [this.root, dir]) {
       mkdirSync(folder, PRIVATE_DIR)

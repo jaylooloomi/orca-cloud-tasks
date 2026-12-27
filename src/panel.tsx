@@ -385,9 +385,9 @@ function details(row: TaskRow, lang: Lang) {
       {d.project ? <Text muted size="sm">{`${d.project.repository} · ${d.project.branch}`}</Text> : null}
       {d.project?.noPull ? (
         <Stack gap="xs">
-          <Text tone="warning" size="sm">{t(d.project.noPull === 'access' ? 'noPullAccess' : 'noPull')}</Text>
+          <Text tone="warning" size="sm">{t(NO_PULL[d.project.noPull])}</Text>
           <Box direction="row" wrap gap="xs">
-            {d.project.noPull === 'access' ? <Button size="sm" variant="outline" onPress={() => void shell?.openExternal(CONNECT_PAGE)}>{t('connectOpen')}</Button> : null}
+            {d.project.noPull !== 'none' ? <Button size="sm" variant="outline" onPress={() => void shell?.openExternal(CONNECT_PAGE)}>{t('connectOpen')}</Button> : null}
             {d.link ? <Button size="sm" variant="outline" onPress={() => void shell?.openExternal(d.link!)}>{t('sessionOpen')}</Button> : null}
           </Box>
         </Stack>
@@ -481,7 +481,7 @@ function status(t: TaskRow, lang: Lang) {
     case 'pending': return <Text muted size="xs">{text}</Text>
     case 'failed': return <Text tone="danger" size="xs">{text}</Text>
     case 'done':
-      if (t.noPull) return <Badge tone="warning">{ui(lang, t.noPull === 'access' ? 'noPullAccessRow' : 'noPullRow')}</Badge>
+      if (t.noPull) return <Badge tone="warning">{ui(lang, t.noPull === 'none' ? 'noPullRow' : 'noPullAccessRow')}</Badge>
       if (t.provider !== 'antigravity') {
         return t.turns > 0 && t.answeredTurn === t.turns
           ? <Badge tone="success">{ui(lang, 'answered')}</Badge>
@@ -490,6 +490,8 @@ function status(t: TaskRow, lang: Lang) {
   }
   return <Text muted size="xs">{statusText(lang, 'unknown', false, t.stoppedAnswer, t.unknownKind)}</Text>
 }
+
+const NO_PULL = { push: 'noPullPush', access: 'noPullAccess', none: 'noPull' } as const
 
 function defaultName(task: TaskRow) {
   return SERVICE_NAMES[task.provider] + ' #' + task.id.slice(0, 8)
