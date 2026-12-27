@@ -48,7 +48,7 @@ test('leaves out what is gone at run time, and what Orca gives', t => {
 })
 
 test('finds names that only Node has, and not properties, types or own variables of that name', t => {
-  for (const text of ['process.env.X', 'const f = () => Buffer.from("x")', 'const o = { process }', 'globalThis.process', 'require("x")', '__dirname', 'const v = <p>{process.pid}</p>'])
+  for (const text of ['process.env.X', 'const f = () => Buffer.from("x")', 'const o = { process }', 'globalThis.process', 'globalThis["process"]', 'const g = globalThis; g.process', 'require("x")', '__dirname', 'const v = <p>{process.pid}</p>'])
     assert.match(only(t, text).join(), /src\/panel\.tsx:1 uses \w+, which only Node has/, text)
   assert.deepEqual(only(t, 'const a = { process: 1, global: 2 }\na.process\nfunction f(process: number) { return process }\ninterface P { Buffer: number }\nlet b: Buffer\nconst { module } = { module: 1 }\nmodule'), [])
 })

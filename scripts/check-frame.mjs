@@ -4,10 +4,12 @@
 // This starts at every `entry` in orca-plugin.json and follows all imports that exist at run time. Run as part of
 // `npm run check` and `npm run verify`; `node scripts/check-frame.mjs <folder>` checks another copy of the plugin.
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { builtinModules } from 'node:module'
+import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
+
+// Not `import`: `orca plugin test` runs the test of this file too, and it refuses to import a package.
+const ts = createRequire(import.meta.url)('typescript')
 
 /** What Orca puts into a frame (.orca/types). 'orca/worker', 'orca/host' and 'orca/testing' are not for frames. */
 const GIVEN = new Set(['orca', 'orca/jsx-runtime', 'orca/jsx-dev-runtime', 'orca/frame'])
@@ -54,18 +56,22 @@ function nodeNamesIn(files) {
   const program = ts.createProgram(files, { allowJs: true, noResolve: true, noLib: true, types: [], jsx: ts.JsxEmit.Preserve, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext })
   const checker = program.getTypeChecker()
   const found = []
+  /** globalThis, or a variable that is only another name for it. */
+  const isGlobal = (node) => ts.isIdentifier(node) && (/^(?:globalThis|window|self)$/.test(node.text) ||
+    (checker.getSymbolAtLocation(node)?.declarations ?? []).some((d) => ts.isVariableDeclaration(d) && d.initializer && ts.isIdentifier(d.initializer) && /^(?:globalThis|window|self)$/.test(d.initializer.text)))
   for (const file of files) {
     const source = program.getSourceFile(file)
     const visit = (node) => {
       if (ts.isTypeNode(node)) return
       const parent = node.parent
       if (ts.isIdentifier(node) && NODE_ONLY.has(node.text)) {
-        const ofGlobal = ts.isPropertyAccessExpression(parent) && parent.name === node && ts.isIdentifier(parent.expression) && /^(?:globalThis|window|self)$/.test(parent.expression.text)
+        const ofGlobal = ts.isPropertyAccessExpression(parent) && parent.name === node && isGlobal(parent.expression)
         const isName = (ts.isPropertyAccessExpression(parent) && parent.name === node) || ((ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent) || ts.isPropertyDeclaration(parent) || ts.isJsxAttribute(parent) || ts.isImportSpecifier(parent) || ts.isBindingElement(parent)) && (parent.name === node || parent.propertyName === node))
         // `{ process }` reads the variable, and its own symbol is the property.
         const symbol = ts.isShorthandPropertyAssignment(parent) ? checker.getShorthandAssignmentValueSymbol(parent) : checker.getSymbolAtLocation(node)
         if (ofGlobal || (!isName && !symbol?.declarations?.length)) found.push({ file, at: node.getStart(source), name: node.text })
       }
+      if (ts.isElementAccessExpression(node) && isGlobal(node.expression) && ts.isStringLiteralLike(node.argumentExpression) && NODE_ONLY.has(node.argumentExpression.text)) found.push({ file, at: node.getStart(source), name: node.argumentExpression.text })
       ts.forEachChild(node, visit)
     }
     visit(source)

@@ -945,4 +945,6 @@ Windows。除了下面兩次真實執行與唯讀查詢，GitHub、GitHub CLI、
 | 1.4.1 | 通過 | 載入 | 載入 |
 
 - 瀏覽器測試由本機伺服器逐檔提供面板程式，Orca 的模組是替身；只證明所有檔案能載入，沒有畫出面板。
+- f18eafd 的 `verify`（每項 300 秒）未通過，有兩個原因。其一是真的問題：新檢查匯入 `typescript`，`orca plugin test` 的載入器拒絕匯入套件；已改用 `createRequire`，同一組測試在 `npm test` 與 `orca plugin test` 都會執行。其二是負載：電腦同時有其他工作（CPU 80% 以上），兩組測試到 300 秒時被中止，一項限時 15 秒的測試也因此失敗（單獨執行約 1.2 秒）。之後的 `verify` 與 `verify:repeat` 每項上限改為 900 秒，沒有略過任何檢查。
+- 高負載時另見一次既有的時間差：Codex 執行剛結束時，原因可能顯示為 `codex_cut_off` 而不是 `codex_ended_early`，狀態同樣是不明。單獨重跑 4 次都正常；1.4.1 沒有修改這部分。
 - **未量測**：安裝在 Orca 中的 1.4.1；macOS。
