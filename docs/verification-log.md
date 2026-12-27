@@ -936,7 +936,7 @@ Windows。除了下面兩次真實執行與唯讀查詢，GitHub、GitHub CLI、
 - **原因**：`src/panel.tsx` → `src/core/view.ts` → `src/core/project.ts`，最後一個檔案匯入 `node:crypto`。面板在瀏覽器框架中執行，沒有 Node。
 - **為什麼沒有測到**：所有測試與 `orca plugin check` 都在 Node 中執行面板，那裡可以匯入 `node:crypto`。兩次真實執行只用了 worker 程式。1.4.0 的紀錄寫明「從安裝好的面板操作」未量測，但仍然發佈了。
 - **修正**：摘要計算移到只有 worker 載入的 `src/core/project-digest.ts`。摘要值與 1.4.0 相同（測試比對固定值）。儲存格式沒有改變；面板在執行任何程式之前就停止，所以不會改動已儲存的資料（依程式推論，沒有檢查已安裝的資料）。
-- **新檢查** `scripts/check-frame.mjs`：從 `orca-plugin.json` 的每個 `entry` 追蹤執行時的匯入，遇到 Node 內建模組、Orca 不提供的套件或 `process`、`Buffer` 等名稱就失敗。
+- **新檢查** `scripts/check-frame.mjs`：從 `orca-plugin.json` 的每個 `entry` 追蹤所有執行時的匯入，遇到 Node 內建模組或 Orca 不提供的套件就失敗。`process`、`Buffer` 等只有 Node 才有的名稱，只檢查常見用法；間接用法（例如 `const { process: p } = globalThis`）不一定找得到。
 
 | 版本 | 新檢查 | 無頭 Chrome | 無頭 Edge |
 | --- | --- | --- | --- |
@@ -945,6 +945,6 @@ Windows。除了下面兩次真實執行與唯讀查詢，GitHub、GitHub CLI、
 | 1.4.1 | 通過 | 載入 | 載入 |
 
 - 瀏覽器測試由本機伺服器逐檔提供面板程式，Orca 的模組是替身；只證明所有檔案能載入，沒有畫出面板。
-- f18eafd 的 `verify`（每項 300 秒）未通過，有兩個原因。其一是真的問題：新檢查匯入 `typescript`，`orca plugin test` 的載入器拒絕匯入套件；已改用 `createRequire`，同一組測試在 `npm test` 與 `orca plugin test` 都會執行。其二是負載：電腦同時有其他工作（CPU 80% 以上），兩組測試到 300 秒時被中止，一項限時 15 秒的測試也因此失敗（單獨執行約 1.2 秒）。之後的 `verify` 與 `verify:repeat` 每項上限改為 900 秒，沒有略過任何檢查。
+- f18eafd 的 `verify`（每項 300 秒）未通過，有兩個原因。其一是真的問題：新檢查匯入 `typescript`，`orca plugin test` 的載入器拒絕匯入套件；已改用 `createRequire`，同一組測試在 `npm test` 與 `orca plugin test` 都會執行。其二是負載：電腦同時有其他工作（CPU 80% 以上），兩組測試到 300 秒時被中止，一項限時 15 秒的測試也因此失敗（單獨執行約 1.2 秒）。之後的 `verify` 與 `verify:repeat` 在命令列指定每項上限 900 秒（`npm run verify -- 900`、`npm run verify:repeat -- 3 900`）；程式的預設上限沒有改變，也沒有略過任何檢查。
 - 高負載時另見一次既有的時間差：Codex 執行剛結束時，原因可能顯示為 `codex_cut_off` 而不是 `codex_ended_early`，狀態同樣是不明。單獨重跑 4 次都正常；1.4.1 沒有修改這部分。
 - **未量測**：安裝在 Orca 中的 1.4.1；macOS。

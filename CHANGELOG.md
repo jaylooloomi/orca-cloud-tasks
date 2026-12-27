@@ -5,7 +5,7 @@
 - **Fix: the panel of 1.4.0 did not load.** Orca showed only "Failed to fetch dynamically imported module: src/panel.tsx". A file that the panel shares with the worker imported `node:crypto`. A panel runs in a browser frame, which has no Node. That code is now in a file that only the worker loads.
 - **Your data.** The panel stopped before any of its code ran, so it changed nothing. This version stores tasks, drafts, settings and the archive in the same way, and tasks that wait stay valid. There is nothing to repair: update. (This follows from the code and its tests; installed data was not inspected.)
 - **Why the tests missed it.** All tests, and `orca plugin check`, run the panel in Node, where that import works. The 1.4.0 notes said that the installed panel was not verified.
-- **New check.** `npm run check` and `npm run verify` now follow every import from each panel entry, and fail on anything that only Node has or that Orca does not give to a panel. It fails on 1.4.0 and passes on 1.3.6 and 1.4.1.
+- **New check.** `npm run check` and `npm run verify` now follow every import from each panel entry, and fail on a Node module or a package that Orca does not give to a panel. They also catch the usual uses of names that only Node has, such as `process` and `Buffer`, but not every indirect one. The check fails on 1.4.0 and passes on 1.3.6 and 1.4.1.
 - Tested by loading the panel's files in headless Chrome and Edge on Windows, with stand-ins for Orca's own modules: 1.4.0 fails with the same message, 1.3.6 and 1.4.1 load. Not tested: 1.4.1 installed in Orca. The same seven permissions and one MCP server.
 
 ## 1.4.0 (2026-12-27)

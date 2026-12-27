@@ -1,7 +1,8 @@
 // Fails when a panel could not load in Orca. A panel runs in a browser frame: it has no Node and no network, only its
 // own files and the modules that Orca gives it. `orca plugin check` and all tests run panels in Node, so they cannot
 // see an import of `node:crypto` (1.4.0 shipped one, and its panel did not load).
-// This starts at every `entry` in orca-plugin.json and follows all imports that exist at run time. Run as part of
+// This starts at every `entry` in orca-plugin.json and follows all imports that exist at run time. It also
+// finds the usual uses of names that only Node has (`process`, `Buffer`), but not every indirect one. Run as part of
 // `npm run check` and `npm run verify`; `node scripts/check-frame.mjs <folder>` checks another copy of the plugin.
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
