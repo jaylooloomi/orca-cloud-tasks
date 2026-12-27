@@ -37,7 +37,7 @@ You also stay in Orca. Without Cloud Tasks, every cloud agent has its own comman
 | **Keep working while it runs** | Hand off a question and go back to your code. The list shows what is running, what has replied and what needs you. |
 | **Your Agent can delegate for you** | Ask in ordinary chat. A supported local Agent or Bot sends the task and brings a Codex or verified Claude reply back to that chat. |
 | **Answers wait for you** | Since 1.1.0, each reply to a direct request is saved locally until the original chat confirms it. If you miss one, collect it later without sending the task again. |
-| **You decide what leaves your computer** | Only the text you send goes to the service. Your project is not attached. Ask for a draft when you want to check it first. |
+| **You decide what leaves your computer** | Only the text you send goes to the service. Your project is not attached, unless you pick a [GitHub project](#change-a-github-project-claude-only). Ask for a draft when you want to check it first. |
 
 **A good fit** for questions that make sense on their own: test ideas, a second opinion, a comparison or a plan. **Not a fit** for work on local files that are not pushed, because Cloud Tasks does not upload them. Antigravity answers stay in its own terminal.
 
@@ -78,6 +78,22 @@ Your checkout page has a **Pay** button. A customer double-clicks it on a slow c
 On Windows, version 1.1.0 refused every Antigravity MCP call with `unverified_install`, because Orca passes the bare name `orca` to the plugin. Version 1.1.1 reads the CLI path from the plugin’s own lease for that name and keeps all other checks. This is covered by stand-in tests only; a live Antigravity run is still pending.
 
 Claude and Antigravity need an active local workspace to host a terminal. The plugin starts Claude in its own empty folder outside Git. In one installed 1.1.1 run, Claude reported that nothing from this folder is copied into the cloud session. If an upload prompt ever appears, decline it. Check the folder and account before handling trust or sign-in prompts. Decline unexpected uploads. If delivery is unclear, check the existing task before sending anything else.
+
+### Change a GitHub project (Claude only)
+
+> **Not yet proven end to end.** This path is tested with stand-ins. No real pull request has been made with it yet.
+
+1. Select **Claude**, then **Change a GitHub project**. Search your repositories by name, or paste a GitHub link.
+2. Check the card: repository, **Private** or **Public**, base branch, and "Opens a pull request into main, does not merge".
+3. Say what to change and click **Send and open a PR** once. When Claude names a pull request of that repository, the row shows a **PR #…** button.
+
+- **Before the first use**, install the [Claude GitHub App](https://github.com/apps/claude/installations/new) for the repository, and connect GitHub to the same Claude account that the `claude` command uses. The plugin cannot check either one.
+- **If Claude asks to upload the repository**, it could not read it from GitHub. Answer **No**. The plugin never answers for you.
+- **Claude may ask once per repository whether you trust a folder.** The plugin makes it below `~/.orca-cloud-tasks/github`. It holds Git data only (one commit and its file list, no files) and is deleted after the start.
+- **Protect your base branch.** Claude is told to push only to a new `claude/…` branch and never to merge. That is an instruction, not a barrier: [Claude's own documentation](https://code.claude.com/docs/en/cloud-environments) says to use GitHub branch rules for that. The card warns you when the branch is not protected.
+- **The list** comes from your signed-in GitHub CLI, or from the GitHub remotes of your Orca workspaces. The panel forgets it when you close the picker. A sent task keeps its repository name on this computer with the task. Git is required.
+- **Not offered for Codex and Antigravity:** their command-line tools cannot be pointed at a GitHub repository by name.
+- Agents cannot pick a project. Their drafts stay text only.
 
 ## Install
 

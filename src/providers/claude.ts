@@ -2,6 +2,7 @@
 // What the session does after that is read with the CLI's own session reader (claude-check.ts).
 import { isSessionId } from '../core/claude-stream'
 import { decideClaude, readTranscript, type ClaudeReading } from '../core/claude-transcript'
+import { projectText } from '../core/project'
 import { LaunchError, type LookOptions, type Observation, type OpenResult, type Provider } from '../core/provider'
 import { delayAfter, isDue, MAX_CHECKS, since } from '../core/schedule'
 import { holdsSlot } from '../core/scheduler'
@@ -51,8 +52,8 @@ export class ClaudeProvider implements Provider {
   async launch(task: TaskRecord, prompt: string): Promise<Partial<TaskRecord>> {
     const script = this.options.runs.create(
       task.runDir!,
-      { cli: 'claude', args: [], prompt: 'argument', prefix: '--cloud=', cwd: task.workspace.path, textOnly: task.panel },
-      prompt
+      { cli: 'claude', args: [], prompt: 'argument', prefix: '--cloud=', cwd: task.workspace.path, ...(task.project ? { checkout: true } : { textOnly: task.panel }) },
+      sentText(task, prompt)
     )
     // Only now: a folder that this turn has already can be from a start that sent the text.
     if (!isFolder(task.workspace.path)) throw new LaunchError({ code: 'folder_missing', detail: task.workspace.path })
@@ -112,13 +113,15 @@ export class ClaudeProvider implements Provider {
     }
     const endedAt = run.exit?.at ?? run.goneAt
     if (endedAt === undefined) {
-      const asks = asksPerson(rows, task.prompt)
+      const asks = asksPerson(rows, sentText(task))
+      // Claude cannot read the project from GitHub then. Nobody answers this but the person, and the panel says what it means.
+      if (task.project && asks !== undefined && /\bupload\b/i.test(asks.split(task.project.repository.split('/')[1]!).join(''))) return { status: 'needs_input', code: 'claude_wants_upload' }
       if (asks !== undefined) return { status: 'needs_input', code: 'terminal_asks', detail: asks }
       return this.silence.after(task, now, awakeSince, 'cli_waits')
     }
     if (since(endedAt, now) < SCREEN_LAG_MS) return undefined
     const ended = atEnd(rows)
-    const nothing = claudeStartedNothing(ended, task.prompt)
+    const nothing = claudeStartedNothing(ended, sentText(task))
     if (nothing !== undefined) return { status: 'failed', code: 'claude_not_started', detail: nothing }
     return { status: 'unknown', code: 'cli_no_session', detail: lastWords(ended) }
   }
@@ -200,6 +203,11 @@ export class ClaudeProvider implements Provider {
     const shown = task.terminalId !== undefined && (await this.options.port.focus(task.terminalId))
     return { result: shown ? 'focused' : 'nothing' }
   }
+}
+
+/** What Claude gets: the person's text, and for a project the rules under it. */
+function sentText(task: TaskRecord, prompt = task.prompt): string {
+  return task.project ? projectText(task.project, prompt) : prompt
 }
 
 /** Nothing to look for any more, unless the person goes on in the browser: then they can ask for a check. */

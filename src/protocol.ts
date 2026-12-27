@@ -3,6 +3,7 @@
 import type { OpenResult } from './core/provider'
 import type { ErrorCode } from './core/service'
 import type { Reason } from './core/state'
+import type { ProjectOffer, ProjectPreview } from './core/project'
 import type { ProviderId } from './core/types'
 import type { TaskDetail, TaskRow } from './core/view'
 import type { AgentDraft } from './agent-draft'
@@ -41,7 +42,11 @@ declare module 'orca' {
     'tasks.agentDraft': { input: { id: string }; output: { draft: (Omit<AgentDraft, 'returnRoute'> & { shareWith?: string }) | null } }
     'tasks.discardDraft': { input: { id: string }; output: Answer }
     /** An explicit press in the inline composer. Neither path nor cloud environment comes from the caller. */
-    'tasks.dispatch': { input: { provider: string; prompt: string; key: string; shareWith?: string }; output: Answer<{ id: string }> }
+    'tasks.dispatch': { input: { provider: string; prompt: string; key: string; shareWith?: string; project?: { repository: string; digest: string } }; output: Answer<{ id: string }> }
+    /** The person's GitHub repositories, read when they open the picker. Not kept by the worker. */
+    'projects.list': { output: Answer<{ source: 'gh' | 'workspaces'; projects: ProjectOffer[]; more: boolean }> }
+    /** What GitHub says about one repository. Stores, sends and starts nothing. */
+    'projects.preview': { input: { provider: string; repository: string }; output: Answer<{ preview: ProjectPreview }> }
     'tasks.receipt': { input: { key: string }; output: { id: string | null } }
     'tasks.create': { input: { provider: string; prompt: string; workspaceId: string; key: string }; output: Answer<{ id: string }> }
     /** `environment` is the Codex environment that the person saw. */

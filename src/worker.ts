@@ -9,6 +9,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { isSafeCloudId } from './core/codex-jsonl'
+import { parseSent, repositoryOf, withDigest, type ProjectPreview } from './core/project'
 import { clampMaxLive, liveCount } from './core/scheduler'
 import { INVALID_ENVIRONMENT, NOT_SENT, ServiceError, TaskService, type ErrorCode, type Options } from './core/service'
 import { Settings, SettingsError, type Values } from './core/settings'
@@ -21,7 +22,9 @@ import { AntigravityProvider } from './providers/antigravity'
 import { ClaudeProvider } from './providers/claude'
 import { ClaudeChecks } from './providers/claude-check'
 import { cliSource } from './providers/clis'
+import { Checkouts } from './providers/checkout'
 import { CodexProvider } from './providers/codex'
+import { GitHub, GitHubError } from './providers/github'
 import { RunFolders } from './providers/runs'
 import { interruptByEscape } from './providers/stop'
 import { hasNode, type TerminalPort } from './providers/terminal'
@@ -170,6 +173,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     orca.panels.post('tasks.changed', { live: liveCount(service.list()) + activeAgentCount() })
     showCount()
   }
+  const programs = () => ({ neutral: runs.ensureNeutral(), env: process.env })
+  const github = new GitHub(programs)
+  const checkouts = new Checkouts(runs.base, programs)
+  /** What GitHub says now about a repository that the person picked, or why it cannot be used. */
+  const projectNow = async (repository: string): Promise<ProjectPreview> => {
+    try {
+      return withDigest(await github.facts(repository))
+    } catch (err) {
+      throw err instanceof GitHubError ? new ServiceError(err.code) : err
+    }
+  }
   const service = new TaskService({
     store,
     beforePanelLaunch: async (task) => {
@@ -183,8 +197,17 @@ export default function activate(orca: OrcaWorkerApi): void {
         feed.setPanelLive(live)
         if (feed.agentLive() + live > optionsOf(values).maxLive) throw new ServiceError('busy')
       }
-      if (stopped || !optionsOf(values).enabled[task.provider] || task.environment ||
-          task.workspace.path !== runs.panelDirectory()) throw new ServiceError('task_changed')
+      if (stopped || !optionsOf(values).enabled[task.provider] || task.environment) throw new ServiceError('task_changed')
+      if (task.project) {
+        const { repository, branch, digest } = task.project
+        if (task.provider !== 'claude' || task.workspace.path !== checkouts.pathOf(repository)) throw new ServiceError('task_changed')
+        // Read again: it can have waited in the queue. Another repository or branch than the person saw is not used.
+        const now = await projectNow(repository).catch(() => { throw new ServiceError('project_unreadable') })
+        if (now.digest !== digest) throw new ServiceError('project_changed')
+        await checkouts.prepare(repository, branch, await github.signedIn()).catch(() => { throw new ServiceError('project_unreadable') })
+        return
+      }
+      if (task.workspace.path !== runs.panelDirectory()) throw new ServiceError('task_changed')
     },
     providers: {
       codex: new CodexProvider({ runs }),
@@ -276,8 +299,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     toldUnread = false
     changed()
   }
+  /** The Git folders of project tasks go as soon as no start can need them. */
+  const sweep = (): void => checkouts.sweep(new Set(service.list()
+    .filter((t) => t.project && !t.cloudId && (t.status === 'pending' || isLive(t.status))).map((t) => t.workspace.path)))
   // Not awaited by the panel: a look can take minutes, when several Claude checks are due.
-  const look = (): void => background('look', ready().then(tellWhenRead).then(() => service.tick()))
+  const look = (): void => background('look', ready().then(tellWhenRead).then(() => service.tick()).then(sweep))
   const clean = (): void => background('clean-up', ready().then(cleanUp))
   look()
   clean()
@@ -382,6 +408,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     changed()
     return {}
   }))
+  // Both only read. Asked for by the open picker, never by an agent: agents do not reach panel requests.
+  const mayPick = async (provider: unknown): Promise<void> => {
+    if (provider !== 'claude') throw new ServiceError('project_not_supported')
+    if (!optionsOf(await personal(true)).enabled.claude) throw new ServiceError('service_disabled')
+  }
+  orca.panels.handle('projects.list', () => answer('project list', async () => {
+    await mayPick('claude')
+    return plain(await github.list(async () => (await localWorkspaces(orca)).rows.map((w) => w.path)))
+  }))
+  orca.panels.handle('projects.preview', (input) => answer('project preview', async () => {
+    await mayPick(input?.provider)
+    const repository = repositoryOf(typeof input?.repository === 'string' ? input.repository : undefined)
+    if (!repository) throw new ServiceError('project_not_found')
+    return { preview: plain(await projectNow(repository)) }
+  }))
   orca.panels.handle('tasks.receipt', async input => {
     await listed()
     const id = typeof input?.key === 'string' && /^[a-zA-Z0-9_-]{16,64}$/.test(input.key)
@@ -392,16 +433,25 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('tasks.dispatch', (input) =>
     answer('dispatch', async () => {
       if (!input || typeof input.key !== 'string' || !/^[a-zA-Z0-9_-]{16,64}$/.test(input.key) ||
-          Object.keys(input).some(k => !['provider', 'prompt', 'key', 'shareWith'].includes(k))) throw new ServiceError('task_changed')
+          Object.keys(input).some(k => !['provider', 'prompt', 'key', 'shareWith', 'project'].includes(k))) throw new ServiceError('task_changed')
+      const sent = input.project === undefined ? undefined : parseSent(input.project)
+      // Only the person picks a project. An agent's draft never carries one, whatever the request says.
+      if (input.project !== undefined && (!sent || input.key.startsWith('agent-') || input.shareWith !== undefined)) throw new ServiceError('task_changed')
       const key = 'panel:' + input.key
       const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : ''
       const existing = service.list().find(t => t.panel && t.idempotencyKey === key)
-      if (existing && (existing.provider !== input.provider || existing.prompt !== prompt)) throw new ServiceError('task_changed')
+      if (existing && (existing.provider !== input.provider || existing.prompt !== prompt || existing.project?.digest !== sent?.digest)) throw new ServiceError('task_changed')
       if (existing && (existing.status !== 'pending' || existing.queued)) return { id: existing.id }
       const provider = input.provider as ProviderId
       if (!Object.hasOwn(optionsOf({}).enabled, provider)) throw new ServiceError('unknown_service')
       const values = await personal(true)
       if (!optionsOf(values).enabled[provider]) throw new ServiceError('service_disabled')
+      let project: ProjectPreview | undefined
+      if (sent) {
+        if (provider !== 'claude') throw new ServiceError('project_not_supported')
+        project = await projectNow(sent.repository)
+        if (project.digest !== sent.digest) throw new ServiceError('project_changed')
+      }
       // Only the host of an interactive terminal needs to be a workspace. Its project is never the CLI's cwd.
       let id = 'cloud-tasks-text'
       if (provider !== 'codex') {
@@ -422,7 +472,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         dispatchingDraft = true
       }
       try {
-        const task = await service.create({ panel: true, provider, prompt, returnRoute, idempotencyKey: key, workspace: { id, name: 'Cloud Tasks', path } })
+        const task = await service.create({ panel: true, provider, prompt, returnRoute, idempotencyKey: key, workspace: { id, name: 'Cloud Tasks', path: project ? checkouts.pathOf(project.repository) : path }, ...(project ? { project } : {}) })
         await service.confirm(task.id, { sidebarRetry: true })
         if (draftId) {
           // An accepted task is authoritative even if local cleanup needs a later retry.

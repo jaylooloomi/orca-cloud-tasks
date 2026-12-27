@@ -24,6 +24,8 @@ const KIND: Record<ReasonCode, UnknownKind> = {
   folder_missing: 'other',
   unsafe_path: 'other',
   launch_failed: 'other',
+  project_changed: 'other',
+  project_unreadable: 'other',
   launcher_silent: 'other',
   follow_up_not_sent: 'followup_unsent',
   // Not known whether it was sent: the service page must be checked before anything is sent again.
@@ -34,6 +36,7 @@ const KIND: Record<ReasonCode, UnknownKind> = {
   files_unusable: 'unreadable',
   files_deleted: 'unreadable',
   terminal_asks: 'other',
+  claude_wants_upload: 'other',
   // Quiet for 90 seconds: the same words as a silent Antigravity, which is what this is.
   cli_waits: 'silent',
   // The tool ended without showing a session: whether the request went through is not known.
@@ -78,7 +81,7 @@ const KIND: Record<ReasonCode, UnknownKind> = {
 // whose message says "Nothing was sent" is here. Unclear outcomes (launch_unclear, restart_unconfirmed, cli_no_session,
 // codex_outcome_unknown, ...) are not: the service page must be checked before anything is sent again.
 export const REFUSED_BEFORE_SENDING: readonly ReasonCode[] = ['node_missing', 'cli_missing', 'cli_shim', 'cli_start_failed',
-  'folder_missing', 'unsafe_path', 'launch_failed', 'launcher_silent', 'codex_refused', 'follow_up_not_sent', 'restart_unsent']
+  'folder_missing', 'unsafe_path', 'launch_failed', 'project_changed', 'project_unreadable', 'launcher_silent', 'codex_refused', 'follow_up_not_sent', 'restart_unsent']
 
 export function unknownKind(code: ReasonCode | undefined): UnknownKind | undefined {
   return code === undefined ? undefined : KIND[code]

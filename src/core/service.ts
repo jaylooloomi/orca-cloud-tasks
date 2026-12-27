@@ -8,6 +8,7 @@ import { since } from './schedule'
 import { liveCount, nextQueued } from './scheduler'
 import { canTransition, isLive, mayRun, presentable, transition, withReason, type Reason } from './state'
 import { StorageError, type TaskStore } from './store'
+import type { ProjectPreview } from './project'
 import { PROVIDERS, type ProviderId, type ReasonCode, type TaskRecord, type TaskStatus, type TaskWorkspace } from './types'
 
 export type ServiceErrorCode =
@@ -26,6 +27,13 @@ export type ServiceErrorCode =
   | 'busy'
   | 'too_many'
   | 'launch_unsaved'
+  | 'git_missing'
+  | 'project_not_supported'
+  | 'project_not_found'
+  | 'project_read_only'
+  | 'project_archived'
+  | 'project_unreadable'
+  | 'project_changed'
 
 /** Everything the panel can be told: the rules above, or that Orca or the worker itself had a problem. */
 export type ErrorCode = ServiceErrorCode | 'storage_failed' | 'settings_unread' | 'internal'
@@ -44,6 +52,8 @@ export interface CreateInput {
   shortTitle?: string
   idempotencyKey: string
   workspace: TaskWorkspace | undefined
+  /** Only from the sidebar, for the project that the person saw and sent. Never from an agent. */
+  project?: ProjectPreview
 }
 
 /** The person's settings, read again each time they matter. */
@@ -105,6 +115,8 @@ export const NOT_SENT: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'folder_missing',
   'unsafe_path',
   'launch_failed',
+  'project_changed',
+  'project_unreadable',
   'launcher_silent',
   'codex_refused',
   'claude_not_started'
@@ -164,7 +176,8 @@ export class TaskService {
         if (this.deps.store.retiredPanelKey(idempotencyKey)) throw new ServiceError('task_changed')
         const prior = this.list().find(t => t.panel && t.idempotencyKey === idempotencyKey)
         if (prior) {
-          if (prior.provider !== input.provider || prior.prompt !== prompt || prior.returnRoute !== input.returnRoute)
+          if (prior.provider !== input.provider || prior.prompt !== prompt || prior.returnRoute !== input.returnRoute ||
+              prior.project?.digest !== input.project?.digest)
             throw new ServiceError('task_changed')
           return prior
         }
@@ -187,6 +200,7 @@ export class TaskService {
         queued: false,
         idempotencyKey,
         workspace,
+        ...(input.project ? { project: input.project } : {}),
         turns: 0,
         evidence: [{ at, status: 'pending', code: 'created' }]
       }
@@ -549,8 +563,9 @@ export class TaskService {
         try {
           if (!this.deps.beforePanelLaunch) throw Error('No panel host')
           await this.deps.beforePanelLaunch(task)
-        } catch {
-          throw new LaunchError({ code: 'launch_failed' }, true)
+        } catch (err) {
+          const code = err instanceof ServiceError && (err.code === 'project_changed' || err.code === 'project_unreadable') ? err.code : 'launch_failed'
+          throw new LaunchError({ code }, true)
         }
       }
       started = await provider.launch(task, prompt)
