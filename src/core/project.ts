@@ -55,7 +55,9 @@ export function isBranch(name: string): boolean {
   return new TextEncoder().encode(name).length <= 200 && /^[\p{L}\p{M}\p{N}._/+#%@-]+$/u.test(name) &&
     !/^[-/]|\.\.|\/\/|\/$|\.lock(?:\/|$)|\.$|(?:^|\/)\./.test(name) &&
     // First in a word, these mean something: a comment (#), a forced update (+), a file (@), an alias (%). Two % are a variable of cmd.
-    !/^[+#%@]|%.*%/.test(name) && !UNCLEAR.test(name) && name.normalize('NFC') === name
+    !/^[+#%@]|%.*%/.test(name) && !UNCLEAR.test(name) && !TWINS.test(name) &&
+    // Other forms of a letter, such as full-width ones, and what Git takes for no branch.
+    name.normalize('NFKC') === name && name !== 'HEAD'
 }
 
 /**
@@ -63,6 +65,9 @@ export function isBranch(name: string): boolean {
  * right to left and turn the text around them, marks without a letter, and letters that look like quotes, | or !.
  */
 const UNCLEAR = /\p{Default_Ignorable_Code_Point}|[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]|(?<![\p{L}\p{M}\p{N}])\p{M}|[\u01C0-\u01C3\u02B0-\u02FF]/u
+
+/** A word that mixes Latin with a script that has the same shapes. A whole word of such a script can still look like a Latin one. */
+const TWINS = /\p{Script=Latin}[\p{L}\p{M}\p{N}]*[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}\p{Script=Coptic}\p{Script=Lisu}]|[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}\p{Script=Coptic}\p{Script=Lisu}][\p{L}\p{M}\p{N}]*\p{Script=Latin}/u
 
 /** The project of a stored task, when it is still one that this plugin would have stored. */
 export function storedProject(value: unknown): ProjectPreview | undefined {

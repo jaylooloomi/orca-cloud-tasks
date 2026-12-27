@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.4.2-informational" alt="version 1.4.2"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.4.3-informational" alt="version 1.4.3"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
   <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
@@ -97,7 +97,7 @@ Claude 和 Antigravity 需要一個開著的本機工作區來放置終端機。
 - **每個專案可能會問一次是否信任資料夾。** 外掛把它建立在 `~/.orca-cloud-tasks/github` 底下，只有 Git 資料（一個 commit 和檔案清單，沒有任何檔案內容）。外掛執行期間，等到沒有啟動需要它、而且至少過了十分鐘，才會刪除。若先關閉 Orca，會在下次啟動後刪除。
 - **請保護基底分支。** 外掛會要求 Claude 只推送到新的 `claude/…` 分支，也不要合併。這是指示，不是防護：[Claude 官方文件](https://code.claude.com/docs/en/cloud-environments)建議用 GitHub 的分支規則來限制。分支沒有保護時，卡片會提醒。
 - **專案清單**來自你已登入的 GitHub CLI，否則來自 Orca 工作區的 GitHub remote。清單包含讀到的所有專案，最多是最近更新的 300 個；可能還有其他專案時會說明。選擇專案只會打開卡片，不會送出任何內容。關閉選單後面板就會忘記；已送出的任務會在本機保留專案名稱。需要安裝 Git。
-- **基底分支的名稱**可以有各種由左到右書寫的語言的文字與數字，以及 `.` `_` `/` `-` `+` `#` `%` `@`。預設分支的名稱若有空格、引號或 `$`、`&` 等其他符號，以 `+` `#` `%` `@` 開頭，有兩個 `%`，含有看不見或由右到左書寫的字元，或超過 200 位元組，送出前就會拒絕。新增的四個符號與其他語言的文字只用 Git 和 Claude 的替身測過，沒有用真正的雲端工作階段測過。
+- **基底分支的名稱**可以有各種由左到右書寫的語言的文字與數字，以及 `.` `_` `/` `-` `+` `#` `%` `@`。預設分支的名稱若有空格、引號或 `$`、`&` 等其他符號，以 `+` `#` `%` `@` 開頭，有兩個 `%`，含有看不見、由右到左書寫或全形的字元，同一個字裡混用拉丁字母與西里爾、希臘等相似字母，名稱是 `HEAD`，或超過 200 位元組，送出前就會拒絕。整個字都用另一種文字時，仍可能看起來像拉丁字母。新增的四個符號與其他語言的文字只用 Git 和 Claude 的替身測過，沒有用真正的雲端工作階段測過。
 - **Codex 和 Antigravity 不提供**：它們的命令列工具無法用名稱指定 GitHub 專案。
 - Agent 不能選專案，它們的草稿仍只有文字。
 

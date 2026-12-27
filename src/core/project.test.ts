@@ -27,7 +27,7 @@ describe('a GitHub project', () => {
   })
 
   it('accepts the signs and letters that are only a name everywhere, and refuses the ones that are not', () => {
-    for (const name of ['feat/#123', 'a+b', 'c++', '100%', 'user@host', 'renovate/@types/node', 'über', '功能/登入', 'ветка', 'ブランチー', '브랜치', 'शाखा', 'x²'])
+    for (const name of ['feat/#123', 'a+b', 'c++', '100%', 'user@host', 'renovate/@types/node', 'über', '功能/登入', 'ветка', 'ブランチー', '브랜치', 'शाखा', 'fix-ветка', 'ветка/fix', 'ελληνικά', '修正bug', '修正バグfix', '기능fix', 'Đăng-nhập', 'café', 'straße', 'head', 'HEAD/x', 'x/HEAD'])
       assert.ok(isBranch(name), name)
     const refused: Record<string, string[]> = {
       'means something at the start': ['#x', '+main', '@', '@x', '@file', '%x'],
@@ -39,6 +39,9 @@ describe('a GitHub project', () => {
       'looks like another sign': ['main\u02BCx', 'main\u02BAx', 'main\u01C0x', 'main\u01C3', 'ａ；b', 'a／b', 'a＄b'],
       'not one spelling': ['u\u0308ber', 'x/\u0301a', '\uD800', 'x\uDC00'],
       'a picture': ['fix-🐛'],
+      'no branch for Git': ['HEAD'],
+      'another form of a letter': ['ｍａｉｎ', 'maiｎ', 'main１', '𝐦𝐚𝐢𝐧', 'x²', 'ﬁx', 'ﾌﾞﾗﾝﾁ'],
+      'two scripts with the same shapes in a word': ['m\u0430in', '\u0430main', 'feat/m\u0430in', 'm1\u0430', 'c\u03BFre', 'm\u0561in', 'M\u13AAIN'],
       'too long': ['x'.repeat(201), '功'.repeat(67)]
     }
     for (const [why, names] of Object.entries(refused)) for (const name of names) assert.ok(!isBranch(name), `${why}: ${JSON.stringify(name)}`)

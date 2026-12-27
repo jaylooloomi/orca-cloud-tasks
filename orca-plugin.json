@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "cloud-tasks",
   "name": "Cloud Tasks",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "Unofficial. Send tasks to the Codex, Claude and Antigravity cloud agents from Orca and follow them in one panel.",
   "license": "MIT",
   "author": {
@@ -37,7 +37,7 @@
     { "kind": "notifications:show" }
   ],
   "contributes": {
-    "mcpServers": [{"name":"cloud-tasks","command":"node","args":["--input-type=module","--eval","import{homedir}from'node:os';import{join,dirname,isAbsolute,basename}from'node:path';import{readFileSync,lstatSync}from'node:fs';import{createHash}from'node:crypto';import{pathToFileURL}from'node:url';const read=(p,n)=>{const s=lstatSync(p);if(!s.isFile()||s.nlink!==1||s.size>n)throw Error();return readFileSync(p)};try{const h=JSON.parse(read(join(homedir(),'.orca-cloud-tasks','agent-v1','host.json'),16384));const root=dirname(dirname(h.entry));if(!isAbsolute(root)||basename(dirname(root))!=='jaylooloomi.cloud-tasks'||!/^[a-f0-9]{64}$/.test(basename(root))||h.entry!==join(root,'scripts','agent.mjs'))throw Error();const p=join(root,'scripts','mcp-server.mjs');if(createHash('sha256').update(read(p,65536)).digest('hex')!=='26d85c292a86c971aaa3a3bce9927fa631552895bfa447fe6d1c0ef2a439ea04')throw Error();await(await import(pathToFileURL(p).href)).serve(root)}catch{console.error('Cloud Tasks unavailable. Check the installed plugin and restart this session.');process.exitCode=1}"]}],
+    "mcpServers": [{"name":"cloud-tasks","command":"node","args":["--input-type=module","--eval","import{homedir}from'node:os';import{join,dirname,isAbsolute,basename}from'node:path';import{readFileSync,lstatSync}from'node:fs';import{createHash}from'node:crypto';import{pathToFileURL}from'node:url';const read=(p,n)=>{const s=lstatSync(p);if(!s.isFile()||s.nlink!==1||s.size>n)throw Error();return readFileSync(p)};try{const h=JSON.parse(read(join(homedir(),'.orca-cloud-tasks','agent-v1','host.json'),16384));const root=dirname(dirname(h.entry));if(!isAbsolute(root)||basename(dirname(root))!=='jaylooloomi.cloud-tasks'||!/^[a-f0-9]{64}$/.test(basename(root))||h.entry!==join(root,'scripts','agent.mjs'))throw Error();const p=join(root,'scripts','mcp-server.mjs');if(createHash('sha256').update(read(p,65536)).digest('hex')!=='5b7f24784111a197c6bb681f3319fa10c34e6197636fa65420f1751cf8aa7634')throw Error();await(await import(pathToFileURL(p).href)).serve(root)}catch{console.error('Cloud Tasks unavailable. Check the installed plugin and restart this session.');process.exitCode=1}"]}],
     "panels": [
       {
         "id": "cloud-tasks",

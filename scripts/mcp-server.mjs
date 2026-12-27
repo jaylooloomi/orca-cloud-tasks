@@ -242,7 +242,7 @@ export function handler(call) {
     if (method === 'initialize' && !initialized && typeof params.protocolVersion === 'string') {
       initialized = true
       return ok({ protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0],
-        capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'cloud-tasks', version: '1.4.2' },
+        capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'cloud-tasks', version: '1.4.3' },
         instructions: INSTRUCTIONS })
     }
     if (!ready) return error(-32002, 'Not initialized')

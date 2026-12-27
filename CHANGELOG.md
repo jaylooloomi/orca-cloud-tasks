@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.4.3 (2026-12-28)
 
-- **More base branch names work for a GitHub project.** Names with `+` `#` `%` `@` or with letters of other languages, such as `feat/#123` or `功能/登入`, were refused only by the plugin's own rule. They are passed on now. What could be read as a command, an option, a file or a variable, or could look like another name, is still refused; the README has the rule. Tested with Git and a stand-in for Claude, not with a real cloud session.
+- **More base branch names work for a GitHub project.** Names with `+` `#` `%` `@` or with letters of other languages, such as `feat/#123` or `功能/登入`, were refused only by the plugin's own rule. They are passed on now. What could be read as a command, an option, a file or a variable, or could look like another name, is still refused, for example full-width letters or a word that mixes Latin and Cyrillic; the README has the rule. Tested with Git and a stand-in for Claude, not with a real cloud session.
 - **Fix: the right reason for a refused base branch.** When the default branch got such a name while a task waited, the task said that the project had changed, or only that it could not be started. Now the card, a send that is refused and the task all give the reason itself, and that nothing was sent.
 - **Fix: a Claude task without a known outcome can still be checked after the days that files are kept.** Its local files were deleted then, and a check needs them to know which Claude command to use. They stay now until the outcome is known or you remove the task. Files that an earlier version deleted do not come back.
 - **Fix: the count in the status bar is sent again when Orca did not take it.** Before, the old count could stay until the next change.
