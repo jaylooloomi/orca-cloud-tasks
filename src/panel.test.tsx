@@ -305,6 +305,43 @@ test('marks stored by 1.3.5 load as the archive; switching tabs resets the filte
   assert.equal(v.findAll(row).length, 3)
 })
 
+test('a batch that waits for its confirmation is cancelled by a filter change and by a tab change', async () => {
+  const gone = filed({ id: 'z', provider: 'claude', shortTitle: 'Zz' })
+  const one = task({ id: 'a', provider: 'codex', status: 'done', shortTitle: 'Aa' })
+  const host = mockHost({ requests: { 'tasks.list': () => state([one, gone.item]) } })
+  panel = await mount(panelModule, { host, locale: 'en', persisted: { plugin: { 'history-archive-v1': [gone.mark] } } })
+  const v = panel
+  const service = { type: 'Select', label: 'Service' }
+  await v.press(button('Organize'))
+  // Each change leaves the set of the batch as it was, or brings it back: only the change itself cancels.
+  const changes = [
+    async () => { await v.select(service, 'codex') },
+    async () => { await v.select(tabs, 'archived'); await v.select(tabs, 'tasks') }
+  ]
+  for (const change of changes) {
+    await v.press(button('Archive finished · 1'))
+    assert.ok(v.find(button('Confirm archive · 1')))
+    await change()
+    assert.ok(!v.find(button('Confirm archive · 1')) && v.find(button('Archive finished · 1')))
+  }
+})
+
+for (const [name, stored] of [
+  ['not a list', { a: 1 }],
+  ['a text', 'history'],
+  ['a list with other things in it', [1, null, {}, ['x'], 'not a mark']]
+] as const) test('stored marks that are ' + name + ' load safely', async () => {
+  const items = [task({ id: 'a', provider: 'codex', status: 'done', shortTitle: 'Aa' })]
+  const host = mockHost({ requests: { 'tasks.list': () => state(items) } })
+  panel = await mount(panelModule, { host, locale: 'en', persisted: { plugin: { 'history-archive-v1': stored as never } } })
+  const v = panel
+  assert.ok(JSON.stringify(v.tree()).includes('Tasks · 1') && JSON.stringify(v.tree()).includes('Archived · 0'))
+  await v.press(button('Organize'))
+  await v.press(button('Archive finished · 1'))
+  await v.press(button('Confirm archive · 1'))
+  assert.ok(JSON.stringify(v.tree()).includes('Archived · 1'))
+})
+
 const answered = () => record({ panel: true, id: 'codex-turn', turns: 1, replyTurn: 1, lastReply: 'this answer',
   prompt: 'private original', provider: 'codex', cloudId: 'demo', status: 'done' })
 

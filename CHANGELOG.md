@@ -4,7 +4,7 @@
 
 - **Simpler task list controls.** **Tasks** and **Archived** are now two tabs, each with its total, in place of the **Archived** and **Back to tasks** buttons. Under them, a status choice and a service choice are always there, in place of the **Filter** button and its rows of buttons.
 - A choice says how many tasks it would show with the other one, and cannot be made when that is none. **Clear** and the "3 of 19" count appear only while a filter is on. Switching tabs resets the filters.
-- **Organize** is unchanged; while a filter is on, it says that a batch takes only the matching tasks.
+- **Organize** no longer has an **Archived** button: use the tab. Archiving, restoring, the batches and their confirmation work as before; while a filter is on, it says that a batch takes only the matching tasks.
 - The stored archive of 1.3.5 loads as it is. No new permission.
 
 ## 1.3.5 (2026-12-27)

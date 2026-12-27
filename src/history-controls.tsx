@@ -94,8 +94,9 @@ export function taskHistory<T extends { task: TaskRow }>(ordered: T[], lang: Lan
     ({ value, label: count(label, n), disabled: !n && !chosen })
   const bar = (
     <Stack gap="xs">
-      <Box direction="row" align="center" gap="xs">
-        <Box grow minWidth={0}>
+      {/* Organize goes to the next line rather than out of a narrow panel. */}
+      <Box direction="row" align="center" gap="xs" wrap>
+        <Box grow>
           <Tabs label={t('listTabs')} value={inArchive ? 'archived' : 'tasks'} onChange={showTab}>
             <Tab value="tasks" label={count(t('historyTasks'), ordered.length - view.archivedCount)} />
             <Tab value="archived" label={count(t('archivedList'), view.archivedCount)} disabled={!view.archivedCount} />
