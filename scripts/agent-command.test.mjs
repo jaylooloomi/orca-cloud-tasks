@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const { execute, pump, writeReason } = await import('./agent-command.mjs')
 const { AgentFeed } = await import('../src/agent-feed.ts')
 const { FakeProvider } = await import('../src/core/fakes.ts')
+const { onceUnused } = await import('../src/providers/fixtures/kit.ts')
 
 test('local caller, one launch, current answer only, scoped retrieval and disabled host', async t => {
   // On macOS the system temp path may begin with /var, a symlink to /private/var.
@@ -101,7 +102,8 @@ import { readdirSync } from 'node:fs'
 
 function sandbox(t) {
   const home = mkdtempSync(join(realpathSync(tmpdir()), 'ct-private-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  // Windows keeps the folder of a process for a moment after its end.
+  t.after(() => onceUnused(() => rmSync(home, { recursive: true, force: true })))
   const root = join(home, '.orca-cloud-tasks', 'agent-v1')
   mkdirSync(root, { recursive: true })
   writeFileSync(join(root, 'panel-slots.json'), '0')
