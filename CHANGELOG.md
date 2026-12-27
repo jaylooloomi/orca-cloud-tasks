@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Fix: a Codex run that had just ended could get the wrong reason.** The plugin read the run's log first and then looked whether its process was still there. A run that ended between the two, which happens on a busy computer, looked as if nothing had recorded its end. A start that Codex refused, for example because you are signed out, could then show as unknown instead of failed, and an early end as cut off. The plugin now reads the log once more when the process is gone.
+- A finished answer was not affected. A run that really was cut off still says so. A task that already shows the wrong reason keeps it.
+
 ## 1.4.1 (2026-12-27)
 
 - **Fix: the panel of 1.4.0 did not load.** Orca showed only "Failed to fetch dynamically imported module: src/panel.tsx". A file that the panel shares with the worker imported `node:crypto`. A panel runs in a browser frame, which has no Node. That code is now in a file that only the worker loads.

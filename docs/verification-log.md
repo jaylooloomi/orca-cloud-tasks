@@ -948,3 +948,12 @@ Windows。除了下面兩次真實執行與唯讀查詢，GitHub、GitHub CLI、
 - f18eafd 的 `verify`（每項 300 秒）未通過，有兩個原因。其一是真的問題：新檢查匯入 `typescript`，`orca plugin test` 的載入器拒絕匯入套件；已改用 `createRequire`，同一組測試在 `npm test` 與 `orca plugin test` 都會執行。其二是負載：電腦同時有其他工作（CPU 80% 以上），兩組測試到 300 秒時被中止，一項限時 15 秒的測試也因此失敗（單獨執行約 1.2 秒）。之後的 `verify` 與 `verify:repeat` 在命令列指定每項上限 900 秒（`npm run verify -- 900`、`npm run verify:repeat -- 3 900`）；程式的預設上限沒有改變，也沒有略過任何檢查。
 - 高負載時另見一次既有的時間差：Codex 執行剛結束時，原因可能顯示為 `codex_cut_off` 而不是 `codex_ended_early`，狀態同樣是不明。單獨重跑 4 次都正常；1.4.1 沒有修改這部分。
 - **未量測**：安裝在 Orca 中的 1.4.1；macOS。
+
+## 未發佈：執行剛結束時的時間差（2026-12-27）
+
+- **發現**：af51999 的 `verify:repeat`（每項 900 秒）3 次中有 1 次未通過，另外兩次與單獨一次 `verify` 都通過。失敗的是 `is unknown after "no-thread"`，得到 `codex_cut_off` 而不是 `codex_ended_early`。較早一次完整的 `orca plugin test` 也出現過同樣的結果，所以不是偶發的雜訊。
+- **原因**：`readRun` 先讀執行紀錄，再查程序是否還在。Codex 若在兩者之間結束，紀錄中的結束就會漏看。
+- **影響**：被拒絕的啟動（例如未登入）可能顯示為狀態不明，而不是失敗；提早結束可能顯示為被中斷。已完成的回覆不受影響。
+- **修正**：程序不在時，再讀一次紀錄。
+- **測試**：讓 Codex 剛好在兩個步驟之間結束，結果固定，不靠時間。修正前，提早結束與未登入兩項失敗；修正後都通過。已完成的回覆，以及真的沒有紀錄的中斷，修正前後都正確。
+- 已執行（4a63441）：`npm run check`、兩種型別檢查、相關測試檔 281 項通過。**尚未執行**：完整的 `npm test`、`orca plugin test`、`verify`、`verify:repeat`。
