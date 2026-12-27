@@ -177,6 +177,39 @@ describe('codex', () => {
     })
   }
 
+  // On a busy computer, Codex can end after its log was read and before its process is looked for.
+  const started = { type: 'thread.started', thread_id: 'thread-1' }
+  const answer = [started, { type: 'item.completed', item: { type: 'agent_message', text: 'the answer', phase: 'final_answer' } }, { type: 'turn.completed', usage: {} }]
+  for (const [what, end, status, code] of [
+    ['an early end', { exit: 1, err: 'stream disconnected before completion' }, 'unknown', 'codex_ended_early'],
+    ['a refused start', { exit: 1, err: 'Not logged in. Run `codex login` or set CODEX_API_KEY.' }, 'failed', 'codex_refused'],
+    ['a finished answer', { exit: 0, out: answer }, 'done', 'codex_done'],
+    ['an end from outside, which nothing recorded', {}, 'unknown', 'codex_cut_off']
+  ] as [string, { exit?: number; err?: string; out?: object[] }, TaskStatus, string][]) {
+    it(`sees ${what} between the look into the log and the one for the process`, async (t) => {
+      const runs = new RunFolders(tempDir('home-'), TEST_CLIS)
+      const dir = runs.pathOf('gap', 1)
+      mkdirSync(dir, { recursive: true })
+      const log = (e: object) => appendFileSync(join(dir, 'events.jsonl'), JSON.stringify({ t: Date.now(), ...e }) + '\n')
+      const pid = 987_654_321
+      log({ type: 'launcher', command: 'codex', args: [], pid })
+      let looks = 0
+      const real = process.kill.bind(process)
+      t.mock.method(process, 'kill', (id: number, signal?: string | number) => {
+        if (id !== pid) return real(id, signal)
+        if (looks++ === 0) {
+          if (end.out) writeFileSync(join(dir, 'out.jsonl'), end.out.map((e) => JSON.stringify(e) + '\n').join(''))
+          if (end.err) writeFileSync(join(dir, 'err.txt'), end.err)
+          if (end.exit !== undefined) log({ type: 'exit', code: end.exit })
+        }
+        throw Object.assign(new Error('gone'), { code: 'ESRCH' })
+      })
+      const seen = await new CodexProvider({ runs }).observe(record({ id: 'gap', provider: 'codex', status: 'starting', turns: 1, runDir: dir }))
+      assert.ok(looks > 0)
+      assert.deepEqual([seen?.status, seen?.code, seen?.patch?.lastReply], [status, code, end.out && 'the answer'])
+    })
+  }
+
   it('is failed when the CLI or Node is missing', async () => {
     const s = await setup({ w: world([]) })
     const id = await s.send('codex', 'x')

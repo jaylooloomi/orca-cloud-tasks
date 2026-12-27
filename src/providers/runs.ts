@@ -265,6 +265,12 @@ function deleteFolder(dir: string): void {
 
 /** Reads what the launcher and the status recorder wrote. A line that is cut short is skipped. */
 export function readRun(dir: string | undefined, now: number): RunView {
+  const view = lookAt(dir, now)
+  // The launcher can have recorded the end and gone after the log was read. Now that it is gone, the log is complete.
+  return view.goneAt === undefined ? view : lookAt(dir, now)
+}
+
+function lookAt(dir: string | undefined, now: number): RunView {
   const view: RunView = { alive: false, states: [] }
   const { head, tail, unread } = dir === undefined ? UNREAD : readEnds(join(dir, 'events.jsonl'), MAX_EVENTS_BYTES / 4, MAX_EVENTS_BYTES)
   if (unread) view.unread = true
