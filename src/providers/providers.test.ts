@@ -2132,7 +2132,10 @@ describe('when the person has moved the folder of the plugin and left a link in 
       s.w.set('agy', { until: 'go' })
       const id = await s.send(provider, 'x')
       await s.reach(id, provider === 'claude' ? 'needs_input' : 'running')
-      for (const name of ['go', 'quit']) s.w.signal(name)
+      s.w.signal('go')
+      // One that is told to quit before it has reported the end of its work was closed during it.
+      if (provider === 'antigravity') await until(() => readRun(s.task(id).runDir, Date.now()).states.at(-1)?.state === 'idle', 'the end of its work')
+      s.w.signal('quit')
       await until(() => !readRun(s.task(id).runDir, Date.now()).alive, 'the end of the launcher')
       const before = plain(s.task(id))
       await takeAway()
