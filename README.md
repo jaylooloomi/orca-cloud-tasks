@@ -63,9 +63,13 @@ Your checkout page has a **Pay** button. A customer double-clicks it on a slow c
 2. Click **Send to cloud** once. It sends immediately. Keep working while the row shows **Running**.
 3. When you see **Replied**, expand the row. Choose **Follow up**, ask *“What if the first request succeeded but the browser timed out?”* and click **Ask Codex again** to keep the original context.
 
-<img src="images/sidebar.png" width="420" alt="Orca sidebar in Traditional Chinese with a Codex task composer and task statuses for three providers">
+<img src="images/sidebar.png" width="420" alt="Cloud Tasks sidebar in English: Claude selected, a sample request in the composer, and tasks in several states on the Tasks tab">
 
-*Images from version 1.0.0: they do not show the Tasks and Archived tabs or the filters of 1.3.6. Sample tasks from the earlier text picker. The three services now have [local icons](images/providers/README.md) and equal widths. [See an expanded task](images/panel.png).*
+<img src="images/panel.png" width="420" alt="An expanded answered task in the Cloud Tasks sidebar, showing its reply">
+
+<img src="images/projects.png" width="420" alt="The GitHub project picker open above the task list, with invented project names">
+
+*Demo images made from invented tasks and project names. They use this plugin's own panel code in a headless browser; they are not screenshots of a real Orca window. The three services have [local icons](images/providers/README.md) and equal widths.*
 
 **Keep the list short.** **Tasks** and **Archived** are two tabs that show how many each holds. Below them, one row filters by status and service; each choice says how many it would show, and **Clear** appears while a filter is on. All active and uncertain tasks stay visible by default, alongside the ten latest finished tasks. **Organize → Archive finished** covers all matching finished and failed tasks, including older pages. Check the count before confirming. A batch acts only on the tasks that match the filters. Restore them on the **Archived** tab. Unknown tasks can be archived the same way: **Organize → Archive unknown** appears when there are any, and an expanded task has **Archive task**. Running, waiting, queued, draft and undelivered tasks cannot be archived. Archiving leaves local files and cloud sessions untouched. [Retention and limits](docs/TASK-HISTORY.md)
 
