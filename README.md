@@ -321,7 +321,7 @@ Agent text, replies, pending deliveries, private MCP request keys and run data l
 
 - A Bot sent real tasks to Codex, Claude and Antigravity, plus one Codex follow-up. All four answers were recovered, including after a plugin restart.
 - After switching to the catalog build, new processes read the three services' saved results twice each. All six reads matched. The build listed all 11 MCP tools.
-- [Automated checks](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51829058650) passed on Windows, macOS and Linux with stand-in tools. Checks that need Orca are skipped there and were run on Windows.
+- [Automated checks](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51829058650) passed on Windows, macOS and Linux with stand-in tools in 1.1.0 (an earlier run). Now `ci` checks only Windows and Ubuntu; macOS runs separately in `macos.yml`, is currently failing, and the plugin is not yet verified on macOS. Checks that need Orca are skipped there and were run on Windows.
 
 **Not fully tested yet:** automatic tool discovery in every Agent and Bot, waking idle chats, and delivery of Windows notifications. Antigravity can show **Unknown** even when its answer is correct.
 

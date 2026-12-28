@@ -319,7 +319,7 @@ Agent 的 `agent-v1/private.json` 與 `agent-v1/jobs` 另存原文、結果、�
 
 - 由 Bot 實際派工到 Codex、Claude 和 Antigravity，再續問 Codex 一次。四輪答案全部取回，外掛重新啟動後也能取得。
 - 換成市集版後，用新程序讀取三家服務已存的結果，各讀兩次，六次都正確。市集版可列出全部 11 項 MCP 工具。
-- [自動檢查](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51829058650)在 Windows、macOS 和 Linux 以模擬工具通過。需要 Orca 的檢查在那裡會略過，另在 Windows 本機執行。
+- [自動檢查](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51829058650)在 1.1.0（較早的紀錄）於 Windows、macOS 和 Linux 以模擬工具通過。現在 `ci` 只測 Windows 和 Ubuntu；macOS 由 `macos.yml` 獨立執行，目前未通過，外掛尚未在 macOS 驗證。需要 Orca 的檢查在那裡會略過，另在 Windows 本機執行。
 
 **尚未完整測試：** 各種 Agent 與 Bot 能否自動找到工具、閒置對話的喚醒，以及 Windows 通知是否送達。Antigravity 即使答案正確，也可能顯示「狀態不明」。
 
