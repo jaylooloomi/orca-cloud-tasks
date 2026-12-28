@@ -196,7 +196,7 @@ Provider 介面：`prepare`、`launch`、`withdraw`、`observe`，以及選用�
 | Claude 的讀取工具被移除或改名 | 檢查前先核對工具清單，不符就不讀，顯示 `unknown` 與連結 |
 | 雲端內容假冒完成標記 | 只接受從第一欄開始、完全符合已知格式的列；含假標記的樣本為必測 |
 | 已上架版本不可更改 | 先過 L4 才推送版本標籤；修正一律發新版 |
-| 只在 Windows 實測 | README 據實說明；CI 在三種系統跑 L1 |
+| 只在 Windows 實測 | README 據實說明；CI 在 Windows 與 Ubuntu 跑 L1；macOS 獨立執行（`macos.yml`），目前未通過，未在 macOS 驗證 |
 | 額度消耗 | L2 每家每次最多 1 個小任務（Codex 另加 1 次續問） |
 
 ## 9. 需要擁有者的事

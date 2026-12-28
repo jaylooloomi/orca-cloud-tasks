@@ -1,8 +1,7 @@
 name: ci
 
-# One run per change: macOS runners are scarce, and a second run would wait for them too.
-# Intel, because the arm64 ones of macos-latest never came for 3 of the first 5 runs. The plugin has no
-# code for one kind of processor.
+# One run per change. macOS runs in its own workflow (macos.yml), so its result does not show here.
+
 on:
   push:
     branches: [main]
@@ -20,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-26-intel, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:

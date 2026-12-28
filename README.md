@@ -8,7 +8,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.4.3-informational" alt="version 1.4.3"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status: Windows and Ubuntu"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
   <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
   <a href="#find-cloud-tasks-from-an-agent"><img src="https://img.shields.io/badge/MCP%20tools-11-c98a2b" alt="11 MCP tools"></a>
@@ -321,7 +321,7 @@ Agent text, replies, pending deliveries, private MCP request keys and run data l
 
 - A Bot sent real tasks to Codex, Claude and Antigravity, plus one Codex follow-up. All four answers were recovered, including after a plugin restart.
 - After switching to the catalog build, new processes read the three services' saved results twice each. All six reads matched. The build listed all 11 MCP tools.
-- [Automated checks](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51829058650) passed on Windows, macOS and Linux with stand-in tools. Checks that need Orca are skipped there and were run on Windows.
+- [Automated checks](https://github.com/jaylooloomi/orca-cloud-tasks/actions/runs/51829058650) passed on Windows, macOS and Linux with stand-in tools in 1.1.0 (an earlier run). Now `ci` checks only Windows and Ubuntu; macOS runs separately in `macos.yml`, is currently failing, and the plugin is not yet verified on macOS. Checks that need Orca are skipped there and were run on Windows.
 
 **Not fully tested yet:** automatic tool discovery in every Agent and Bot, waking idle chats, and delivery of Windows notifications. Antigravity can show **Unknown** even when its answer is correct.
 
