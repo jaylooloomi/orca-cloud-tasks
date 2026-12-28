@@ -20,7 +20,7 @@
 
 <p align="center"><a href="#安裝"><b>安裝</b></a> · <a href="#核心價值">核心價值</a> · <a href="#試送第一筆任務">試送第一筆任務</a> · <a href="#讓-agent-代填側欄">在 Bot 聊天中使用</a> · <a href="#讓-agent-找到雲端任務">MCP 工具</a> · <a href="#測試情況">測試情況</a></p>
 
-<p align="center"><img src="images/cloud-tasks-hero.png" width="900" alt="Cloud Tasks for Orca，在同一個側欄管理三家雲端程式代理"></p>
+<p align="center"><img src="images/cloud-tasks-hero.zh-TW.png" width="900" alt="Cloud Tasks，Orca 外掛：一個側欄，三家雲端 Agent"></p>
 
 > **已上架 [Orca 社群市集](https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks)** · 送出任務會使用你登入命令列工具的帳號，可能消耗額度。任務從 Git 儲存庫外的空目錄啟動，專案留在本機。你貼進提示詞的內容都會送到選定的服務。
 
