@@ -18,7 +18,7 @@
     {
       "path": "images/panel.png",
       "alt": "Orca sidebar with a task input, service picker and send button above a list of Claude, Codex and Antigravity tasks.",
-      "caption": "Offline preview in Traditional Chinese with sample tasks and a Codex reply."
+      "caption": "Demo with sample tasks and an expanded reply."
     }
   ],
   "engines": {
