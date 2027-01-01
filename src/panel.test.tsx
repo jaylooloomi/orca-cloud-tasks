@@ -666,6 +666,29 @@ test('the heading of a follow-up names the service of its task, in both language
     }
 })
 
+// "Cancel follow-up" and "Send to Antigravity again" do not fit side by side in 320 px, and neither label can shrink.
+test('the send button of a follow-up may move to its own line, in both languages', async () => {
+  const codex = record({ id: 'codex-task', provider: 'codex', panel: true, status: 'done', turns: 1, replyTurn: 1, lastReply: 'one', cloudId: 'thread-1', prompt: 'first', shortTitle: 'Agy job',
+    evidence: [{ at: 1, status: 'done', code: 'codex_done' }] })
+  type Node = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
+  const rowWith = (node: Node, label: string): Node | undefined => {
+    const inner = (node.children ?? []).map(child => child && typeof child === 'object' ? rowWith(child as Node, label) : undefined).find(Boolean)
+    return inner ?? (node.type === 'Box' && node.props?.direction === 'row' && JSON.stringify(node).includes(JSON.stringify(label)) ? node : undefined)
+  }
+  for (const [t, labels] of [[agyStopped(), { en: 'Send to Antigravity again', 'zh-TW': '再次續問 Antigravity' }], [codex, { en: 'Ask Codex again', 'zh-TW': '續問 Codex' }]] as const)
+    for (const [locale, press, cancel] of [['en', 'Follow up', 'Cancel follow-up'], ['zh-TW', '續問這筆', '取消續問']] as const) {
+      await openAgy(t, {}, locale)
+      await panel!.press(button(press))
+      const row = rowWith({ children: [panel!.tree()].flat() } as Node, labels[locale])
+      assert.ok(row && JSON.stringify(row).includes(cancel), 'the row holds both buttons: ' + locale)
+      assert.equal(row.props?.wrap, true, labels[locale])
+      const drawn = panel!
+      panel = undefined
+      await drawn.unmount()
+      assert.deepEqual([drawn.errors, drawn.warnings, drawn.refusals], [[], [], []])
+    }
+})
+
 test('Follow up is absent while running, with an open CLI, without a printed id, and for an older turn\'s answer', async () => {
   const cases: Array<[string, TaskRecord, Partial<ReturnType<typeof detailOf>>?]> = [
     ['running', agyStopped({ status: 'running', evidence: [{ at: 1, status: 'running', code: 'agy_working' }] })],

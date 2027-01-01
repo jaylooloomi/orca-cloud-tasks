@@ -6,6 +6,7 @@
 - **Fix: a follow-up no longer counts Antigravity as closed while its local record cannot be read.** When another program held the record for a moment, the plugin could have opened a second Antigravity beside the open one. Now it refuses and says to close Antigravity first. An old task whose files were cleaned up is not blocked.
 - **Fix: the chat is told when Claude started nothing.** The result now has `sent: false` and the advice not to say that it was sent, as for the other refusals. The plugin had two lists of these reasons, and one missed this case; there is one list now.
 - **Fix: the heading of a follow-up in the sidebar** said Codex also for an Antigravity task.
+- **Fix: the send button of a follow-up stays inside a narrow sidebar.** In English at 320 px, **Send to Antigravity again** ran past the right edge and a horizontal scroll bar appeared. It moves to its own line now when the two buttons do not fit side by side.
 - **For developers:** `npm run verify:repeat` without a number of seconds uses the limits of `npm run verify`. It gave the tests 120 seconds before, which is too short on some computers.
 - Tested with stand-ins for the services, not with a real cloud task. Not tested: 1.4.4 installed in Orca. The same seven permissions and one MCP server.
 

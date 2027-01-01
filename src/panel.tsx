@@ -305,7 +305,7 @@ function compose(lang: Lang) {
           }
           set(notice, '')
         }} />
-      <Box direction="row" gap="sm" align="center" justify="between">
+      <Box direction="row" gap="sm" align="center" justify="between" wrap={!!target}>
         {target
           ? <Button size="xs" variant="ghost" disabled={locked} onPress={async () => {
               set(follow, null)

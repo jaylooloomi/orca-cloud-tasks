@@ -1018,6 +1018,7 @@ Windows。除了下面兩次真實執行與唯讀查詢，GitHub、GitHub CLI、
 - **「沒有送出」的清單**：原本 `service.ts` 與 `unknown.ts` 各有一份，後者漏了 `claude_not_started`。現在只有 `unknown.ts` 的 `NOT_SENT`，告訴 Agent 的清單是它加上 `follow_up_not_sent` 和 `restart_unsent`。測試逐一核對所有原因碼，與 1.4.3 的唯一差異是 `claude_not_started` 多了 `sent:false`。
 - **項目留言的服務名稱**：續問的首行改為核對任務本身的服務。續問 Antigravity 只接受寫 Antigravity，不再接受 Codex；Codex 的寫法不變。錯的服務、編號、輪次、內容、多餘的空格、沒有服務名稱，以及不是本人的留言，兩種語言都測過會被拒絕，而且沒有送出。
 - **側欄標題**：續問時顯示任務本身的服務與短編號，中英文、Codex 與 Antigravity 都有測試。
+- **續問的按鈕列**：英文在 320 px 時，「Send to Antigravity again」超出右邊並出現橫向捲軸。現在放不下時會換到下一行，用的是 Orca 元件的 `wrap`。以 Orca 公開原始碼的元件在無視窗 Chrome 量測：中英文、320 與 456 px、三家服務的新派工、Claude 的 GitHub 專案，以及 Codex 與 Antigravity 的續問，共 24 種都沒有超出，也沒有橫向捲軸。範例資料，不是安裝版。
 - **`verify:repeat`**：沒有指定秒數時不再傳入 120 秒，由 `verify.mjs` 決定。1.4.3 在同一台 Windows 電腦以 120 秒執行時，兩組測試都逾時（不限 120 秒時各需約 139 秒）。
 - **已知但沒有改**：`open()` 也只看 `alive`，紀錄讀不到時可能重開對話。目前的面板沒有使用這個動作。
 - **未量測**：安裝在 Orca 中的 1.4.4；真正的雲端送出；macOS。完整檢查的結果寫在 PR 說明。
