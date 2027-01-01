@@ -254,7 +254,7 @@ function compose(lang: Lang) {
     <Stack gap="sm">
       <Box direction="row" align="center" justify="between" wrap gap="xs">
         <Heading level={2}>{t('title')}</Heading>
-        {target ? <Text muted size="xs">Codex #{target.id.slice(0, 8)}</Text>
+        {target ? <Text muted size="xs">{SERVICE_NAMES[target.provider] + ' #' + target.id.slice(0, 8)}</Text>
           : !provider ? <Text muted size="xs">{t('pick')}</Text> : null}
       </Box>
       {stale ? (
@@ -305,7 +305,7 @@ function compose(lang: Lang) {
           }
           set(notice, '')
         }} />
-      <Box direction="row" gap="sm" align="center" justify="between">
+      <Box direction="row" gap="sm" align="center" justify="between" wrap={!!target}>
         {target
           ? <Button size="xs" variant="ghost" disabled={locked} onPress={async () => {
               set(follow, null)

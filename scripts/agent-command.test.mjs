@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createHash } from 'node:crypto'
 const { execute, pump, writeReason } = await import('./agent-command.mjs')
 const { AgentFeed } = await import('../src/agent-feed.ts')
 const { FakeProvider } = await import('../src/core/fakes.ts')
@@ -564,4 +565,53 @@ test('the reason file of a Claude row gives the code the task ends with, the ope
   // Nothing was asked in this turn, and an answer after the question is not a question.
   assert.equal(reasonOf([ended(undefined)]), 'claude_checks_off')
   assert.equal(reasonOf([ask, { at: 3, status: 'running', code: 'claude_working' }, ended('no access', 'claude_unreadable')]), 'claude_unreadable')
+})
+
+test('a refusal that proves nothing was sent says so, for Claude as for Codex; an unclear end does not', async t => {
+  const { home } = sandbox(t)
+  for (const [provider, status, code, sent] of [['claude', 'failed', 'claude_not_started', false], ['codex', 'failed', 'codex_refused', false],
+    ['claude', 'unknown', 'cli_no_session', undefined]]) {
+    const service = new FakeProvider(provider)
+    const options = { home, session, run: fakeOrca, providers: { codex: new FakeProvider('codex'), claude: new FakeProvider('claude'), antigravity: new FakeProvider('antigravity'), [provider]: service } }
+    const key = createHash('md5').update(code).digest('hex')
+    const { id } = await execute('dispatch', { provider, prompt: 'job', requestId: key, key }, options)
+    service.seen = { status, code }
+    const result = await execute('wait', { id, key, timeoutMs: 0 }, options)
+    assert.deepEqual([result.reason, result.sent, typeof result.action], [code, sent, sent === false ? 'string' : 'undefined'])
+  }
+})
+
+test('an item follow-up names the service of its task, in both languages, and nothing else in the check is looser', async t => {
+  const cases = [
+    { provider: 'antigravity', name: 'Antigravity', other: ['Codex', 'Claude', 'antigravity'], seen: { status: 'unknown', code: 'agy_stopped' } },
+    { provider: 'codex', name: 'Codex', other: ['Antigravity', 'Claude', 'codex'], seen: { status: 'done', code: 'codex_done' } }
+  ]
+  for (const { provider, name, other, seen } of cases) for (const verb of ['續問', 'Follow up']) {
+    const { home } = sandbox(t)
+    const service = new FakeProvider(provider)
+    service.supportsFollowUp = true
+    let text = '派到雲端 ' + name + '\nfirst', alter = () => {}
+    const run = async (...args) => {
+      if (args[0] !== 'bot') return fakeOrca(...args)
+      const shown = ownerComment('e' + (Number(args.at(-1).slice(1)) + 1), text)
+      alter(shown)
+      return shown
+    }
+    const options = { home, session, run, providers: { codex: new FakeProvider('codex'), claude: new FakeProvider('claude'), antigravity: new FakeProvider('antigravity'), [provider]: service } }
+    const key = 'a'.repeat(32)
+    const { id } = await execute('start', { item: 7, event: 'e2', provider, prompt: 'first', key }, options)
+    service.seen = { ...seen, patch: { cloudId: '01234567-89ab-4cde-8f01-23456789abcd', lastReply: 'ANSWER' } }
+    await execute('wait', { id, key, timeoutMs: 0 }, options)
+    const follow = { item: 7, event: 'e3', id, after: 1, prompt: 'again', key }
+    const line = (service, short = id.slice(0, 8), turn = 1, prompt = 'again') => verb + ' ' + service + ' #' + short + ' ' + turn + '\n' + prompt
+    for (text of [...other.map(o => line(o)), line(name, '0'.repeat(8)), line(name, undefined, 2), line(name, undefined, 1, 'changed'), ' ' + line(name), verb + ' #' + id.slice(0, 8) + ' 1\nagain'])
+      await assert.rejects(execute('follow-up', follow, options), /instruction_mismatch/, text)
+    text = line(name)
+    alter = shown => { shown.events[0].actor = { kind: 'bot' } }
+    await assert.rejects(execute('follow-up', follow, options), /owner_instruction_required/)
+    alter = () => {}
+    assert.deepEqual(service.sent, ['first'])
+    assert.equal((await execute('follow-up', follow, options)).turns, 2)
+    assert.deepEqual(service.sent, ['first', 'again'])
+  }
 })

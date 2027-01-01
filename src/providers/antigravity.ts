@@ -150,7 +150,9 @@ export class AntigravityProvider implements Provider {
     const run = this.options.runs.read(task, now)
     // Opened again, but its launcher has not reported yet: the CLI may be starting (as in open()).
     const starting = opened !== undefined && !run.launcher && !run.notStarted && since(opened, now) < LAUNCH_DEADLINE_MS
-    return run.alive || starting
+    // A record that is there but cannot be read hides whether its CLI runs. Without a folder there is no record to read.
+    const unread = task.runDir !== undefined && run.unread === true
+    return run.alive || unread || starting
   }
 
   /** The person can go on in the terminal, and the exit of the CLI prints the id. */

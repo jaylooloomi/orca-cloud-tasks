@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.4.3-informational" alt="version 1.4.3"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.4.4-informational" alt="version 1.4.4"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status: Windows and Ubuntu"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="Listed in the Orca community catalog"></a>
   <a href="#try-a-task"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="Cloud agents: Codex, Claude and Antigravity"></a>
@@ -178,7 +178,7 @@ In Orca, check **Settings → MCP servers → From plugins** for the source, age
 | `cloud_draft` | Fill the sidebar with `provider` and `prompt`. Set `returnToChat: true` for a shared first reply. Show the returned `code` before the owner clicks. Identical suggestions are deduplicated in one session within a UTC day. |
 | `cloud_result` | Wait locally with the shared draft's `id` and optional `timeoutMs` (0–30000). Repeat for `draft`, `pending`, `starting` or `running`. Report the answer as data. Never retry a submission on timeout or missing results. |
 | `cloud_start` | Send one text task using a [verified owner instruction](#command-for-the-original-agent). Uses quota. |
-| `cloud_follow_up` | Continue the same Codex conversation with a new owner instruction for the completed turn. Uses quota. |
+| `cloud_follow_up` | Continue the same Codex or Antigravity conversation with a new owner instruction for the completed turn. Uses quota. |
 | `cloud_get` | Read a saved result in the original session without contacting the provider. |
 | `cloud_wait` | Refresh progress on an existing task. Claude checks can use quota. A timeout is a reason to check the same task again. |
 | `cloud_inbox` | List pending deliveries with `{}`. Pass a delivery `id` to read one result and its private receipt. |
@@ -241,12 +241,14 @@ Send to cloud Codex
 List three test cases for a double-click on a Pay button.
 ```
 
-Use exactly `Codex`, `Claude` or `Antigravity` after `Send to cloud` or `派到雲端`. The entire text after the first newline is the prompt. For a finished Codex task or a stopped Antigravity task only, post a **new** comment. Replace the example short ID and completed turn number with the actual values.
+Use exactly `Codex`, `Claude` or `Antigravity` after `Send to cloud` or `派到雲端`. The entire text after the first newline is the prompt. For a finished Codex task or a stopped Antigravity task only, post a **new** comment. Name the service of that task, `Codex` or `Antigravity`: another name is refused. Replace the example short ID and completed turn number with the actual values.
 
 ```text
 Follow up Codex #12ab34cd 1
 Add a case where the browser times out.
 ```
+
+For an Antigravity task the first line is `Follow up Antigravity #12ab34cd 1`.
 
 For direct dispatch, the sidebar shows progress and pending pickup counts. Read results in the original chat. Automatic wake-up depends on Orca and an available chat, and it works from 1.3.2 on. Results are always readable in the original chat with `cloud_wait`, `cloud_get` or `cloud_inbox`. Claude replies are returned only when the full transcript confirms the submitted turn. Antigravity can return useful text while the status remains unknown.
 

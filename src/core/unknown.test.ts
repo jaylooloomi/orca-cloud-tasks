@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { it } from 'node:test'
 import { reasonText, statusText, unknownNext, type Lang } from '../i18n'
 import { MAX_EVIDENCE, REASONS, type Evidence, type ReasonCode, type TaskStatus } from './types'
-import { REFUSED_BEFORE_SENDING, reasonToShow, unknownKind, UNKNOWN_KINDS } from './unknown'
+import { NOT_SENT, REFUSED_BEFORE_SENDING, reasonToShow, unknownKind, UNKNOWN_KINDS } from './unknown'
 
 it('decides the kind of every reason code, so a new code cannot pass without a decision', () => {
   for (const code of REASONS) assert.ok(UNKNOWN_KINDS.includes(unknownKind(code)!), code)
@@ -57,6 +57,18 @@ it('marks as refused before sending only the codes whose text says that nothing 
   // Unclear outcomes are never refused before sending: the agent must check the service instead.
   for (const code of ['launch_unclear', 'restart_unconfirmed', 'cli_no_session', 'codex_outcome_unknown', 'codex_turn_failed'] as const)
     assert.equal(REFUSED_BEFORE_SENDING.includes(code), false, code)
+})
+
+it('keeps one list of what proves that nothing was sent, checked for every reason code', () => {
+  const failed = ['node_missing', 'cli_missing', 'cli_shim', 'cli_start_failed', 'folder_missing', 'unsafe_path', 'launch_failed',
+    'project_changed', 'project_branch', 'project_unreadable', 'launcher_silent', 'codex_refused', 'claude_not_started']
+  // These two are never the reason of a failed turn, so they are told to the agent but are no reason to take a turn back.
+  const told = [...failed, 'follow_up_not_sent', 'restart_unsent']
+  for (const code of REASONS) {
+    assert.equal(NOT_SENT.has(code), failed.includes(code), code)
+    assert.equal(REFUSED_BEFORE_SENDING.includes(code), told.includes(code), code)
+    if (/nothing was sent/i.test(reasonText('en', code))) assert.ok(REFUSED_BEFORE_SENDING.includes(code), code + ' says that nothing was sent')
+  }
 })
 
 it('says that a Claude task is still working, or waits for the answer, when a manual check leaves it unknown', () => {
