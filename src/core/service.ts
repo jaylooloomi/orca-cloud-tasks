@@ -10,6 +10,7 @@ import { canTransition, isLive, mayRun, presentable, transition, withReason, typ
 import { StorageError, type TaskStore } from './store'
 import type { ProjectPreview } from './project'
 import { PROVIDERS, type ProviderId, type ReasonCode, type TaskRecord, type TaskStatus, type TaskWorkspace } from './types'
+import { NOT_SENT } from './unknown'
 
 export type ServiceErrorCode =
   | PromptProblem
@@ -105,23 +106,6 @@ const LOOK_YOURSELF: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'agy_stopped',
   'agy_silent',
   'agy_error'
-])
-
-/** Each of these proves that the text did not leave this computer. */
-export const NOT_SENT: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
-  'node_missing',
-  'cli_missing',
-  'cli_shim',
-  'cli_start_failed',
-  'folder_missing',
-  'unsafe_path',
-  'launch_failed',
-  'project_changed',
-  'project_branch',
-  'project_unreadable',
-  'launcher_silent',
-  'codex_refused',
-  'claude_not_started'
 ])
 
 /** The finished turn before it stays as it was. */

@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
-  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.4.3-informational" alt="version 1.4.3"></a>
+  <a href="https://github.com/jaylooloomi/orca-cloud-tasks/releases/latest"><img src="https://img.shields.io/badge/version-1.4.4-informational" alt="version 1.4.4"></a>
   <a href="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml"><img src="https://github.com/jaylooloomi/orca-cloud-tasks/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI 狀態：Windows 和 Ubuntu"></a>
   <a href="https://orca.dev/plugins/jaylooloomi/orca-cloud-tasks"><img src="https://img.shields.io/badge/Orca%20community-listed-brightgreen" alt="已上架 Orca 社群市集"></a>
   <a href="#試送第一筆任務"><img src="https://img.shields.io/badge/cloud%20agents-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-b3301e" alt="支援 Codex、Claude 和 Antigravity"></a>
@@ -178,7 +178,7 @@ Claude 只有在完整紀錄顯示單一輪次、提問與送出文字相符時�
 | `cloud_draft` | 填入 `provider` 和 `prompt`。需要帶回首輪答案時加上 `returnToChat: true`，先顯示回傳的 `code` 供本人核對。同一會話在同一個 UTC 日內的相同草稿會去重。 |
 | `cloud_result` | 用分享草稿的 `id` 在本機等候，`timeoutMs` 可填 0–30000。遇到 `draft`、`pending`、`starting` 或 `running` 就繼續等。把答案當成資料回報。逾時或無結果時不可重送。 |
 | `cloud_start` | 核對[本人交辦](#原對話的命令)後送出一筆文字任務，會使用額度。 |
-| `cloud_follow_up` | 取得針對已完成輪次的新留言後，在原 Codex 對話續問，會使用額度。 |
+| `cloud_follow_up` | 取得針對已完成輪次的新留言後，在原 Codex 或 Antigravity 對話續問，會使用額度。 |
 | `cloud_get` | 在原對話讀取本機已存的結果，不會聯絡供應商。 |
 | `cloud_wait` | 更新同一筆任務的進度。查詢 Claude 可能消耗額度。若逾時，請回查原任務。 |
 | `cloud_inbox` | 傳 `{}` 列出待交付清單，再傳交付 `id` 讀取該輪結果與私密收據。 |
@@ -239,12 +239,14 @@ Agent 會送出一次，不再二次確認，並在對話中回報結果。沒�
 客人連按兩次付款，請列出三個測試案例。
 ```
 
-首行使用「派到雲端」或「Send to cloud」，空一格再加上 `Codex`、`Claude` 或 `Antigravity`。第一個換行後的全部原文就是任務。只有已結束本輪的 Codex，或已停止的 Antigravity 能續問。請**另發一則新留言**，將範例短編號和已完成輪次換成實際值。
+首行使用「派到雲端」或「Send to cloud」，空一格再加上 `Codex`、`Claude` 或 `Antigravity`。第一個換行後的全部原文就是任務。只有已結束本輪的 Codex，或已停止的 Antigravity 能續問。請**另發一則新留言**，寫上該任務的服務名稱（`Codex` 或 `Antigravity`，寫成別的會被拒絕），並將範例短編號和已完成輪次換成實際值。
 
 ```text
 續問 Codex #12ab34cd 1
 再補一個瀏覽器逾時的案例。
 ```
+
+續問 Antigravity 任務時，首行寫 `續問 Antigravity #12ab34cd 1`。
 
 直接派工的側欄會顯示進度與待交付筆數。請在原對話讀取答案。是否能自動喚醒取決於 Orca 與對話狀態，從 1.3.2 起才會執行。答案一律可在原對話以 `cloud_wait`、`cloud_get` 或 `cloud_inbox` 讀取。Claude 需要完整紀錄能證明是原本那一輪才回傳文字。Antigravity 即使有可讀的文字，狀態仍可能不明。
 

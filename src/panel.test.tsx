@@ -629,9 +629,9 @@ const agyStopped = (fields: Partial<TaskRecord> = {}) => record({ id: 'agy-task'
   evidence: [{ at: 1, status: 'unknown', code: 'agy_stopped' }], ...fields })
 
 /** Opens the task's row in the panel. `detail` overrides what the worker would say (for example a note while the CLI is open). */
-async function openAgy(t: TaskRecord, detail: Partial<ReturnType<typeof detailOf>> = {}) {
+async function openAgy(t: TaskRecord, detail: Partial<ReturnType<typeof detailOf>> = {}, locale = 'en') {
   const sent: unknown[] = []
-  panel = await mount(panelModule, { locale: 'en', host: mockHost({ requests: {
+  panel = await mount(panelModule, { locale, host: mockHost({ requests: {
     'tasks.list': () => state([plain(rowOf(t))]),
     'tasks.get': () => ({ task: plain({ ...detailOf(t, undefined), ...detail }) }),
     'tasks.followUp': input => { sent.push(input); return { ok: true } }
@@ -647,6 +647,23 @@ test('a stopped Antigravity task offers Follow up: press, type, send with its ow
   await panel!.type({ label: 'Follow-up' }, 'more detail')
   await panel!.press(button('Send to Antigravity again'))
   assert.deepEqual(sent, [{ id: 'agy-task', after: 2, text: 'more detail' }])
+})
+
+test('the heading of a follow-up names the service of its task, in both languages', async () => {
+  const codex = record({ id: 'codex-task', provider: 'codex', panel: true, status: 'done', turns: 1, replyTurn: 1, lastReply: 'one', cloudId: 'thread-1', prompt: 'first', shortTitle: 'Agy job',
+    evidence: [{ at: 1, status: 'done', code: 'codex_done' }] })
+  for (const [t, name, other] of [[agyStopped(), 'Antigravity', 'Codex'], [codex, 'Codex', 'Antigravity']] as const)
+    for (const [locale, press] of [['en', 'Follow up'], ['zh-TW', '續問這筆']] as const) {
+      await openAgy(t, {}, locale)
+      await panel!.press(button(press))
+      const short = t.id.slice(0, 8)
+      assert.ok(panel!.find({ type: 'Text', text: `${name} #${short}` }), name + ' ' + locale)
+      assert.equal(panel!.find({ type: 'Text', text: `${other} #${short}` }), null, locale)
+      const drawn = panel!
+      panel = undefined
+      await drawn.unmount()
+      assert.deepEqual([drawn.errors, drawn.warnings, drawn.refusals], [[], [], []])
+    }
 })
 
 test('Follow up is absent while running, with an open CLI, without a printed id, and for an older turn\'s answer', async () => {

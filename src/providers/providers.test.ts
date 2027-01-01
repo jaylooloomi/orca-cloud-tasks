@@ -2311,3 +2311,39 @@ describe('fake call log', () => {
     assert.throws(() => w.calls('agy'), SyntaxError)
   })
 })
+
+describe('whether the CLI of an Antigravity conversation may still be open', () => {
+  const agy = () => {
+    const runs = new RunFolders(tempDir(), TEST_CLIS)
+    const task = record({ id: 'agy', provider: 'antigravity', status: 'unknown', turns: 1, runDir: runs.pathOf('agy', 1) })
+    return { runs, task, provider: new AntigravityProvider({ runs, port: new FakeTerminals({}) }) }
+  }
+
+  it('is busy while its run record cannot be read, and not once the record shows that it ended', { skip: !WINDOWS && 'Windows only' }, async () => {
+    const { task, provider } = agy()
+    mkdirSync(task.runDir!, { recursive: true })
+    const events = join(task.runDir!, 'events.jsonl')
+    const launcher = JSON.stringify({ t: Date.now(), type: 'launcher', pid: process.pid, command: 'agy' }) + '\n'
+    writeFileSync(events, launcher)
+    assert.equal(provider.busy(task), true)
+    const shell = join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const lock = spawn(shell, ['-NoProfile', '-NonInteractive', '-Command',
+      "$f = [IO.File]::Open($env:EVENT_FILE, 'Open', 'Read', 'Delete'); try { [Console]::ReadLine() } finally { $f.Dispose() }"
+    ], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, EVENT_FILE: events } })
+    try {
+      await until(() => readRun(task.runDir, Date.now()).unread === true, 'the event file lock')
+      assert.equal(provider.busy(task), true, 'nobody can tell that it is closed')
+    } finally {
+      lock.stdin.end('\n')
+      await ended(lock)
+    }
+    writeFileSync(events, launcher + JSON.stringify({ t: Date.now(), type: 'exit', code: 0 }) + '\n')
+    assert.equal(provider.busy(task), false)
+  })
+
+  it('is not busy when its files were cleaned up, so an old task is not blocked', () => {
+    const { runs, task, provider } = agy()
+    assert.equal(runs.read({ ...task, runDir: undefined }, Date.now()).unread, true)
+    assert.equal(provider.busy({ ...task, runDir: undefined }), false)
+  })
+})

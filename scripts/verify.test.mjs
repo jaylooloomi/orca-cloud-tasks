@@ -1,6 +1,6 @@
 // `npm run verify` as a black box: the real script in a small repository, with a stand-in for Orca.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -156,6 +156,19 @@ it('npm run verify:repeat does not count a run in which something was skipped as
   assert.match(partly.last, /^0 of 1 runs passed; /, partly.output)
   // Neither is a record: this repository was never pushed.
   assert.deepEqual([full.code, partly.code], [1, 1])
+})
+
+it('npm run verify:repeat leaves the time limits to verify.mjs unless seconds are given', async () => {
+  // A stand-in for verify.mjs that only says what it was given.
+  const dir = mkdtempSync(join(ROOT, 'limits-'))
+  mkdirSync(join(dir, 'scripts'))
+  cpSync(join(REPOSITORY, 'scripts', 'repeat-verify.mjs'), join(dir, 'scripts', 'repeat-verify.mjs'))
+  writeFileSync(join(dir, 'scripts', 'verify.mjs'), "console.log('RESULT: given ' + JSON.stringify(process.argv.slice(2)))")
+  execFileSync(git, ['init', '--quiet'], { cwd: dir })
+  const run = (...args) => spawnSync(process.execPath, ['scripts/repeat-verify.mjs', '1', ...args], { cwd: dir, encoding: 'utf8' })
+  assert.match(run().stdout, /RESULT: given \[\]/)
+  assert.match(run('900').stdout, /limit per check: 900 s[^]*RESULT: given \["900"\]/)
+  assert.equal(run('0').status, 2)
 })
 
 it('the tests of this repository have a time limit, and the ones of this script are among them', () => {

@@ -174,7 +174,8 @@ function validate(cmd, input) {
 }
 // An Agent's own text or a forwarded chat cannot establish permission to spend quota.
 // A fresh, standalone owner comment has an actor and a stable id assigned by Orca.
-async function checkInstruction(input, session, run) {
+// `provider`: the service of the task, from its record for a follow-up. The comment has to name that one.
+async function checkInstruction(input, provider, session, run) {
   const cursor = Number(input.event.slice(1)) - 1
   const result = await run('bot', 'item', 'show', String(input.item), ...(cursor ? ['--after', 'e' + cursor] : []))
   const item = result?.item
@@ -186,10 +187,10 @@ async function checkInstruction(input, session, run) {
     Object.keys(comment.actor).length === 1 && comment.data && !comment.data.answers &&
     Object.keys(comment.data).every(k => k === 'text' || k === 'requestId' || (k === 'plain' && comment.data.plain === true)) &&
     Number.isSafeInteger(comment.at) && age >= 0 && age <= 10 * 60 * 1000, 'owner_instruction_required')
-  const line = input.id ? '續問 Codex #' + input.id.slice(0, 8) + ' ' + input.after
-    : '派到雲端 ' + names[input.provider]
-  const english = input.id ? 'Follow up Codex #' + input.id.slice(0, 8) + ' ' + input.after
-    : 'Send to cloud ' + names[input.provider]
+  const line = input.id ? '續問 ' + names[provider] + ' #' + input.id.slice(0, 8) + ' ' + input.after
+    : '派到雲端 ' + names[provider]
+  const english = input.id ? 'Follow up ' + names[provider] + ' #' + input.id.slice(0, 8) + ' ' + input.after
+    : 'Send to cloud ' + names[provider]
   const text = comment.data.text
   requireThat(typeof text === 'string' && [line, english].some(prefix =>
     text.replaceAll('\r\n', '\n') === prefix + '\n' + input.prompt.replaceAll('\r\n', '\n')), 'instruction_mismatch')
@@ -594,7 +595,7 @@ async function step(cmd, input, options, root) {
       if (!start) requireThat(store.list().filter(t => t.id.startsWith(id.slice(0, 8)) && db.owners[t.id] === owner).length === 1, 'ambiguous_task')
       requireThat(liveCount(service.list()) < host.maxLive, 'busy')
       requireThat(Object.keys(db.inbox ?? {}).length < 500 && Buffer.byteLength(JSON.stringify(db)) < limit - 512 * 1024, 'full')
-      if (!direct) await checkInstruction(input, session, options.run)
+      if (!direct) await checkInstruction(input, provider, session, options.run)
       if (agySmoke) trustedSmoke(options.home, empty)
       directory(base, true)
       directory(empty, !smoke)
@@ -607,7 +608,7 @@ async function step(cmd, input, options, root) {
         const current = await authorize(root, options.session.replace(/^orca_session_id:/, ''), options.run, options.tool)
         requireThat(current.owner === owner && current.host.enabled[provider] === true, 'disabled')
         requireThat(reserved + slots(root, 'panel') <= current.host.maxLive, 'busy')
-        if (!direct) await checkInstruction(input, session, options.run)
+        if (!direct) await checkInstruction(input, provider, session, options.run)
         if (options.tool && start) {
           db.toolKeys ??= {}
           db.toolKeys[id] = input.key
